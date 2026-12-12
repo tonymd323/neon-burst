@@ -16,6 +16,11 @@ import {
   getSynergyHintForPerk,
 } from '../src/game/perks';
 import {
+  TUTORIAL_DISPLAY_ORDER,
+  TutorialTracker,
+  detectBoardTutorialIds,
+} from '../src/game/tutorial';
+import {
   isValidPassword,
   normalizeUsername,
   validateScorePayload,
@@ -459,5 +464,54 @@ describe('Worker Auth & Anti-Cheat Validation', () => {
       durationSec: 60,
     });
     expect(fakeVictory.ok).toBe(false);
+  });
+});
+
+describe('First-Encounter Tutorial & Codex', () => {
+  it('detects special tiles, boss core, and elite affixes in canonical priority order', () => {
+    const tiles: Tile[] = [
+      makeTile({ id: 1, kind: 'add_ball', col: 0, row: 1 }),
+      makeTile({ id: 2, kind: 'tri_tl', col: 1, row: 1 }),
+      makeTile({ id: 3, kind: 'square', col: 2, row: 1, shieldHp: 2, maxShieldHp: 2, isElite: true }),
+      makeTile({ id: 4, kind: 'square', col: 3, row: 1, regenRate: 0.25, isElite: true }),
+      makeTile({ id: 5, kind: 'square', col: 4, row: 1, fastStep: true, isElite: true }),
+      makeTile({ id: 6, kind: 'black_hole', col: 5, row: 1 }),
+      makeTile({ id: 7, kind: 'boss_core', col: 2, row: 2, widthCells: 2, heightCells: 2, shieldHp: 2 }),
+      makeTile({ id: 8, kind: 'laser_cross', col: 6, row: 1 }),
+      makeTile({ id: 9, kind: 'bomb', col: 0, row: 2 }),
+      makeTile({ id: 10, kind: 'splitter', col: 1, row: 2 }),
+      makeTile({ id: 11, kind: 'bumper', col: 6, row: 2 }),
+    ];
+
+    const detected = detectBoardTutorialIds(tiles);
+    expect(detected).toEqual(TUTORIAL_DISPLAY_ORDER);
+  });
+
+  it('tracks unseen items once per encounter and supports resetting tutorials', () => {
+    const tracker = new TutorialTracker([]);
+    const wave1Tiles: Tile[] = [
+      makeTile({ id: 1, kind: 'bomb', col: 1, row: 1 }),
+      makeTile({ id: 2, kind: 'add_ball', col: 2, row: 1 }),
+    ];
+
+    const firstUnseen = tracker.getUnseenOnBoard(wave1Tiles);
+    expect(firstUnseen.map((item) => item.id)).toEqual(['bomb', 'add_ball']);
+
+    tracker.markSeen(firstUnseen.map((item) => item.id));
+    expect(tracker.getSeenCount()).toBe(2);
+    expect(tracker.hasSeen('bomb')).toBe(true);
+    expect(tracker.getUnseenOnBoard(wave1Tiles)).toEqual([]);
+
+    // Wave 5 Boss should appear alone without re-triggering bomb/add_ball
+    const wave5Tiles: Tile[] = [
+      ...wave1Tiles,
+      makeTile({ id: 3, kind: 'boss_core', col: 3, row: 1, widthCells: 2, heightCells: 2 }),
+    ];
+    const bossUnseen = tracker.getUnseenOnBoard(wave5Tiles);
+    expect(bossUnseen.map((item) => item.id)).toEqual(['boss_core']);
+
+    tracker.reset();
+    expect(tracker.getSeenCount()).toBe(0);
+    expect(tracker.getUnseenOnBoard(wave1Tiles).map((item) => item.id)).toEqual(['bomb', 'add_ball']);
   });
 });

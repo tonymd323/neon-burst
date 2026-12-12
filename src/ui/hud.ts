@@ -18,6 +18,12 @@ import type {
   PerkRarity,
   StarterCoreId,
 } from '../game/types';
+import {
+  TUTORIAL_DISPLAY_ORDER,
+  TUTORIAL_ITEMS,
+  type TutorialItemDef,
+  type TutorialItemId,
+} from '../game/tutorial';
 import type { AccountUser, LeaderboardResponse } from '../net/api';
 
 export interface HudCallbacks {
@@ -39,6 +45,9 @@ export interface HudCallbacks {
   onLogout: () => void;
   onOpenLeaderboard: (mode?: GameMode) => void;
   onFetchLeaderboard: (mode: GameMode) => Promise<LeaderboardResponse>;
+  onDismissTutorial: (ids: TutorialItemId[]) => void;
+  onResetTutorials: () => void;
+  hasSeenTutorial: (id: TutorialItemId) => boolean;
 }
 
 interface ChoiceSlotRefs {
@@ -150,8 +159,17 @@ export class GameHUD {
   private readonly rerollBtn: HTMLButtonElement;
 
   private readonly buildModal: HTMLDivElement;
+  private readonly buildTabBuild: HTMLButtonElement;
+  private readonly buildTabCodex: HTMLButtonElement;
   private readonly buildBody: HTMLDivElement;
   private lastSnapshot: GameSnapshot | null = null;
+
+  // First-Encounter Tutorial Modal
+  private readonly tutorialModal: HTMLDivElement;
+  private readonly tutorialTitle: HTMLElement;
+  private readonly tutorialSubtitle: HTMLElement;
+  private readonly tutorialList: HTMLDivElement;
+  private pendingTutorialIds: TutorialItemId[] = [];
 
   private readonly eventModal: HTMLDivElement;
   private readonly eventSlots: ChoiceSlotRefs[] = [];
@@ -260,7 +278,7 @@ export class GameHUD {
     const actions = el('div', 'hud-actions');
     this.buildBtn = el('button', 'icon-btn', '🎒');
     this.buildBtn.type = 'button';
-    this.buildBtn.setAttribute('aria-label', '查看当前构筑与羁绊');
+    this.buildBtn.setAttribute('aria-label', '查看当前构筑与物体图鉴');
     this.buildBtn.addEventListener('click', () => {
       this.buildBtn.blur();
       this.openBuildModal();
@@ -438,19 +456,61 @@ export class GameHUD {
       perkModalCard.append(this.rerollBtn);
     }
 
-    // 6b. Build & Synergy Inspector Modal
+    // 6b. Build & Object Codex Inspector Modal
     this.buildModal = el('div', 'modal-overlay is-top-layer');
     this.buildModal.setAttribute('aria-hidden', 'true');
     const buildPanel = el('div', 'sheet-panel');
     const buildHead = el('div', 'sheet-head');
-    buildHead.append(el('h3', 'sheet-title', '🎒 当前流派构筑与羁绊'));
+    buildHead.append(el('h3', 'sheet-title', '🎒 构筑与物体图鉴'));
     const buildClose = el('button', 'sheet-close', '✕');
     buildClose.type = 'button';
     buildClose.addEventListener('click', () => this.closeOverlay(this.buildModal));
     buildHead.append(buildClose);
+
+    const buildTabs = el('div', 'tab-row');
+    this.buildTabBuild = el('button', 'tab-btn is-active', '🎒 当前构筑');
+    this.buildTabBuild.type = 'button';
+    this.buildTabCodex = el('button', 'tab-btn', '📖 物体图鉴');
+    this.buildTabCodex.type = 'button';
+    this.buildTabBuild.addEventListener('click', () => this.setBuildTab('build'));
+    this.buildTabCodex.addEventListener('click', () => this.setBuildTab('codex'));
+    buildTabs.append(this.buildTabBuild, this.buildTabCodex);
+
     this.buildBody = el('div', 'build-scroll');
-    buildPanel.append(buildHead, this.buildBody);
+    buildPanel.append(buildHead, buildTabs, this.buildBody);
     this.buildModal.append(buildPanel);
+
+    // 6c. First-Encounter Tutorial Modal
+    this.tutorialModal = el('div', 'modal-overlay is-top-layer');
+    this.tutorialModal.setAttribute('aria-hidden', 'true');
+    const tutPanel = el('div', 'sheet-panel');
+    const tutHead = el('div', 'sheet-head');
+    this.tutorialTitle = el('h3', 'sheet-title', '✨ 首次遭遇新物体');
+    const tutClose = el('button', 'sheet-close', '✕');
+    tutClose.type = 'button';
+    tutClose.setAttribute('aria-label', '关闭说明');
+    tutClose.addEventListener('click', () => this.dismissTutorial());
+    tutHead.append(this.tutorialTitle, tutClose);
+
+    this.tutorialSubtitle = el(
+      'p',
+      'tutorial-subtitle',
+      '场上出现了全新的机关或敌人机制，了解特性有助于打出超高连锁：',
+    );
+    this.tutorialList = el('div', 'tutorial-list');
+    const tutFooterNote = el(
+      'div',
+      'tutorial-footer-note',
+      '💡 每种物体仅在首次遇到时提示一次，可随时点击右上角 🎒 → 📖 物体图鉴 回看',
+    );
+    const tutOkBtn = el('button', 'action-btn is-primary', '明白了，继续战斗！');
+    tutOkBtn.type = 'button';
+    tutOkBtn.addEventListener('click', () => {
+      tutOkBtn.blur();
+      this.dismissTutorial();
+    });
+    tutPanel.append(tutHead, this.tutorialSubtitle, this.tutorialList, tutFooterNote, tutOkBtn);
+    this.tutorialModal.append(tutPanel);
 
     // 7. Post-Boss Supply Event Modal
     this.eventModal = this.buildChoiceModal(
@@ -660,6 +720,7 @@ export class GameHUD {
       this.victoryModal,
       this.gameOverModal,
       this.buildModal,
+      this.tutorialModal,
       this.authModal,
       this.rankModal,
     );
@@ -801,15 +862,137 @@ export class GameHUD {
     void this.loadLeaderboard(mode);
   }
 
-  openBuildModal(): void {
-    this.renderBuildContents();
+  isOverlayOpen(): boolean {
+    return (
+      this.tutorialModal.classList.contains('is-open') ||
+      this.buildModal.classList.contains('is-open') ||
+      this.authModal.classList.contains('is-open') ||
+      this.rankModal.classList.contains('is-open')
+    );
+  }
+
+  showTutorialItems(items: TutorialItemDef[]): void {
+    if (items.length === 0) return;
+    this.pendingTutorialIds = items.map((item) => item.id);
+    if (items.length === 1) {
+      const only = items[0]!;
+      this.tutorialTitle.textContent = `${only.icon} 首次遭遇：${only.name}`;
+      this.tutorialSubtitle.textContent = '新机制已登场！先看一眼特性与克制技巧：';
+    } else {
+      this.tutorialTitle.textContent = `✨ 首次发现新物体（${items.length} 项）`;
+      this.tutorialSubtitle.textContent = '场上出现了新机关与特殊方块，善用它们可以快速清屏：';
+    }
+
+    this.tutorialList.innerHTML = '';
+    for (const item of items) {
+      this.tutorialList.append(this.createTutorialCard(item, false));
+    }
+    this.tutorialList.scrollTop = 0;
+    this.setModalOpen(this.tutorialModal, true);
+  }
+
+  private dismissTutorial(): void {
+    const ids = this.pendingTutorialIds.slice();
+    this.pendingTutorialIds = [];
+    this.setModalOpen(this.tutorialModal, false);
+    if (ids.length > 0) {
+      this.callbacks.onDismissTutorial(ids);
+    }
+  }
+
+  private createTutorialCard(item: TutorialItemDef, locked: boolean): HTMLDivElement {
+    const card = el(
+      'div',
+      locked ? 'tutorial-item is-locked' : `tutorial-item is-${item.accent}`,
+    );
+    const icon = el('div', 'tutorial-icon', locked ? '🔒' : item.icon);
+    const body = el('div', 'tutorial-body');
+    const head = el('div', 'tutorial-head');
+    head.append(
+      el('span', 'tutorial-name', locked ? '？？？' : item.name),
+      el('span', 'tutorial-tag', locked ? '尚未遭遇' : item.tag),
+    );
+    body.append(
+      head,
+      el(
+        'div',
+        'tutorial-tip',
+        locked ? '继续推进波次，在战场上首次遇到该物体后自动解锁说明。' : item.tip,
+      ),
+    );
+    if (!locked && item.counterTip) {
+      body.append(el('div', 'tutorial-counter', `💡 ${item.counterTip}`));
+    }
+    card.append(icon, body);
+    return card;
+  }
+
+  openBuildModal(initialTab?: 'build' | 'codex'): void {
+    const mode = this.lastSnapshot?.mode ?? this.currentMode;
+    const targetTab = initialTab ?? (mode === 'zen' ? 'codex' : 'build');
+    this.setBuildTab(targetTab);
     this.setModalOpen(this.buildModal, true);
+  }
+
+  private setBuildTab(tab: 'build' | 'codex'): void {
+    this.buildTabBuild.classList.toggle('is-active', tab === 'build');
+    this.buildTabCodex.classList.toggle('is-active', tab === 'codex');
+    if (tab === 'codex') {
+      this.renderCodexContents();
+    } else {
+      this.renderBuildContents();
+    }
+  }
+
+  private renderCodexContents(resetConfirmed = false): void {
+    this.buildBody.innerHTML = '';
+    let seenCount = 0;
+    for (const id of TUTORIAL_DISPLAY_ORDER) {
+      if (this.callbacks.hasSeenTutorial(id)) seenCount++;
+    }
+
+    const metaRow = el('div', 'codex-meta-row');
+    metaRow.append(
+      el(
+        'span',
+        undefined,
+        resetConfirmed
+          ? '✅ 已重置，下次遭遇将重新弹窗提示'
+          : `📖 已发现 ${seenCount} / ${TUTORIAL_DISPLAY_ORDER.length} 种物体与机制`,
+      ),
+    );
+    const resetBtn = el('button', 'codex-reset-btn', '🔄 重置教程');
+    resetBtn.type = 'button';
+    resetBtn.addEventListener('click', () => {
+      resetBtn.blur();
+      this.callbacks.onResetTutorials();
+      this.renderCodexContents(true);
+    });
+    metaRow.append(resetBtn);
+    this.buildBody.append(metaRow);
+
+    for (const id of TUTORIAL_DISPLAY_ORDER) {
+      const def = TUTORIAL_ITEMS[id];
+      const unlocked = this.callbacks.hasSeenTutorial(id);
+      this.buildBody.append(this.createTutorialCard(def, !unlocked));
+    }
   }
 
   private renderBuildContents(): void {
     const snap = this.lastSnapshot;
     this.buildBody.innerHTML = '';
     if (!snap) return;
+
+    if (snap.mode === 'zen') {
+      this.buildBody.append(
+        el(
+          'div',
+          'rank-empty',
+          '🫧 禅意无尽模式不启用词条与羁绊构筑，可切换至「📖 物体图鉴」查看场上所有机关与方块说明。',
+        ),
+      );
+      return;
+    }
 
     if (snap.starterCore && STARTER_CORES[snap.starterCore]) {
       const core = STARTER_CORES[snap.starterCore];
@@ -1056,7 +1239,6 @@ export class GameHUD {
     if (snapshot.mode !== this.prevMode) {
       this.prevMode = snapshot.mode;
       this.shieldPill.classList.toggle('is-hidden', snapshot.mode !== 'roguelite');
-      this.buildBtn.classList.toggle('is-hidden-flex', snapshot.mode !== 'roguelite');
     }
 
     const synKey = snapshot.activeSynergies.join(',');

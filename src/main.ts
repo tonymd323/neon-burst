@@ -9,6 +9,7 @@ import {
   type StarterCoreId,
 } from './game/types';
 import { GameEngine } from './game/engine';
+import { TutorialTracker } from './game/tutorial';
 import { NeonRenderer } from './render/renderer';
 import { SoundSynth } from './audio/synth';
 import { GameHUD } from './ui/hud';
@@ -27,6 +28,8 @@ const canvas = getRequiredElement<HTMLCanvasElement>('game-canvas');
 const hudRoot = getRequiredElement<HTMLDivElement>('hud-root');
 
 const accountClient = new AccountClient();
+const tutorialTracker = new TutorialTracker();
+let lastTutorialCheckKey = '';
 let renderer: NeonRenderer | null = null;
 let synth: SoundSynth | null = null;
 let hudRef: GameHUD | null = null;
@@ -212,6 +215,18 @@ const hud = new GameHUD(hudRoot, {
     hud.openLeaderboardModal(mode ?? engine.getSnapshot().mode);
   },
   onFetchLeaderboard: (mode: GameMode) => accountClient.getLeaderboard(mode),
+  onDismissTutorial: (ids) => {
+    activeSynth.unlock();
+    activeSynth.playUiClick();
+    tutorialTracker.markSeen(ids);
+  },
+  onResetTutorials: () => {
+    activeSynth.unlock();
+    activeSynth.playUiClick();
+    tutorialTracker.reset();
+    lastTutorialCheckKey = '';
+  },
+  hasSeenTutorial: (id) => tutorialTracker.hasSeen(id),
 });
 
 hudRef = hud;
@@ -250,6 +265,9 @@ function releasePointer(pointerId: number): void {
 canvas.addEventListener('pointerdown', (ev: PointerEvent) => {
   activeSynth.unlock();
   if (activePointerId !== null) {
+    return;
+  }
+  if (hud.isOverlayOpen()) {
     return;
   }
   if (engine.getSnapshot().phase !== 'AIMING') {
@@ -318,7 +336,8 @@ window.addEventListener('keydown', (ev: KeyboardEvent) => {
   }
   if (
     document.activeElement instanceof HTMLInputElement ||
-    document.activeElement instanceof HTMLTextAreaElement
+    document.activeElement instanceof HTMLTextAreaElement ||
+    hud.isOverlayOpen()
   ) {
     return;
   }
@@ -362,6 +381,27 @@ window.addEventListener('keydown', (ev: KeyboardEvent) => {
   }
 });
 
+function maybeShowFirstEncounterTutorial(snap: GameSnapshot): void {
+  if (snap.phase !== 'AIMING') {
+    lastTutorialCheckKey = '';
+    return;
+  }
+  if (hud.isOverlayOpen()) {
+    return;
+  }
+  const key = `${snap.mode}:${snap.wave}:${engine.board.tiles.length}`;
+  if (key === lastTutorialCheckKey) {
+    return;
+  }
+  lastTutorialCheckKey = key;
+  const unseen = tutorialTracker.getUnseenOnBoard(engine.board.tiles);
+  if (unseen.length > 0) {
+    activePointerId = null;
+    engine.cancelAim();
+    hud.showTutorialItems(unseen);
+  }
+}
+
 let lastTime = performance.now();
 
 function frame(now: number): void {
@@ -371,7 +411,9 @@ function frame(now: number): void {
 
   engine.update(dt);
   activeRenderer.render(engine, dt);
-  hud.sync(engine.getSnapshot());
+  const snap = engine.getSnapshot();
+  hud.sync(snap);
+  maybeShowFirstEncounterTutorial(snap);
 
   requestAnimationFrame(frame);
 }

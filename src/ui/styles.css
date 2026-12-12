@@ -1534,3 +1534,184 @@ button:focus-visible {
   border-color: rgba(255, 59, 92, 0.65);
   color: #ff9ab2;
 }
+
+/* ---------- First-Encounter Tutorial & Object Codex ---------- */
+.tutorial-subtitle {
+  font-size: 12px;
+  color: var(--text-dim);
+  line-height: 1.45;
+  margin-top: -4px;
+}
+
+.tutorial-list {
+  max-height: 350px;
+  overflow-y: auto;
+  touch-action: pan-y;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-right: 2px;
+}
+
+.tutorial-item {
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: rgba(14, 20, 44, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  border-left: 3px solid var(--cyan);
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+}
+
+.tutorial-item.is-cyan {
+  border-left-color: var(--cyan);
+  background: linear-gradient(135deg, rgba(0, 240, 255, 0.08), rgba(14, 20, 44, 0.9));
+}
+
+.tutorial-item.is-lime {
+  border-left-color: var(--lime);
+  background: linear-gradient(135deg, rgba(57, 255, 156, 0.08), rgba(14, 20, 44, 0.9));
+}
+
+.tutorial-item.is-gold {
+  border-left-color: var(--gold);
+  background: linear-gradient(135deg, rgba(255, 209, 71, 0.1), rgba(14, 20, 44, 0.9));
+}
+
+.tutorial-item.is-violet {
+  border-left-color: #a855f7;
+  background: linear-gradient(135deg, rgba(168, 85, 247, 0.11), rgba(14, 20, 44, 0.9));
+}
+
+.tutorial-item.is-crimson {
+  border-left-color: #ff3b6b;
+  background: linear-gradient(135deg, rgba(255, 59, 107, 0.12), rgba(14, 20, 44, 0.92));
+}
+
+.tutorial-item.is-locked {
+  border-left-color: rgba(255, 255, 255, 0.22);
+  border-style: dashed;
+  background: rgba(255, 255, 255, 0.03);
+  opacity: 0.65;
+}
+
+.tutorial-icon {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 19px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.tutorial-body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.tutorial-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.tutorial-name {
+  font-size: 13.5px;
+  font-weight: 800;
+  color: #f4f9ff;
+}
+
+.tutorial-tag {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+  color: #cfe8ff;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  flex-shrink: 0;
+}
+
+.tutorial-item.is-crimson .tutorial-tag {
+  color: #ff9ab2;
+  background: rgba(255, 59, 107, 0.16);
+  border-color: rgba(255, 59, 107, 0.42);
+}
+
+.tutorial-item.is-gold .tutorial-tag {
+  color: var(--gold);
+  background: rgba(255, 209, 71, 0.14);
+  border-color: rgba(255, 209, 71, 0.36);
+}
+
+.tutorial-item.is-lime .tutorial-tag {
+  color: var(--lime);
+  background: rgba(57, 255, 156, 0.12);
+  border-color: rgba(57, 255, 156, 0.34);
+}
+
+.tutorial-item.is-violet .tutorial-tag {
+  color: #d8b4fe;
+  background: rgba(168, 85, 247, 0.16);
+  border-color: rgba(168, 85, 247, 0.38);
+}
+
+.tutorial-tip {
+  font-size: 11.5px;
+  line-height: 1.48;
+  color: #c8d6f0;
+}
+
+.tutorial-counter {
+  margin-top: 2px;
+  padding: 5px 8px;
+  border-radius: 8px;
+  font-size: 11px;
+  line-height: 1.4;
+  color: #ffe38e;
+  background: rgba(255, 209, 71, 0.1);
+  border: 1px solid rgba(255, 209, 71, 0.25);
+}
+
+.tutorial-footer-note {
+  font-size: 11px;
+  text-align: center;
+  color: var(--text-dim);
+}
+
+.codex-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  border-radius: 10px;
+  background: rgba(0, 240, 255, 0.06);
+  border: 1px solid rgba(0, 240, 255, 0.2);
+  font-size: 11.5px;
+  color: #cde6ff;
+}
+
+.codex-reset-btn {
+  padding: 4px 9px;
+  border-radius: 8px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #ffd6e0;
+  background: rgba(255, 59, 107, 0.14);
+  border: 1px solid rgba(255, 59, 107, 0.36);
+  transition: transform 120ms ease;
+}
+
+.codex-reset-btn:active {
+  transform: scale(0.95);
+}
