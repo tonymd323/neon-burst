@@ -1,4 +1,5 @@
 import type { GameMode } from '../game/types';
+import { SEASON_STORAGE_KEYS, ensureSeasonStorage } from '../game/season';
 
 // Fill these two after creating a free Supabase project (Tokyo / Singapore region).
 // The anon key is a public, client-safe key; data access is protected by RLS + RPC checks.
@@ -6,10 +7,10 @@ export const SUPABASE_URL = 'https://nahhzoyvbfkrkdledzsg.supabase.co';
 export const SUPABASE_ANON_KEY = 'sb_publishable_kCqiul7V1nVAfDNpDKJoLw_aLD0HuAF';
 
 const SESSION_KEY = 'neon_burst_sb_session';
-const AUTH_USER_KEY = 'neon_burst_auth_user';
-const BEST_ROGUELITE_KEY = 'neon_burst_best_roguelite';
-const BEST_ZEN_KEY = 'neon_burst_best_zen';
-const UNLOCKED_TIER_KEY = 'neon_burst_unlocked_tier';
+const AUTH_USER_KEY = SEASON_STORAGE_KEYS.authUser;
+const BEST_ROGUELITE_KEY = SEASON_STORAGE_KEYS.bestRoguelite;
+const BEST_ZEN_KEY = SEASON_STORAGE_KEYS.bestZen;
+const UNLOCKED_TIER_KEY = SEASON_STORAGE_KEYS.unlockedTier;
 const PASSWORD_SUFFIX = '#nb26';
 const EMAIL_DOMAIN = 'neonburst.game';
 
@@ -157,6 +158,7 @@ export class AccountClient {
   private user: AccountUser | null = null;
 
   constructor() {
+    ensureSeasonStorage();
     const cfg = resolveConfig();
     this.baseUrl = cfg.url;
     this.anonKey = cfg.key;

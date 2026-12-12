@@ -39,6 +39,7 @@ import {
   type TutorialItemDef,
   type TutorialItemId,
 } from '../game/tutorial';
+import { CURRENT_SEASON_LABEL, CURRENT_SEASON_SHORT } from '../game/season';
 import { renderHeroPortrait, renderTutorialThumbnail } from '../render/tileArt';
 import type { AccountUser, LeaderboardResponse } from '../net/api';
 
@@ -440,9 +441,9 @@ export class GameHUD {
     const menuHeader = el('div', 'menu-header');
     menuHeader.append(
       el('h1', 'menu-title', '《霓虹爆裂》'),
-      el('div', 'menu-graffiti-banner', '百球连锁粉碎 · 涂地肉鸽狂潮'),
+      el('div', 'menu-graffiti-banner', `${CURRENT_SEASON_LABEL} · 百球涂地肉鸽狂潮`),
     );
-    this.menuBestBadge = el('div', 'menu-best-badge is-hidden', '🏆 历史最高 0');
+    this.menuBestBadge = el('div', 'menu-best-badge is-hidden', `🏆 ${CURRENT_SEASON_SHORT} 赛季最高 0`);
     menuHeader.append(this.menuBestBadge);
 
     // Hero Stage Card
@@ -858,7 +859,7 @@ export class GameHUD {
     this.rankModal.setAttribute('aria-hidden', 'true');
     const rankPanel = el('div', 'sheet-panel');
     const rankHead = el('div', 'sheet-head');
-    rankHead.append(el('h3', 'sheet-title', '🏆 全球霓虹排行榜'));
+    rankHead.append(el('h3', 'sheet-title', `🏆 ${CURRENT_SEASON_SHORT} 全球霓虹排行榜`));
     const rankHeadActions = el('div', 'hud-actions');
     const rankRefreshBtn = el('button', 'sheet-close', '↻');
     rankRefreshBtn.type = 'button';
@@ -1714,7 +1715,7 @@ export class GameHUD {
       const empty = el('div', 'rank-empty', data.error);
       this.rankListEl.append(empty);
     } else if (data.entries.length === 0) {
-      const empty = el('div', 'rank-empty', '暂无上榜记录，快来拿下全球第一名！');
+      const empty = el('div', 'rank-empty', `${CURRENT_SEASON_LABEL}虚位以待，快来抢占全球第一名！`);
       this.rankListEl.append(empty);
     } else {
       for (const entry of data.entries) {
@@ -1947,7 +1948,7 @@ export class GameHUD {
       const top = Math.max(snapshot.bestRogueliteScore, snapshot.bestZenScore);
       this.menuBestBadge.classList.toggle('is-hidden', top <= 0);
       if (top > 0) {
-        this.menuBestBadge.textContent = `🏆 肉鸽 ${formatNumber(snapshot.bestRogueliteScore)} · 禅意 ${formatNumber(snapshot.bestZenScore)}`;
+        this.menuBestBadge.textContent = `🏆 ${CURRENT_SEASON_SHORT} 肉鸽 ${formatNumber(snapshot.bestRogueliteScore)} · 禅意 ${formatNumber(snapshot.bestZenScore)}`;
       }
     }
 

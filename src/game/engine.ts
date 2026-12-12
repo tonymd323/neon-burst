@@ -62,10 +62,12 @@ import {
   saveMetaState,
 } from './meta';
 
-const BEST_SCORE_STORAGE_KEY = 'neon_burst_best_score';
-const BEST_ROGUELITE_KEY = 'neon_burst_best_roguelite';
-const BEST_ZEN_KEY = 'neon_burst_best_zen';
-const UNLOCKED_TIER_KEY = 'neon_burst_unlocked_tier';
+import { SEASON_STORAGE_KEYS, ensureSeasonStorage } from './season';
+
+const BEST_SCORE_STORAGE_KEY = SEASON_STORAGE_KEYS.bestScore;
+const BEST_ROGUELITE_KEY = SEASON_STORAGE_KEYS.bestRoguelite;
+const BEST_ZEN_KEY = SEASON_STORAGE_KEYS.bestZen;
+const UNLOCKED_TIER_KEY = SEASON_STORAGE_KEYS.unlockedTier;
 const MUTED_STORAGE_KEY = 'neon_burst_muted';
 
 const LAUNCH_INTERVAL_SEC = 0.026;
@@ -232,6 +234,7 @@ export class GameEngine {
       maxLife: 0.65,
     }));
 
+    ensureSeasonStorage();
     this.bestScore = this.readStoredInt(BEST_SCORE_STORAGE_KEY, 0);
     this.bestRogueliteScore = this.readStoredInt(BEST_ROGUELITE_KEY, this.bestScore);
     this.bestZenScore = this.readStoredInt(BEST_ZEN_KEY, 0);

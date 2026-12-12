@@ -25,6 +25,12 @@ import {
   TutorialTracker,
   detectBoardTutorialIds,
 } from '../src/game/tutorial';
+import {
+  CURRENT_SEASON_ID,
+  SEASON_STORAGE_KEYS,
+  ensureSeasonStorage,
+} from '../src/game/season';
+import { AccountClient } from '../src/net/api';
 import { createTutorialSampleTile } from '../src/render/tileArt';
 import {
   isValidPassword,
@@ -731,5 +737,93 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
       computeDamage: (baseAmount: number, isCrit: boolean, bonusCritMult?: number) => number;
     }).computeDamage(2, true, 0.15);
     expect(critDmg).toBe(4); // 2 * 2.15 + 0.5 = 4.8 -> 4
+  });
+
+  it('Season 2 storage isolation clears legacy S1 scores/tiers while preserving login session and meta progression', () => {
+    const store = new Map<string, string>();
+    const mockLocalStorage = {
+      getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
+      setItem: (k: string, v: string) => {
+        store.set(k, String(v));
+      },
+      removeItem: (k: string) => {
+        store.delete(k);
+      },
+      clear: () => store.clear(),
+    };
+
+    const prevLocalStorage = (globalThis as { localStorage?: unknown }).localStorage;
+    Object.defineProperty(globalThis, 'localStorage', {
+      value: mockLocalStorage,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      // Seed legacy S1 scores, tier, session, cached user, meta, and mute preference
+      store.set('neon_burst_best_score', '980000');
+      store.set('neon_burst_best_roguelite', '980000');
+      store.set('neon_burst_best_zen', '450000');
+      store.set('neon_burst_unlocked_tier', '5');
+      store.set('neon_burst_muted', 'true');
+      store.set('neon_burst_splat_meta_v1', JSON.stringify({ inkCoins: 888 }));
+      store.set(
+        'neon_burst_sb_session',
+        JSON.stringify({ accessToken: 'tok', refreshToken: 'ref', expiresAt: 9999999999 }),
+      );
+      store.set(
+        'neon_burst_auth_user',
+        JSON.stringify({
+          id: 'uid-1',
+          username: 'NeonAce',
+          unlockedTier: 5,
+          bestScores: { roguelite: 980000, zen: 450000 },
+        }),
+      );
+
+      ensureSeasonStorage();
+      expect(store.get('neon_burst_season_id')).toBe(CURRENT_SEASON_ID);
+      expect(store.has('neon_burst_best_roguelite')).toBe(false);
+      expect(store.has('neon_burst_unlocked_tier')).toBe(false);
+      expect(store.has('neon_burst_auth_user')).toBe(false);
+      // Preserved keys
+      expect(store.get('neon_burst_muted')).toBe('true');
+      expect(store.get('neon_burst_splat_meta_v1')).toContain('888');
+      expect(store.has('neon_burst_sb_session')).toBe(true);
+
+      const engine = new GameEngine();
+      const snap = engine.getSnapshot();
+      expect(snap.bestScore).toBe(0);
+      expect(snap.bestRogueliteScore).toBe(0);
+      expect(snap.bestZenScore).toBe(0);
+      expect(snap.unlockedTier).toBe(1);
+      expect(snap.muted).toBe(true);
+
+      const client = new AccountClient();
+      const user = client.getUser();
+      expect(client.isLoggedIn()).toBe(true);
+      expect(user).toEqual({
+        id: 'uid-1',
+        username: 'NeonAce',
+        unlockedTier: 1,
+        bestScores: { roguelite: 0, zen: 0 },
+      });
+
+      // New S2 scores are stored under S2-scoped keys
+      engine.syncCloudBestScores(12345, 6789);
+      expect(store.get(SEASON_STORAGE_KEYS.bestRoguelite)).toBe('12345');
+      expect(store.get(SEASON_STORAGE_KEYS.bestZen)).toBe('6789');
+      expect(store.has('neon_burst_best_roguelite')).toBe(false);
+    } finally {
+      if (prevLocalStorage === undefined) {
+        delete (globalThis as { localStorage?: unknown }).localStorage;
+      } else {
+        Object.defineProperty(globalThis, 'localStorage', {
+          value: prevLocalStorage,
+          configurable: true,
+          writable: true,
+        });
+      }
+    }
   });
 });
