@@ -41,7 +41,7 @@ export const TUTORIAL_ITEMS: Record<TutorialItemId, TutorialItemDef> = {
     name: '能量护盾块',
     tag: '精英 · 触底-2护盾',
     accent: 'cyan',
-    tip: '外层包裹蓝青色全息护盾框与右上角菱形层数标记，普通弹珠命中时优先消耗护盾层数且不扣本体血量。',
+    tip: '外层包裹青蓝气泡大护盾与右上角圆点层数标记，普通弹珠命中时优先消耗护盾层数且不扣本体血量。',
     counterTip: '克制：「破盾重击」词条、聚变炸弹或超载大招可瞬间震碎护盾并触发易伤！',
   },
   regen_elite: {
@@ -68,7 +68,7 @@ export const TUTORIAL_ITEMS: Record<TutorialItemId, TutorialItemDef> = {
     name: '虚空黑洞',
     tag: '场地障碍',
     accent: 'violet',
-    tip: '旋转的深紫引力奇点，会吞噬触碰到的幻影分身球及部分主弹珠（仅影响本轮弹道，不减少下回合总球数）。',
+    tip: '旋转的紫粉异色漩涡黑洞，会吞噬触碰到的幻影分身球及部分主弹珠（仅影响本轮弹道，不减少下回合总球数）。',
     counterTip: '技巧：利用墙壁或斜坡反弹路线绕开黑洞核心！',
   },
   add_ball: {
@@ -93,7 +93,7 @@ export const TUTORIAL_ITEMS: Record<TutorialItemId, TutorialItemDef> = {
     name: '分裂棱镜',
     tag: '百球倍增',
     accent: 'cyan',
-    tip: '旋转青色四角星，弹珠穿过即分裂出幻影分身球，瞬间将火力翻倍！',
+    tip: '青粉双色四喷嘴旋转洒墨器，弹珠穿过即分裂出幻影分身球，瞬间将火力翻倍！',
   },
   laser: {
     id: 'laser',
@@ -109,7 +109,7 @@ export const TUTORIAL_ITEMS: Record<TutorialItemId, TutorialItemDef> = {
     name: '高能撞针',
     tag: '弹珠台加速',
     accent: 'cyan',
-    tip: '圆形高弹性跳板，弹珠撞上后会加速弹射并向最近敌方方块劈出一道追踪电弧！',
+    tip: '热粉青黄配色圆形高弹撞针，弹珠撞上后会加速弹射并向最近敌方方块劈出一道追踪电弧！',
   },
   triangle: {
     id: 'triangle',
@@ -117,7 +117,7 @@ export const TUTORIAL_ITEMS: Record<TutorialItemId, TutorialItemDef> = {
     name: '45° 折射斜坡',
     tag: '战术地形',
     accent: 'lime',
-    tip: '带高光折射镜面斜边，会将弹珠呈 45° 偏转折射，善用斜坡把弹珠送入顶部缝隙即可疯狂洗屏！',
+    tip: '斜边带黄白高弹撞条，会将弹珠呈 45° 偏转折射，善用斜坡把弹珠送入顶部缝隙即可疯狂洗屏！',
   },
 };
 

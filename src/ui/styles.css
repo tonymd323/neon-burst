@@ -1,17 +1,18 @@
 :root {
-  --bg-void: #04050c;
-  --bg-stage: #070812;
-  --glass-bg: rgba(10, 14, 30, 0.76);
-  --glass-bg-strong: rgba(12, 16, 34, 0.88);
-  --glass-border: rgba(0, 240, 255, 0.24);
-  --text-main: #f4f7ff;
-  --text-dim: #9aa7c7;
-  --cyan: #00f0ff;
-  --magenta: #ff2e93;
-  --violet: #9b5cff;
-  --gold: #ffd147;
-  --lime: #39ff9c;
-  --crimson: #ff3b5c;
+  --bg-void: #0c0e18;
+  --bg-stage: #15192a;
+  --glass-bg: rgba(18, 22, 38, 0.9);
+  --glass-bg-strong: rgba(20, 24, 42, 0.95);
+  --glass-border: rgba(196, 255, 23, 0.45);
+  --text-main: #ffffff;
+  --text-dim: #b4bedb;
+  --cyan: #00e8d4;
+  --magenta: #ff2474;
+  --violet: #9542ff;
+  --gold: #ffea28;
+  --lime: #c4ff17;
+  --crimson: #ff2455;
+  --ink-black: #0c0e18;
   --font-ui: 'PingFang SC', 'HarmonyOS Sans SC', 'Noto Sans SC', 'Inter', system-ui,
     -apple-system, BlinkMacSystemFont, sans-serif;
 }
@@ -1759,4 +1760,212 @@ button:focus-visible {
 
 .codex-reset-btn:active {
   transform: scale(0.95);
+}
+
+/* ---------- Splatoon Street-Pop UI Theme & Pause Menu ---------- */
+#stage-frame {
+  border: 3px solid var(--ink-black);
+  box-shadow:
+    0 12px 42px rgba(0, 0, 0, 0.65),
+    0 0 0 2px rgba(196, 255, 23, 0.35);
+}
+
+.stat-pill {
+  background: #1a1f34;
+  border: 2px solid var(--ink-black);
+  box-shadow: 0 3px 0 var(--ink-black);
+  transform: skewX(-6deg);
+}
+
+.stat-pill > * {
+  transform: skewX(6deg);
+}
+
+.icon-btn {
+  background: #1d233a;
+  border: 2px solid var(--ink-black);
+  box-shadow: 0 3px 0 var(--ink-black);
+}
+
+.icon-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--ink-black);
+}
+
+.stage-badge {
+  background: #191f36;
+  border: 2px solid var(--ink-black);
+  color: var(--lime);
+  box-shadow: 0 2px 0 var(--ink-black);
+  transform: skewX(-7deg);
+}
+
+.boss-alert {
+  border: 2px solid var(--ink-black);
+  background: var(--magenta);
+  color: #ffffff;
+  box-shadow: 0 2px 0 var(--ink-black);
+  transform: skewX(-7deg);
+}
+
+.combo-pill {
+  background: var(--gold);
+  color: var(--ink-black);
+  border: 3px solid var(--ink-black);
+  box-shadow: 0 4px 0 var(--ink-black);
+  text-shadow: none;
+  font-weight: 900;
+}
+
+.combo-pill.is-hot {
+  background: var(--magenta);
+  color: #ffffff;
+  border-color: var(--ink-black);
+  box-shadow: 0 4px 0 var(--ink-black), 0 0 18px rgba(255, 36, 116, 0.55);
+}
+
+.pill-btn {
+  background: #1c2238;
+  border: 2px solid var(--ink-black);
+  box-shadow: 0 3px 0 var(--ink-black);
+  font-weight: 800;
+}
+
+.pill-btn.is-active {
+  background: var(--lime);
+  color: var(--ink-black);
+  border-color: var(--ink-black);
+}
+
+.overdrive-btn {
+  border: 2.5px solid var(--ink-black);
+  box-shadow: 0 4px 0 var(--ink-black);
+  background: #171c2f;
+}
+
+.overdrive-btn.is-ready {
+  background: var(--magenta);
+  border-color: var(--ink-black);
+  box-shadow: 0 4px 0 var(--ink-black), 0 0 22px rgba(255, 36, 116, 0.45);
+}
+
+.overdrive-fill {
+  background: linear-gradient(90deg, var(--lime), var(--gold), var(--magenta));
+}
+
+.sheet-panel,
+.gameover-panel {
+  background: #181d30;
+  border: 3px solid var(--ink-black);
+  box-shadow: 0 8px 0 var(--ink-black), 0 18px 42px rgba(0, 0, 0, 0.65);
+}
+
+.mode-card {
+  border: 3px solid var(--ink-black);
+  box-shadow: 0 5px 0 var(--ink-black);
+}
+
+.mode-card.is-roguelite {
+  background: linear-gradient(135deg, #252042, #181d32);
+  border-color: var(--ink-black);
+  box-shadow: 0 5px 0 var(--ink-black), inset 0 3px 0 var(--magenta);
+}
+
+.mode-card.is-zen {
+  background: linear-gradient(135deg, #1b2e33, #171f30);
+  border-color: var(--ink-black);
+  box-shadow: 0 5px 0 var(--ink-black), inset 0 3px 0 var(--lime);
+}
+
+.menu-title {
+  background: linear-gradient(115deg, #c4ff17 0%, #ffea28 32%, #ff2474 68%, #00e8d4 100%);
+  background-size: 220% 220%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  filter: drop-shadow(0 4px 0 #0c0e18);
+  transform: rotate(-2deg);
+}
+
+.perk-card {
+  background: #1c2238;
+  border: 2.5px solid var(--ink-black);
+  box-shadow: 0 4px 0 var(--ink-black);
+}
+
+.action-btn {
+  border: 2.5px solid var(--ink-black);
+  box-shadow: 0 4px 0 var(--ink-black);
+}
+
+.action-btn:active {
+  transform: translateY(2px);
+  box-shadow: 0 1px 0 var(--ink-black);
+}
+
+.action-btn.is-primary {
+  color: var(--ink-black);
+  background: linear-gradient(135deg, #c4ff17, #ffea28);
+  box-shadow: 0 4px 0 var(--ink-black);
+}
+
+.action-btn.is-secondary {
+  color: #ffffff;
+  background: #252c47;
+  border: 2.5px solid var(--ink-black);
+}
+
+.action-btn.is-danger {
+  color: #ffd9e6;
+  background: #3d182b;
+  border: 2.5px solid var(--ink-black);
+}
+
+.action-btn.is-danger.is-confirm {
+  color: #ffffff;
+  background: var(--crimson);
+  border-color: var(--gold);
+}
+
+.pause-meta {
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: #121626;
+  border: 2px solid var(--ink-black);
+  text-align: center;
+  font-size: 12.5px;
+  font-weight: 800;
+  color: var(--lime);
+}
+
+.pause-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+
+.pause-actions .action-btn {
+  flex: none;
+  width: 100%;
+  height: 44px;
+}
+
+.tutorial-item {
+  border: 2.5px solid var(--ink-black);
+  border-left-width: 5px;
+  box-shadow: 0 3px 0 var(--ink-black);
+  background: #1d233a;
+}
+
+.tutorial-thumb-wrap {
+  width: 56px;
+  height: 56px;
+  border: 2.5px solid var(--ink-black);
+  box-shadow: 0 3px 0 var(--ink-black);
+  background: #171b2c;
+}
+
+.tutorial-thumb {
+  width: 56px;
+  height: 56px;
 }

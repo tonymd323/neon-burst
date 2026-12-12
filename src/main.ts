@@ -336,13 +336,26 @@ window.addEventListener('keydown', (ev: KeyboardEvent) => {
   }
   if (
     document.activeElement instanceof HTMLInputElement ||
-    document.activeElement instanceof HTMLTextAreaElement ||
-    hud.isOverlayOpen()
+    document.activeElement instanceof HTMLTextAreaElement
   ) {
     return;
   }
   const snap = engine.getSnapshot();
   const phase = snap.phase;
+
+  if (ev.code === 'Escape') {
+    if (phase === 'AIMING' || phase === 'FIRING') {
+      ev.preventDefault();
+      activePointerId = null;
+      engine.cancelAim();
+      hud.togglePauseModal();
+    }
+    return;
+  }
+
+  if (hud.isOverlayOpen()) {
+    return;
+  }
 
   if (ev.code === 'Space') {
     if (phase === 'AIMING' || phase === 'FIRING') {
@@ -409,8 +422,11 @@ function frame(now: number): void {
   lastTime = now;
   const dt = Math.min(Math.max(rawDt, 0), 0.05);
 
-  engine.update(dt);
-  activeRenderer.render(engine, dt);
+  const paused = hud.isGamePaused();
+  if (!paused) {
+    engine.update(dt);
+  }
+  activeRenderer.render(engine, paused ? 0 : dt);
   const snap = engine.getSnapshot();
   hud.sync(snap);
   hud.tickPreviews(now * 0.001);

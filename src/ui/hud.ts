@@ -165,6 +165,13 @@ export class GameHUD {
   private readonly buildBody: HTMLDivElement;
   private lastSnapshot: GameSnapshot | null = null;
 
+  // Pause Menu Modal
+  private readonly pauseModal: HTMLDivElement;
+  private readonly pauseMetaEl: HTMLDivElement;
+  private readonly pauseMuteBtn: HTMLButtonElement;
+  private readonly pauseQuitBtn: HTMLButtonElement;
+  private pauseQuitArmed = false;
+
   // First-Encounter Tutorial Modal
   private readonly tutorialModal: HTMLDivElement;
   private readonly tutorialTitle: HTMLElement;
@@ -297,10 +304,10 @@ export class GameHUD {
 
     this.menuBtn = el('button', 'icon-btn', '☰');
     this.menuBtn.type = 'button';
-    this.menuBtn.setAttribute('aria-label', '返回主菜单');
+    this.menuBtn.setAttribute('aria-label', '打开暂停菜单');
     this.menuBtn.addEventListener('click', () => {
       this.menuBtn.blur();
-      this.callbacks.onReturnMenu();
+      this.openPauseModal();
     });
 
     actions.append(this.buildBtn, this.muteBtn, this.menuBtn);
@@ -515,6 +522,75 @@ export class GameHUD {
     tutPanel.append(tutHead, this.tutorialSubtitle, this.tutorialList, tutFooterNote, tutOkBtn);
     this.tutorialModal.append(tutPanel);
 
+    // 6d. In-Game Pause Menu Modal (prevents accidental exit!)
+    this.pauseModal = el('div', 'modal-overlay is-top-layer');
+    this.pauseModal.setAttribute('aria-hidden', 'true');
+    const pausePanel = el('div', 'sheet-panel');
+    const pauseHead = el('div', 'sheet-head');
+    pauseHead.append(el('h3', 'sheet-title', '⏸️ 游戏暂停'));
+    const pauseClose = el('button', 'sheet-close', '✕');
+    pauseClose.type = 'button';
+    pauseClose.setAttribute('aria-label', '继续游戏');
+    pauseClose.addEventListener('click', () => this.closePauseModal());
+    pauseHead.append(pauseClose);
+
+    this.pauseMetaEl = el('div', 'pause-meta', '第 1 波 · 当前得分 0');
+    const pauseActions = el('div', 'pause-actions');
+
+    const resumeBtn = el('button', 'action-btn is-primary', '▶️ 继续战斗');
+    resumeBtn.type = 'button';
+    resumeBtn.addEventListener('click', () => {
+      resumeBtn.blur();
+      this.closePauseModal();
+    });
+
+    const pauseCodexBtn = el('button', 'action-btn is-secondary', '🎒 构筑与物体图鉴');
+    pauseCodexBtn.type = 'button';
+    pauseCodexBtn.addEventListener('click', () => {
+      pauseCodexBtn.blur();
+      this.closePauseModal();
+      this.openBuildModal();
+    });
+
+    this.pauseMuteBtn = el('button', 'action-btn is-secondary', '🔊 音效：开启');
+    this.pauseMuteBtn.type = 'button';
+    this.pauseMuteBtn.addEventListener('click', () => {
+      this.pauseMuteBtn.blur();
+      this.callbacks.onToggleMute();
+    });
+
+    const restartBtn = el('button', 'action-btn is-secondary', '🔄 重新开始本局');
+    restartBtn.type = 'button';
+    restartBtn.addEventListener('click', () => {
+      restartBtn.blur();
+      this.closePauseModal();
+      this.callbacks.onStartMode(this.currentMode, this.selectedCrisisTier);
+    });
+
+    this.pauseQuitBtn = el('button', 'action-btn is-danger', '🏠 放弃本局并返回主菜单');
+    this.pauseQuitBtn.type = 'button';
+    this.pauseQuitBtn.addEventListener('click', () => {
+      this.pauseQuitBtn.blur();
+      if (!this.pauseQuitArmed) {
+        this.pauseQuitArmed = true;
+        this.pauseQuitBtn.textContent = '⚠️ 再次点击确认放弃当前对局';
+        this.pauseQuitBtn.classList.add('is-confirm');
+        return;
+      }
+      this.closePauseModal();
+      this.callbacks.onReturnMenu();
+    });
+
+    pauseActions.append(
+      resumeBtn,
+      pauseCodexBtn,
+      this.pauseMuteBtn,
+      restartBtn,
+      this.pauseQuitBtn,
+    );
+    pausePanel.append(pauseHead, this.pauseMetaEl, pauseActions);
+    this.pauseModal.append(pausePanel);
+
     // 7. Post-Boss Supply Event Modal
     this.eventModal = this.buildChoiceModal(
       'event-modal',
@@ -723,6 +799,7 @@ export class GameHUD {
       this.victoryModal,
       this.gameOverModal,
       this.buildModal,
+      this.pauseModal,
       this.tutorialModal,
       this.authModal,
       this.rankModal,
@@ -867,11 +944,49 @@ export class GameHUD {
 
   isOverlayOpen(): boolean {
     return (
+      this.pauseModal.classList.contains('is-open') ||
       this.tutorialModal.classList.contains('is-open') ||
       this.buildModal.classList.contains('is-open') ||
       this.authModal.classList.contains('is-open') ||
       this.rankModal.classList.contains('is-open')
     );
+  }
+
+  isGamePaused(): boolean {
+    return (
+      this.pauseModal.classList.contains('is-open') ||
+      this.tutorialModal.classList.contains('is-open') ||
+      this.buildModal.classList.contains('is-open')
+    );
+  }
+
+  openPauseModal(): void {
+    const snap = this.lastSnapshot;
+    if (snap) {
+      const modeLabel =
+        snap.mode === 'zen' ? '🫧 禅意无尽' : `🔥 肉鸽 · 危机${romanTier(snap.crisisTier)}`;
+      this.pauseMetaEl.textContent = `${modeLabel} · 第 ${snap.wave} 波 · 得分 ${formatNumber(snap.score)}`;
+      this.pauseMuteBtn.textContent = snap.muted ? '🔇 音效：静音' : '🔊 音效：开启';
+    }
+    this.pauseQuitArmed = false;
+    this.pauseQuitBtn.textContent = '🏠 放弃本局并返回主菜单';
+    this.pauseQuitBtn.classList.remove('is-confirm');
+    this.setModalOpen(this.pauseModal, true);
+  }
+
+  closePauseModal(): void {
+    this.pauseQuitArmed = false;
+    this.pauseQuitBtn.textContent = '🏠 放弃本局并返回主菜单';
+    this.pauseQuitBtn.classList.remove('is-confirm');
+    this.setModalOpen(this.pauseModal, false);
+  }
+
+  togglePauseModal(): void {
+    if (this.pauseModal.classList.contains('is-open')) {
+      this.closePauseModal();
+    } else {
+      this.openPauseModal();
+    }
   }
 
   /** Animates live 1:1 Retina canvas previews whenever Tutorial or Codex sheet is visible. */
@@ -1409,6 +1524,7 @@ export class GameHUD {
       this.prevMuted = snapshot.muted;
       this.muteBtn.textContent = snapshot.muted ? '🔇' : '🔊';
       this.muteBtn.classList.toggle('is-muted', snapshot.muted);
+      this.pauseMuteBtn.textContent = snapshot.muted ? '🔇 音效：静音' : '🔊 音效：开启';
     }
 
     const comboVisible =
