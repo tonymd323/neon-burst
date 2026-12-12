@@ -1,0 +1,76 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <radialGradient id="bg2" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#6b1448"/>
+      <stop offset="55%" stop-color="#2c1030"/>
+      <stop offset="100%" stop-color="#110b1f"/>
+    </radialGradient>
+    <linearGradient id="hair2" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#ff7ab8"/>
+      <stop offset="46%" stop-color="#ff2474"/>
+      <stop offset="100%" stop-color="#a80048"/>
+    </linearGradient>
+    <linearGradient id="skin2" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffe6d8"/>
+      <stop offset="75%" stop-color="#f8cab2"/>
+      <stop offset="100%" stop-color="#e3a688"/>
+    </linearGradient>
+    <linearGradient id="shades2" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffea28"/>
+      <stop offset="55%" stop-color="#ff6600"/>
+      <stop offset="100%" stop-color="#ff2474"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="url(#bg2)"/>
+  <g opacity="0.22" fill="#ff2474">
+    <path d="M128 128 L0 10 L70 0 Z M128 128 L256 40 L256 95 Z M128 128 L20 256 L0 210 Z"/>
+  </g>
+  <circle cx="210" cy="52" r="16" fill="#ffea28" opacity="0.3"/>
+  <circle cx="44" cy="184" r="14" fill="#ff2474" opacity="0.35"/>
+
+  <!-- Big curled Octoling back tentacles -->
+  <path d="M46 118 C22 146 28 198 62 214 C82 214 86 186 78 160 Z" fill="#b80050" stroke="#110e1c" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M210 118 C234 146 228 198 194 214 C174 214 170 186 178 160 Z" fill="#b80050" stroke="#110e1c" stroke-width="7" stroke-linejoin="round"/>
+
+  <!-- Punk leather jacket -->
+  <path d="M38 256 C44 204 78 184 128 184 C178 184 212 204 218 256 Z" fill="#1e182e" stroke="#110e1c" stroke-width="7"/>
+  <path d="M78 192 L128 232 L178 192 L162 256 L94 256 Z" fill="#ff2474" stroke="#110e1c" stroke-width="5" stroke-linejoin="round"/>
+  <!-- Studs -->
+  <circle cx="72" cy="214" r="4.5" fill="#ffea28" stroke="#110e1c" stroke-width="2.5"/>
+  <circle cx="184" cy="214" r="4.5" fill="#ffea28" stroke="#110e1c" stroke-width="2.5"/>
+  <rect x="112" y="168" width="32" height="28" rx="12" fill="#e2a486" stroke="#110e1c" stroke-width="6"/>
+
+  <!-- Face -->
+  <path d="M68 114 C68 68 92 52 128 52 C164 52 188 68 188 114 C188 158 164 182 128 182 C92 182 68 158 68 114 Z" fill="url(#skin2)" stroke="#110e1c" stroke-width="7"/>
+  <ellipse cx="86" cy="148" rx="10" ry="5.5" fill="#ff5a8a" opacity="0.45"/>
+  <ellipse cx="170" cy="148" rx="10" ry="5.5" fill="#ff5a8a" opacity="0.45"/>
+
+  <!-- Fierce sparkling anime eyes peeking above cool sunglasses! -->
+  <ellipse cx="101" cy="126" rx="14.5" ry="15" fill="#ffffff" stroke="#110e1c" stroke-width="5"/>
+  <ellipse cx="155" cy="126" rx="14.5" ry="15" fill="#ffffff" stroke="#110e1c" stroke-width="5"/>
+  <circle cx="103" cy="128" r="9" fill="#ff2474"/>
+  <circle cx="153" cy="128" r="9" fill="#ff2474"/>
+  <circle cx="103" cy="128" r="4.8" fill="#130d1e"/>
+  <circle cx="153" cy="128" r="4.8" fill="#130d1e"/>
+  <circle cx="99" cy="122" r="3.8" fill="#ffffff"/>
+  <circle cx="149" cy="122" r="3.8" fill="#ffffff"/>
+  <!-- Fierce punk lashes / brows -->
+  <path d="M84 112 L116 119 M172 112 L140 119" stroke="#110e1c" stroke-width="6.5" stroke-linecap="round"/>
+
+  <!-- Cool angular street shades pushed slightly down -->
+  <path d="M74 128 L120 132 L114 148 L80 146 Z" fill="url(#shades2)" stroke="#110e1c" stroke-width="4.5" stroke-linejoin="round" opacity="0.88"/>
+  <path d="M182 128 L136 132 L142 148 L176 146 Z" fill="url(#shades2)" stroke="#110e1c" stroke-width="4.5" stroke-linejoin="round" opacity="0.88"/>
+  <line x1="120" y1="134" x2="136" y2="134" stroke="#110e1c" stroke-width="5"/>
+
+  <!-- Playful smirk -->
+  <path d="M114 160 Q130 168 146 156" fill="none" stroke="#110e1c" stroke-width="5" stroke-linecap="round"/>
+
+  <!-- Lush glossy curled Octoling hair -->
+  <path d="M54 114 C46 58 84 22 132 24 C182 26 212 62 204 118 C192 94 176 80 156 80 C142 106 112 108 94 84 C76 86 64 98 54 114 Z" fill="url(#hair2)" stroke="#110e1c" stroke-width="7" stroke-linejoin="round"/>
+  <!-- Iconic curled side octopus lock with cute suction cups -->
+  <path d="M186 76 C216 96 222 144 196 164 C182 164 178 148 188 136 C196 126 192 108 180 100 Z" fill="url(#hair2)" stroke="#110e1c" stroke-width="6.5" stroke-linejoin="round"/>
+  <circle cx="196" cy="148" r="5.5" fill="#ffb0d8" stroke="#a80048" stroke-width="2.2"/>
+  <circle cx="204" cy="130" r="4.5" fill="#ffb0d8" stroke="#a80048" stroke-width="2.2"/>
+  <path d="M84 48 Q122 32 162 46" fill="none" stroke="#ffffff" stroke-width="7.5" stroke-linecap="round" opacity="0.72"/>
+  <path d="M68 68 Q78 58 92 56" fill="none" stroke="#ffffff" stroke-width="4.5" stroke-linecap="round" opacity="0.6"/>
+</svg>

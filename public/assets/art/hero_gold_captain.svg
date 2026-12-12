@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <radialGradient id="bg4" cx="50%" cy="42%" r="65%">
+      <stop offset="0%" stop-color="#6b4e10"/>
+      <stop offset="55%" stop-color="#291d14"/>
+      <stop offset="100%" stop-color="#0f0c18"/>
+    </radialGradient>
+    <linearGradient id="gold4" x1="0" y1="0" x2="0.4" y2="1">
+      <stop offset="0%" stop-color="#fff48f"/>
+      <stop offset="48%" stop-color="#ffd026"/>
+      <stop offset="100%" stop-color="#d97b00"/>
+    </linearGradient>
+    <linearGradient id="skin4" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffe5cc"/>
+      <stop offset="75%" stop-color="#f5c69e"/>
+      <stop offset="100%" stop-color="#dd9e72"/>
+    </linearGradient>
+    <linearGradient id="cap4" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#2c3966"/>
+      <stop offset="100%" stop-color="#131930"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="url(#bg4)"/>
+  <g opacity="0.22" fill="#ffea28">
+    <path d="M128 128 L20 0 L80 0 Z M128 128 L256 10 L256 70 Z M128 128 L256 190 L210 256 Z M128 128 L0 190 L0 130 Z"/>
+  </g>
+  <circle cx="46" cy="56" r="12" fill="#ffea28" opacity="0.38"/>
+  <circle cx="212" cy="70" r="14" fill="#ff6600" opacity="0.28"/>
+
+  <!-- Commander coat & flowing crimson scarf -->
+  <path d="M36 256 C44 204 78 184 128 184 C178 184 212 204 220 256 Z" fill="url(#cap4)" stroke="#110e1c" stroke-width="7"/>
+  <!-- Gold shoulder epaulettes -->
+  <rect x="44" y="196" width="34" height="16" rx="8" fill="url(#gold4)" stroke="#110e1c" stroke-width="5"/>
+  <rect x="178" y="196" width="34" height="16" rx="8" fill="url(#gold4)" stroke="#110e1c" stroke-width="5"/>
+  <!-- Red commander scarf -->
+  <path d="M84 176 Q128 202 172 176 L166 216 Q128 232 90 216 Z" fill="#ff2455" stroke="#110e1c" stroke-width="6" stroke-linejoin="round"/>
+  <path d="M104 212 L126 256 L146 218 Z" fill="#d91442" stroke="#110e1c" stroke-width="5" stroke-linejoin="round"/>
+
+  <!-- Golden tentacle side tufts -->
+  <path d="M62 114 C44 134 46 168 68 182 C78 164 76 138 74 118 Z" fill="url(#gold4)" stroke="#110e1c" stroke-width="6.5" stroke-linejoin="round"/>
+  <path d="M194 114 C212 134 210 168 188 182 C178 164 180 138 182 118 Z" fill="url(#gold4)" stroke="#110e1c" stroke-width="6.5" stroke-linejoin="round"/>
+
+  <!-- Face -->
+  <path d="M68 114 C68 70 92 56 128 56 C164 56 188 70 188 114 C188 158 164 182 128 182 C92 182 68 158 68 114 Z" fill="url(#skin4)" stroke="#110e1c" stroke-width="7"/>
+
+  <!-- Inkling hero eye mask + determined golden eyes -->
+  <path d="M78 128 C78 110 102 108 114 118 C122 125 134 125 142 118 C154 108 178 110 178 128 C178 144 154 148 140 138 C133 133 123 133 116 138 C102 148 78 144 78 128 Z" fill="#131020"/>
+  <ellipse cx="101" cy="128" rx="14.5" ry="14" fill="#ffffff"/>
+  <ellipse cx="155" cy="128" rx="14.5" ry="14" fill="#ffffff"/>
+  <circle cx="103" cy="129" r="9" fill="#ffae00"/>
+  <circle cx="153" cy="129" r="9" fill="#ffae00"/>
+  <circle cx="103" cy="129" r="4.8" fill="#130d1e"/>
+  <circle cx="153" cy="129" r="4.8" fill="#130d1e"/>
+  <circle cx="99" cy="124" r="3.6" fill="#ffffff"/>
+  <circle cx="149" cy="124" r="3.6" fill="#ffffff"/>
+  <!-- Confident eyebrows -->
+  <path d="M84 111 L115 117 M172 111 L141 117" stroke="#110e1c" stroke-width="6" stroke-linecap="round"/>
+
+  <!-- Heroic grin -->
+  <path d="M110 156 Q128 168 148 153" fill="none" stroke="#110e1c" stroke-width="5.5" stroke-linecap="round"/>
+
+  <!-- Sculpted Splatoon Captain Cap! -->
+  <path d="M46 84 C50 38 86 18 128 18 C170 18 206 38 210 84 Z" fill="url(#cap4)" stroke="#110e1c" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M42 84 Q128 66 214 84 L204 102 Q128 88 52 102 Z" fill="url(#gold4)" stroke="#110e1c" stroke-width="6.5" stroke-linejoin="round"/>
+  <!-- Golden Star Emblem on Captain Cap -->
+  <polygon points="128,32 135,47 151,49 139,59 142,74 128,66 114,74 117,59 105,49 121,47" fill="url(#gold4)" stroke="#110e1c" stroke-width="4.5" stroke-linejoin="round"/>
+  <path d="M74 42 Q100 30 120 30" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" opacity="0.45"/>
+</svg>

@@ -1480,9 +1480,10 @@ export class GameHUD {
     locked: boolean,
     nowSec: number,
   ): { card: HTMLDivElement; canvas: HTMLCanvasElement } {
+    const catClass = item.category === 'enemy' ? 'is-cat-enemy' : 'is-cat-gadget';
     const card = el(
       'div',
-      locked ? 'tutorial-item is-locked' : `tutorial-item is-${item.accent}`,
+      locked ? `tutorial-item is-locked ${catClass}` : `tutorial-item is-${item.accent} ${catClass}`,
     );
     const thumbWrap = el('div', 'tutorial-thumb-wrap');
     const thumbCanvas = document.createElement('canvas');
@@ -1558,12 +1559,21 @@ export class GameHUD {
     this.buildBody.append(metaRow);
 
     const nowSec = typeof performance !== 'undefined' ? performance.now() / 1000 : 0;
-    for (const id of TUTORIAL_DISPLAY_ORDER) {
-      const def = TUTORIAL_ITEMS[id];
-      const unlocked = this.callbacks.hasSeenTutorial(id);
-      const { card, canvas } = this.createTutorialCard(def, !unlocked, nowSec);
-      this.codexThumbs.push({ canvas, id, locked: !unlocked });
-      this.buildBody.append(card);
+    const sections: Array<{ cat: 'enemy' | 'gadget'; label: string }> = [
+      { cat: 'enemy', label: '👾 敌方怪物与首领（需击破防触底）' },
+      { cat: 'gadget', label: '⚙️ 场地机关与道具（战术触发 / 躲避）' },
+    ];
+    for (const sec of sections) {
+      const head = el('div', `codex-group-head is-${sec.cat}`, sec.label);
+      this.buildBody.append(head);
+      for (const id of TUTORIAL_DISPLAY_ORDER) {
+        const def = TUTORIAL_ITEMS[id];
+        if (def.category !== sec.cat) continue;
+        const unlocked = this.callbacks.hasSeenTutorial(id);
+        const { card, canvas } = this.createTutorialCard(def, !unlocked, nowSec);
+        this.codexThumbs.push({ canvas, id, locked: !unlocked });
+        this.buildBody.append(card);
+      }
     }
   }
 

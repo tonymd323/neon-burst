@@ -1,0 +1,30 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <linearGradient id="sharkBody" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#69f0ff"/>
+      <stop offset="55%" stop-color="#00b4e6"/>
+      <stop offset="100%" stop-color="#0066a8"/>
+    </linearGradient>
+  </defs>
+  <!-- Top-left right triangle shark body -->
+  <path d="M26 26 L230 26 Q238 26 232 34 L34 232 Q26 238 26 230 Z" fill="url(#sharkBody)" stroke="#120d1d" stroke-width="9" stroke-linejoin="round"/>
+  <!-- Glossy sheen -->
+  <ellipse cx="82" cy="54" rx="34" ry="10" fill="#ffffff" opacity="0.6"/>
+  <!-- Bright yellow bumper jaw trim along 45-deg hypotenuse -->
+  <line x1="216" y1="36" x2="36" y2="216" stroke="#ffea28" stroke-width="18" stroke-linecap="round"/>
+  <line x1="216" y1="36" x2="36" y2="216" stroke="#120d1d" stroke-width="6" stroke-linecap="round"/>
+  <!-- Crisp cartoon shark teeth biting along the hypotenuse! -->
+  <g fill="#ffffff" stroke="#120d1d" stroke-width="5.5" stroke-linejoin="round">
+    <polygon points="196,46 196,76 166,76"/>
+    <polygon points="160,82 160,112 130,112"/>
+    <polygon points="124,118 124,148 94,148"/>
+    <polygon points="88,154 88,184 58,184"/>
+  </g>
+  <!-- Fierce funny shark eye -->
+  <circle cx="88" cy="88" r="24" fill="#ffffff" stroke="#120d1d" stroke-width="7"/>
+  <circle cx="94" cy="92" r="11" fill="#120d1d"/>
+  <circle cx="88" cy="84" r="5" fill="#ffffff"/>
+  <path d="M62 66 L112 78" stroke="#120d1d" stroke-width="9" stroke-linecap="round"/>
+  <!-- Gill marks -->
+  <path d="M44 114 Q52 122 44 132 M56 106 Q64 114 56 124" fill="none" stroke="#004c80" stroke-width="5" stroke-linecap="round"/>
+</svg>
