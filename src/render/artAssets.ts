@@ -12,7 +12,9 @@ export type ArtAssetKey =
   | 'hero_inkling_ace'
   | 'hero_octo_punk'
   | 'hero_reef_tech'
-  | 'hero_gold_captain';
+  | 'hero_gold_captain'
+  | 'hero_abyss_valkyrie'
+  | 'hero_inferno_reaper';
 
 const ASSET_PATHS: Record<ArtAssetKey, string> = {
   arena_court: './assets/art/arena_court.jpg',
@@ -27,6 +29,8 @@ const ASSET_PATHS: Record<ArtAssetKey, string> = {
   hero_octo_punk: './assets/art/hero_octo_punk.svg',
   hero_reef_tech: './assets/art/hero_reef_tech.svg',
   hero_gold_captain: './assets/art/hero_gold_captain.svg',
+  hero_abyss_valkyrie: './assets/art/hero_abyss_valkyrie.svg',
+  hero_inferno_reaper: './assets/art/hero_inferno_reaper.svg',
 };
 
 const loadedImages = new Map<ArtAssetKey, HTMLImageElement>();
@@ -65,6 +69,10 @@ export function getHeroArtKey(heroId: HeroId): ArtAssetKey {
       return 'hero_reef_tech';
     case 'gold_captain':
       return 'hero_gold_captain';
+    case 'abyss_valkyrie':
+      return 'hero_abyss_valkyrie';
+    case 'inferno_reaper':
+      return 'hero_inferno_reaper';
     default:
       return 'hero_inkling_ace';
   }

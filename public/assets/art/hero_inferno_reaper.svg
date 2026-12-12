@@ -1,0 +1,46 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <radialGradient id="bgR" cx="50%" cy="40%" r="68%">
+      <stop offset="0%" stop-color="#8a1a12"/>
+      <stop offset="55%" stop-color="#350c14"/>
+      <stop offset="100%" stop-color="#0d060b"/>
+    </radialGradient>
+    <linearGradient id="flameR" x1="0" y1="1" x2="0.4" y2="0">
+      <stop offset="0%" stop-color="#ff2e1a"/>
+      <stop offset="55%" stop-color="#ff8a1f"/>
+      <stop offset="100%" stop-color="#fff05a"/>
+    </linearGradient>
+    <linearGradient id="hoodR" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#3a1924"/>
+      <stop offset="100%" stop-color="#170b14"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="url(#bgR)"/>
+  <!-- Hellfire burst backdrop -->
+  <g opacity="0.32" fill="#ff5522">
+    <path d="M128 122 L8 0 L72 0 Z M128 122 L256 20 L256 88 Z M128 122 L0 198 L26 256 Z M128 122 L256 205 L224 256 Z"/>
+  </g>
+  <!-- Embers -->
+  <circle cx="44" cy="64" r="7" fill="#ffdf4d" opacity="0.75"/>
+  <circle cx="216" cy="54" r="9" fill="#ff6622" opacity="0.7"/>
+  <circle cx="206" cy="186" r="6" fill="#ffdf4d" opacity="0.7"/>
+  <!-- Diablo-inspired Cyber Horns -->
+  <path d="M68 78 C36 62 28 30 48 16 C48 40 62 52 84 58 Z" fill="url(#flameR)" stroke="#12080d" stroke-width="6.5" stroke-linejoin="round"/>
+  <path d="M188 78 C220 62 228 30 208 16 C208 40 194 52 172 58 Z" fill="url(#flameR)" stroke="#12080d" stroke-width="6.5" stroke-linejoin="round"/>
+  <!-- Dark Armored Cloak + Molten Scarf -->
+  <path d="M32 256 C40 196 76 176 128 176 C180 176 216 196 224 256 Z" fill="url(#hoodR)" stroke="#12080d" stroke-width="7"/>
+  <path d="M68 188 C94 214 162 214 188 188 L174 234 C150 246 106 246 82 234 Z" fill="url(#flameR)" stroke="#12080d" stroke-width="6" stroke-linejoin="round"/>
+  <!-- Reaper Hood Silhouette -->
+  <path d="M52 132 C48 56 84 26 128 26 C172 26 208 56 204 132 C202 168 178 192 128 192 C78 192 54 168 52 132 Z" fill="url(#hoodR)" stroke="#12080d" stroke-width="7.5" stroke-linejoin="round"/>
+  <!-- Shadowed Face Core -->
+  <path d="M76 122 C76 80 98 64 128 64 C158 64 180 80 180 122 C180 158 158 176 128 176 C98 176 76 158 76 122 Z" fill="#180d18" stroke="#ff5522" stroke-width="3.5"/>
+  <!-- Fierce Glowing Hellfire Eyes -->
+  <polygon points="88,114 118,122 108,136 86,128" fill="#fff05a" stroke="#ff331a" stroke-width="3" stroke-linejoin="round"/>
+  <polygon points="168,114 138,122 148,136 170,128" fill="#fff05a" stroke="#ff331a" stroke-width="3" stroke-linejoin="round"/>
+  <!-- Cyber Oni / Skull Mask Jaw -->
+  <path d="M84 146 L128 136 L172 146 L160 174 L128 182 L96 174 Z" fill="#291622" stroke="#12080d" stroke-width="5.5" stroke-linejoin="round"/>
+  <path d="M100 156 L112 164 L128 154 L144 164 L156 156" fill="none" stroke="url(#flameR)" stroke-width="4.5" stroke-linecap="round" stroke-linejoin="round"/>
+  <!-- Forehead Soulstone Gem -->
+  <polygon points="128,44 140,68 128,84 116,68" fill="url(#flameR)" stroke="#12080d" stroke-width="4.5" stroke-linejoin="round"/>
+  <polygon points="128,52 134,66 128,74 122,66" fill="#fff8b0"/>
+</svg>

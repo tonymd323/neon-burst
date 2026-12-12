@@ -7,7 +7,9 @@ import {
   BossEventDef,
   BossEventId,
   CELL_SIZE,
+  CubePowerId,
   DefeatReason,
+  EquipAffixId,
   EquipId,
   FloatingText,
   GameEvent,
@@ -15,10 +17,12 @@ import {
   GamePhase,
   GameSnapshot,
   HeroId,
+  JourneyMilestoneId,
   LAUNCH_Y,
   LaserBeam,
   MetaBonuses,
   MetaState,
+  ParagonBranchId,
   PerkDef,
   PerkId,
   StarterCoreId,
@@ -52,18 +56,29 @@ import {
 } from './perks';
 import { BoardManager, isSolidTile } from './board';
 import {
+  AFFIX_REFORGE_COST,
+  CUBE_POWER_DEFS,
   EQUIP_DEFS,
   HERO_DEFS,
+  JOURNEY_MILESTONES,
+  PARAGON_BRANCH_MAX,
   calculateRunInkCoins,
+  calculateRunParagonXp,
   computeMetaBonuses,
+  createEmptyJourney,
   getEquipActionCost,
   getHeroActionCost,
+  getUnspentParagonPoints,
+  grantParagonXp,
+  isMilestoneClaimable,
   loadMetaState,
+  rollEquipmentAffix,
   saveMetaState,
 } from './meta';
 
 import {
   ensureSeasonStorage,
+  getActiveStorageSeasonId,
   getCurrentSeasonStorageKeys,
   type SeasonStorageKeys,
 } from './season';
@@ -182,7 +197,10 @@ export class GameEngine {
   private suppressingOverdriveCharge = false;
   private meta: MetaState = loadMetaState();
   private lastRunCoinsEarned = 0;
+  private lastRunParagonXp = 0;
   private runCoinsAwarded = false;
+  private runKills = 0;
+  private cubeEchoUsedThisTurn = false;
   private damageRemainder = 0.5;
 
   constructor(onEvent?: (ev: GameEvent) => void) {
@@ -278,10 +296,26 @@ export class GameEngine {
   }
 
   getMetaState(): MetaState {
+    const activeSeasonId = getActiveStorageSeasonId();
+    if (this.meta.journey.seasonId !== activeSeasonId) {
+      this.meta.journey = createEmptyJourney(activeSeasonId);
+      saveMetaState(this.meta);
+    }
     return {
       ...this.meta,
       heroLevels: { ...this.meta.heroLevels },
       equipLevels: { ...this.meta.equipLevels },
+      equipAffixes: { ...this.meta.equipAffixes },
+      cubeUnlocked: [...this.meta.cubeUnlocked],
+      paragon: {
+        level: this.meta.paragon.level,
+        xp: this.meta.paragon.xp,
+        points: { ...this.meta.paragon.points },
+      },
+      journey: {
+        ...this.meta.journey,
+        claimed: [...this.meta.journey.claimed],
+      },
     };
   }
 
@@ -349,6 +383,92 @@ export class GameEngine {
     return true;
   }
 
+  reforgeEquipAffix(id: EquipId): EquipAffixId | null {
+    if (!(id in EQUIP_DEFS)) return null;
+    if ((this.meta.equipLevels[id] ?? 0) <= 0) return null;
+    if (this.meta.inkCoins < AFFIX_REFORGE_COST) return null;
+    this.meta.inkCoins -= AFFIX_REFORGE_COST;
+    const rolled = rollEquipmentAffix(this.meta.equipAffixes[id]);
+    this.meta.equipAffixes[id] = rolled;
+    saveMetaState(this.meta);
+    return rolled;
+  }
+
+  unlockOrEquipCubePower(id: CubePowerId): boolean {
+    const def = CUBE_POWER_DEFS[id];
+    if (!def) return false;
+    const unlocked = this.meta.cubeUnlocked.includes(id);
+    if (!unlocked) {
+      if (this.meta.inkCoins < def.unlockCost) return false;
+      this.meta.inkCoins -= def.unlockCost;
+      this.meta.cubeUnlocked.push(id);
+    }
+    if (def.slot === 'weapon') {
+      this.meta.cubeWeaponPower = this.meta.cubeWeaponPower === id && unlocked ? null : id;
+    } else {
+      this.meta.cubeCharmPower = this.meta.cubeCharmPower === id && unlocked ? null : id;
+    }
+    saveMetaState(this.meta);
+    return true;
+  }
+
+  allocateParagonPoint(branch: ParagonBranchId): boolean {
+    if (getUnspentParagonPoints(this.meta) <= 0) return false;
+    const cur = this.meta.paragon.points[branch] ?? 0;
+    if (cur >= PARAGON_BRANCH_MAX) return false;
+    this.meta.paragon.points[branch] = cur + 1;
+    saveMetaState(this.meta);
+    return true;
+  }
+
+  resetParagonPoints(): boolean {
+    const p = this.meta.paragon.points;
+    if (p.offense + p.precision + p.arcane + p.fortune <= 0) return false;
+    p.offense = 0;
+    p.precision = 0;
+    p.arcane = 0;
+    p.fortune = 0;
+    saveMetaState(this.meta);
+    return true;
+  }
+
+  claimJourneyMilestone(id: JourneyMilestoneId): boolean {
+    const def = JOURNEY_MILESTONES.find((m) => m.id === id);
+    if (!def || !isMilestoneClaimable(this.meta, id)) {
+      return false;
+    }
+    this.meta.journey.claimed.push(id);
+    if (def.rewardCoins > 0) {
+      this.meta.inkCoins += def.rewardCoins;
+    }
+    if (def.rewardParagonXp > 0) {
+      grantParagonXp(this.meta, def.rewardParagonXp);
+    }
+    if (def.unlockHero) {
+      if ((this.meta.heroLevels[def.unlockHero] ?? 0) <= 0) {
+        this.meta.heroLevels[def.unlockHero] = 1;
+        this.meta.selectedHero = def.unlockHero;
+      } else {
+        this.meta.inkCoins += HERO_DEFS[def.unlockHero].unlockCost;
+      }
+    }
+    if (def.unlockEquip) {
+      const eq = EQUIP_DEFS[def.unlockEquip];
+      if ((this.meta.equipLevels[def.unlockEquip] ?? 0) <= 0) {
+        this.meta.equipLevels[def.unlockEquip] = 1;
+        if (eq.slot === 'weapon') {
+          this.meta.equippedWeapon = def.unlockEquip;
+        } else {
+          this.meta.equippedCharm = def.unlockEquip;
+        }
+      } else {
+        this.meta.inkCoins += eq.unlockCost;
+      }
+    }
+    saveMetaState(this.meta);
+    return true;
+  }
+
   setUnlockedTier(tier: number): void {
     const clamped = Math.max(1, Math.min(5, Math.floor(tier || 1)));
     if (clamped > this.unlockedTier) {
@@ -377,7 +497,10 @@ export class GameEngine {
     this.wave = 1;
     this.score = 0;
     this.lastRunCoinsEarned = 0;
+    this.lastRunParagonXp = 0;
     this.runCoinsAwarded = false;
+    this.runKills = 0;
+    this.cubeEchoUsedThisTurn = false;
     this.damageRemainder = 0.5;
     this.totalBalls = (mode === 'zen' ? 30 : 6) + metaBonuses.bonusBalls;
     this.pendingBallsGained = 0;
@@ -393,6 +516,9 @@ export class GameEngine {
     this.launchX = BOARD_WIDTH / 2;
     this.nextLaunchX = null;
     this.perks = createEmptyPerks();
+    for (const pId of metaBonuses.startingPerks) {
+      this.perks[pId] = Math.min(PERK_DEFS[pId].maxStacks, (this.perks[pId] ?? 0) + 1);
+    }
     this.perkChoices = [];
     this.eventChoices = [];
     this.starterCore = null;
@@ -454,9 +580,13 @@ export class GameEngine {
     this.starterCore = coreId;
     this.totalBalls = 6 + def.bonusBalls + metaBonuses.bonusBalls;
     this.perks = createEmptyPerks();
+    for (const pId of metaBonuses.startingPerks) {
+      this.perks[pId] = Math.min(PERK_DEFS[pId].maxStacks, (this.perks[pId] ?? 0) + 1);
+    }
     for (const [perkId, stacks] of Object.entries(def.startingPerks)) {
       if (stacks && stacks > 0) {
-        this.perks[perkId as PerkId] = stacks;
+        const key = perkId as PerkId;
+        this.perks[key] = Math.min(PERK_DEFS[key].maxStacks, (this.perks[key] ?? 0) + stacks);
       }
     }
     this.checkSynergyUnlocks();
@@ -593,6 +723,7 @@ export class GameEngine {
     const baseAngle = this.aimPreview.angle;
     const ballSpeed = BASE_BALL_SPEED * stats.speedMultiplier;
     const extraOdPierce = isOd && this.starterCore === 'phantom_core' ? 2 : 0;
+    const totalPierce = stats.pierceCount + extraOdPierce + metaBonuses.bonusPierce;
 
     const mainCount = Math.max(1, Math.round(this.totalBalls * stats.ballCountMultiplier));
     const totalSideBalls =
@@ -611,7 +742,7 @@ export class GameEngine {
       damage: primaryDamage,
       speed: ballSpeed,
       hue: primaryHue,
-      pierceLeft: stats.pierceCount + extraOdPierce,
+      pierceLeft: totalPierce,
     });
 
     for (let i = 0; i < totalSideBalls; i++) {
@@ -625,7 +756,7 @@ export class GameEngine {
         damage: primaryDamage,
         speed: ballSpeed,
         hue: sideHue,
-        pierceLeft: stats.pierceCount + extraOdPierce,
+        pierceLeft: totalPierce,
       });
     }
 
@@ -637,7 +768,7 @@ export class GameEngine {
         damage: primaryDamage,
         speed: ballSpeed,
         hue: primaryHue,
-        pierceLeft: stats.pierceCount + extraOdPierce,
+        pierceLeft: totalPierce,
       });
     }
 
@@ -651,6 +782,7 @@ export class GameEngine {
     this.splitterClonesThisTurn.clear();
     this.prismClonesThisTurn = 0;
     this.blackHoleSwallowedThisTurn = 0;
+    this.cubeEchoUsedThisTurn = false;
 
     for (const tile of this.board.tiles) {
       tile.triggeredThisTurn = false;
@@ -974,6 +1106,8 @@ export class GameEngine {
       heroInkHue: metaBonuses.heroHue,
       inkCoins: this.meta.inkCoins,
       lastRunCoinsEarned: this.lastRunCoinsEarned,
+      lastRunParagonXp: this.lastRunParagonXp,
+      paragonLevel: this.meta.paragon.level,
     };
   }
 
@@ -1443,12 +1577,19 @@ export class GameEngine {
     }
 
     const metaBonuses = this.getMetaBonuses();
+    if (metaBonuses.comboChargePulse && this.combo % 10 === 0) {
+      this.chargeOverdrive(2.5, stats);
+    }
     const totalCritChance = Math.min(
       0.95,
       stats.critChance + metaBonuses.bonusCritChance + this.overdriveCritBonusThisTurn,
     );
     const isCrit = totalCritChance > 0 && Math.random() < totalCritChance;
-    const damage = this.computeDamage(ball.damage, isCrit, metaBonuses.bonusCritMult);
+    const isBossOrElite = tile.kind === 'boss_core' || Boolean(tile.isElite);
+    const effectiveBase = isBossOrElite
+      ? ball.damage * metaBonuses.bossDamageMult
+      : ball.damage;
+    const damage = this.computeDamage(effectiveBase, isCrit, metaBonuses.bonusCritMult);
     const center = tileCenter(tile);
 
     const destroyed = this.board.damageTile(
@@ -1533,6 +1674,20 @@ export class GameEngine {
     ball.vx = reflected.vx;
     ball.vy = reflected.vy;
     this.handleHorizontalLock(ball);
+
+    if (metaBonuses.echoVolleyBonus && !this.cubeEchoUsedThisTurn && !ball.isPhantom) {
+      this.cubeEchoUsedThisTurn = true;
+      const spd = Math.hypot(ball.vx, ball.vy) || BASE_BALL_SPEED;
+      const ang = Math.atan2(ball.vy, ball.vx) + DEG_24_RAD * 0.7;
+      this.spawnPhantomBall(
+        ball.x,
+        ball.y,
+        Math.cos(ang) * spd,
+        Math.sin(ang) * spd,
+        Math.max(1, Math.round(ball.damage * 0.85)),
+        metaBonuses.heroHue,
+      );
+    }
 
     if (
       tile.kind === 'tri_tl' ||
@@ -1733,8 +1888,29 @@ export class GameEngine {
       this.victoryAchieved,
       metaBonuses.coinMult,
     );
+    const xpEarned = calculateRunParagonXp(
+      this.wave,
+      this.score,
+      this.crisisTier,
+      this.victoryAchieved,
+    );
     this.lastRunCoinsEarned = earned;
+    this.lastRunParagonXp = xpEarned;
     this.meta.inkCoins += earned;
+    grantParagonXp(this.meta, xpEarned);
+
+    const activeSeasonId = getActiveStorageSeasonId();
+    if (this.meta.journey.seasonId !== activeSeasonId) {
+      this.meta.journey = createEmptyJourney(activeSeasonId);
+    }
+    this.meta.journey.runsPlayed += 1;
+    this.meta.journey.maxWave = Math.max(this.meta.journey.maxWave, this.wave);
+    this.meta.journey.maxCombo = Math.max(this.meta.journey.maxCombo, this.maxCombo);
+    this.meta.journey.totalKills += this.runKills;
+    if (this.victoryAchieved) {
+      this.meta.journey.victories += 1;
+    }
+
     this.runCoinsAwarded = true;
     saveMetaState(this.meta);
   }
@@ -1807,7 +1983,8 @@ export class GameEngine {
     if (wasBossTurn && !bossStillAlive) {
       this.bossTurnsLeft = null;
       const maxShield = this.getEffectiveMaxShield();
-      this.coreShield = Math.min(maxShield, this.coreShield + 1);
+      const extraHeal = this.getMetaBonuses().bossKillHealShield ? 1 : 0;
+      this.coreShield = Math.min(maxShield, this.coreShield + 1 + extraHeal);
       this.rerollsLeft += 1;
     } else if (wasBossTurn && bossStillAlive) {
       this.bossTurnsLeft = Math.max(0, (this.bossTurnsLeft ?? 1) - 1);
@@ -1900,6 +2077,12 @@ export class GameEngine {
         true,
         metaBonuses.coinMult,
       );
+      this.lastRunParagonXp = calculateRunParagonXp(
+        this.wave,
+        this.score,
+        this.crisisTier,
+        true,
+      );
       const nextTier = Math.min(5, this.crisisTier + 1);
       if (nextTier > this.unlockedTier) {
         this.unlockedTier = nextTier;
@@ -1948,6 +2131,7 @@ export class GameEngine {
         );
       }
     } else if (ev.type === 'brick_destroy') {
+      this.runKills += 1;
       this.addScore(10 + this.wave * 5);
       this.chargeOverdrive(3.8, stats);
     } else if (ev.type === 'shield_break') {

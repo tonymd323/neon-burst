@@ -18,7 +18,11 @@ import {
 import {
   HERO_DEFS,
   EQUIP_DEFS,
+  AFFIX_REFORGE_COST,
   calculateRunInkCoins,
+  computeMetaBonuses,
+  getUnspentParagonPoints,
+  grantParagonXp,
 } from '../src/game/meta';
 import {
   TUTORIAL_DISPLAY_ORDER,
@@ -878,5 +882,74 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
         });
       }
     }
+  });
+
+  it('Diablo-inspired seasonal heroes, legendary weapons, Mystic affix reforge, Kanai Cube, Paragon, and Season Journey work end-to-end', () => {
+    const engine = new GameEngine();
+    const internalMeta = (engine as unknown as { meta: ReturnType<GameEngine['getMetaState']> }).meta;
+    internalMeta.inkCoins = 1600;
+
+    // 1. Unlock S1 Seasonal Legendary Hero (Abyss Valkyrie) & Weapon (Thunderfury Nozzle)
+    expect(engine.unlockOrUpgradeHero('abyss_valkyrie')).toBe(true);
+    expect(engine.unlockOrUpgradeEquip('thunderfury_nozzle')).toBe(true);
+    expect(engine.unlockOrUpgradeEquip('soulstone_relic')).toBe(true);
+
+    engine.startGame('roguelite');
+    const snap = engine.getSnapshot();
+    expect(snap.heroId).toBe('abyss_valkyrie');
+    expect(snap.heroInkHue).toBe(HERO_DEFS.abyss_valkyrie.inkHue);
+    // Starting legendary perks granted automatically on Turn 1!
+    expect(snap.perks.thunder_crit).toBe(1);
+    expect(snap.perks.corrosion).toBe(1);
+
+    // 2. Mystic Affix Reforge deducts 35 coins and never rolls identical affix back-to-back
+    const coinsBeforeReforge = engine.getMetaState().inkCoins;
+    const affix1 = engine.reforgeEquipAffix('thunderfury_nozzle');
+    expect(affix1).not.toBeNull();
+    expect(engine.getMetaState().inkCoins).toBe(coinsBeforeReforge - AFFIX_REFORGE_COST);
+    const affix2 = engine.reforgeEquipAffix('thunderfury_nozzle');
+    expect(affix2).not.toBeNull();
+    expect(affix2).not.toBe(affix1);
+
+    // 3. Kanai's Cube unlocks & equips powers in weapon + charm slots
+    expect(engine.unlockOrEquipCubePower('cube_boss_bane')).toBe(true);
+    expect(engine.unlockOrEquipCubePower('cube_reroll_tome')).toBe(true);
+    let bonuses = computeMetaBonuses(engine.getMetaState());
+    expect(bonuses.bossDamageMult).toBeGreaterThanOrEqual(1.1);
+    expect(bonuses.bonusRerolls).toBeGreaterThanOrEqual(1);
+    expect(bonuses.bonusPierce).toBe(1); // Abyss Valkyrie Lv.1 passive
+
+    // Clicking active power toggles it off without charging coins again
+    const coinsBeforeToggle = engine.getMetaState().inkCoins;
+    expect(engine.unlockOrEquipCubePower('cube_boss_bane')).toBe(true);
+    expect(engine.getMetaState().cubeWeaponPower).toBeNull();
+    expect(engine.getMetaState().inkCoins).toBe(coinsBeforeToggle);
+
+    // 4. Diablo Paragon Board XP, leveling, point allocation, and free respec
+    const gainedLvls = grantParagonXp(internalMeta, 600);
+    expect(gainedLvls).toBeGreaterThanOrEqual(2);
+    expect(getUnspentParagonPoints(engine.getMetaState())).toBe(gainedLvls);
+    const dmgBefore = computeMetaBonuses(engine.getMetaState()).damageMult;
+    expect(engine.allocateParagonPoint('offense')).toBe(true);
+    expect(computeMetaBonuses(engine.getMetaState()).damageMult).toBeCloseTo(dmgBefore + 0.01, 4);
+    expect(engine.resetParagonPoints()).toBe(true);
+    expect(getUnspentParagonPoints(engine.getMetaState())).toBe(gainedLvls);
+
+    // 5. Season Journey claim: unlocking already-owned S1 weapon refunds its cost & prevents double-claim
+    internalMeta.journey.runsPlayed = 5;
+    internalMeta.journey.maxWave = 10;
+    const coinsBeforeJourney = engine.getMetaState().inkCoins;
+    expect(engine.claimJourneyMilestone('j_boss_slayer')).toBe(true);
+    expect(engine.getMetaState().inkCoins).toBe(
+      coinsBeforeJourney + EQUIP_DEFS.thunderfury_nozzle.unlockCost,
+    );
+    expect(engine.claimJourneyMilestone('j_boss_slayer')).toBe(false);
+
+    // Claiming unowned S1 Hero milestone unlocks it for free if locked, or refunds if owned
+    internalMeta.heroLevels.abyss_valkyrie = 0;
+    internalMeta.selectedHero = 'inkling_ace';
+    expect(engine.claimJourneyMilestone('j_wave_10')).toBe(true);
+    expect(engine.getMetaState().heroLevels.abyss_valkyrie).toBe(1);
+    expect(engine.getMetaState().selectedHero).toBe('abyss_valkyrie');
   });
 });

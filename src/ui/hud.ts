@@ -8,26 +8,44 @@ import {
   getSynergyHintForPerk,
 } from '../game/perks';
 import {
+  AFFIX_REFORGE_COST,
+  CUBE_POWER_DEFS,
+  CUBE_POWER_LIST,
+  EQUIP_AFFIX_DEFS,
   EQUIP_DEFS,
   EQUIP_LIST,
   EQUIP_MAX_LEVEL,
   HERO_DEFS,
   HERO_LIST,
   HERO_MAX_LEVEL,
+  JOURNEY_MILESTONES,
+  PARAGON_BRANCHES,
+  PARAGON_BRANCH_MAX,
+  PARAGON_MAX_LEVEL,
   calculateRunInkCoins,
+  calculateRunParagonXp,
   computeMetaBonuses,
+  countPendingMetaBadges,
   getEquipActionCost,
   getHeroActionCost,
+  getSeasonTheme,
+  getUnspentParagonPoints,
+  isMilestoneClaimable,
+  paragonXpForNextLevel,
 } from '../game/meta';
 import type {
   BossEventId,
+  CubePowerId,
   DefeatReason,
   EquipId,
   GameMode,
   GamePhase,
   GameSnapshot,
   HeroId,
+  JourneyMilestoneId,
+  MetaRarity,
   MetaState,
+  ParagonBranchId,
   PerkDef,
   PerkId,
   PerkRarity,
@@ -80,6 +98,11 @@ export interface HudCallbacks {
   onUpgradeHero: (id: HeroId) => boolean;
   onEquipItem: (id: EquipId) => boolean;
   onUpgradeEquip: (id: EquipId) => boolean;
+  onReforgeEquip: (id: EquipId) => boolean;
+  onToggleCubePower: (id: CubePowerId) => boolean;
+  onAllocateParagon: (branch: ParagonBranchId) => boolean;
+  onResetParagon: () => boolean;
+  onClaimJourney: (id: JourneyMilestoneId) => boolean;
 }
 
 interface ChoiceSlotRefs {
@@ -138,6 +161,19 @@ function defeatReasonText(reason: DefeatReason): string {
   }
 }
 
+function metaRarityLabel(rarity: MetaRarity): string {
+  switch (rarity) {
+    case 'seasonal':
+      return '赛季传奇';
+    case 'legendary':
+      return '太古传奇';
+    case 'epic':
+      return '史诗';
+    default:
+      return '精良';
+  }
+}
+
 function romanTier(tier: number): string {
   return ['I', 'II', 'III', 'IV', 'V'][Math.max(0, Math.min(4, tier - 1))] ?? 'I';
 }
@@ -185,19 +221,22 @@ export class GameHUD {
   private readonly stageHeroLvl: HTMLSpanElement;
   private readonly stageGearRow: HTMLDivElement;
   private readonly stageBonusEl: HTMLDivElement;
+  private readonly armoryBtn: HTMLButtonElement;
   private readonly tierButtons: HTMLButtonElement[] = [];
   private readonly tierFeedback: HTMLDivElement;
   private selectedCrisisTier = 1;
   private unlockedTier = 1;
 
-  // Meta Progression Armory Modal
+  // Meta Progression Armory Modal (Diablo-Inspired)
   private readonly metaModal: HTMLDivElement;
   private readonly metaCoinValue: HTMLSpanElement;
   private readonly metaTabHeroes: HTMLButtonElement;
   private readonly metaTabEquip: HTMLButtonElement;
+  private readonly metaTabCube: HTMLButtonElement;
+  private readonly metaTabJourney: HTMLButtonElement;
   private readonly metaBody: HTMLDivElement;
   private readonly metaBonusBar: HTMLDivElement;
-  private activeMetaTab: 'heroes' | 'equip' = 'heroes';
+  private activeMetaTab: 'heroes' | 'equip' | 'cube' | 'journey' = 'heroes';
   private metaHeroCanvases: Array<{ canvas: HTMLCanvasElement; id: HeroId; locked: boolean }> = [];
 
   // Starter, Perk, Event, Victory, Game Over Modals
@@ -479,13 +518,13 @@ export class GameHUD {
 
     const stageFootRow = el('div', 'hero-stage-foot');
     this.stageBonusEl = el('div', 'hero-stage-bonus', '初始球 +3 · 充能 +18%');
-    const armoryBtn = el('button', 'hero-armory-btn', '🧬 英雄与装备');
-    armoryBtn.type = 'button';
-    armoryBtn.addEventListener('click', () => {
-      armoryBtn.blur();
+    this.armoryBtn = el('button', 'hero-armory-btn', '🧬 暗黑工坊');
+    this.armoryBtn.type = 'button';
+    this.armoryBtn.addEventListener('click', () => {
+      this.armoryBtn.blur();
       this.openMetaModal('heroes');
     });
-    stageFootRow.append(this.stageBonusEl, armoryBtn);
+    stageFootRow.append(this.stageBonusEl, this.armoryBtn);
 
     stageInfo.append(stageTopRow, this.stageGearRow, stageFootRow);
     this.stageCard.append(stagePortraitWrap, stageInfo);
@@ -916,29 +955,40 @@ export class GameHUD {
     );
     this.rankModal.append(rankPanel);
 
-    // 12. Meta Progression Armory Modal (Heroes & Starting Equipment)
+    // 12. Meta Progression Armory Modal (Diablo-Inspired Heroes, Gear, Cube/Paragon, Season Journey)
     this.metaModal = el('div', 'modal-overlay is-top-layer meta-modal');
     this.metaModal.setAttribute('aria-hidden', 'true');
     const metaPanel = el('div', 'sheet-panel meta-sheet-panel');
     const metaHead = el('div', 'sheet-head');
-    metaHead.append(el('h3', 'sheet-title', '🧬 英雄与装备'));
+    metaHead.append(el('h3', 'sheet-title', '🧬 暗黑赛季工坊'));
     const metaHeadRight = el('div', 'hud-actions');
     this.metaCoinValue = el('span', 'meta-wallet-pill', '🪙 120 喷墨币');
     const metaClose = el('button', 'sheet-close', '✕');
     metaClose.type = 'button';
-    metaClose.setAttribute('aria-label', '关闭英雄与装备');
+    metaClose.setAttribute('aria-label', '关闭养成工坊');
     metaClose.addEventListener('click', () => this.closeOverlay(this.metaModal));
     metaHeadRight.append(this.metaCoinValue, metaClose);
     metaHead.append(metaHeadRight);
 
-    const metaTabs = el('div', 'tab-row');
-    this.metaTabHeroes = el('button', 'tab-btn is-active', '🦸 英雄角色');
+    const metaTabs = el('div', 'tab-row meta-tab-row');
+    this.metaTabHeroes = el('button', 'tab-btn is-active', '🦸 英雄');
     this.metaTabHeroes.type = 'button';
-    this.metaTabEquip = el('button', 'tab-btn', '🎒 初始装备');
+    this.metaTabEquip = el('button', 'tab-btn', '⚔️ 装备');
     this.metaTabEquip.type = 'button';
+    this.metaTabCube = el('button', 'tab-btn', '🧊 魔盒·巅峰');
+    this.metaTabCube.type = 'button';
+    this.metaTabJourney = el('button', 'tab-btn', '🏆 旅程');
+    this.metaTabJourney.type = 'button';
     this.metaTabHeroes.addEventListener('click', () => this.setMetaTab('heroes'));
     this.metaTabEquip.addEventListener('click', () => this.setMetaTab('equip'));
-    metaTabs.append(this.metaTabHeroes, this.metaTabEquip);
+    this.metaTabCube.addEventListener('click', () => this.setMetaTab('cube'));
+    this.metaTabJourney.addEventListener('click', () => this.setMetaTab('journey'));
+    metaTabs.append(
+      this.metaTabHeroes,
+      this.metaTabEquip,
+      this.metaTabCube,
+      this.metaTabJourney,
+    );
 
     this.metaBonusBar = el('div', 'meta-bonus-bar', '');
     this.metaBody = el('div', 'meta-scroll');
@@ -1201,7 +1251,7 @@ export class GameHUD {
     }
   }
 
-  openMetaModal(initialTab: 'heroes' | 'equip' = 'heroes'): void {
+  openMetaModal(initialTab: 'heroes' | 'equip' | 'cube' | 'journey' = 'heroes'): void {
     this.setMetaTab(initialTab);
     this.setModalOpen(this.metaModal, true);
   }
@@ -1213,10 +1263,12 @@ export class GameHUD {
     }
   }
 
-  private setMetaTab(tab: 'heroes' | 'equip'): void {
+  private setMetaTab(tab: 'heroes' | 'equip' | 'cube' | 'journey'): void {
     this.activeMetaTab = tab;
     this.metaTabHeroes.classList.toggle('is-active', tab === 'heroes');
     this.metaTabEquip.classList.toggle('is-active', tab === 'equip');
+    this.metaTabCube.classList.toggle('is-active', tab === 'cube');
+    this.metaTabJourney.classList.toggle('is-active', tab === 'journey');
     this.renderMetaContents();
   }
 
@@ -1229,8 +1281,27 @@ export class GameHUD {
     const charm = EQUIP_DEFS[meta.equippedCharm] ?? EQUIP_DEFS.ink_tank_plus;
     const cLvl = Math.max(1, meta.equipLevels[charm.id] ?? 1);
     const bonuses = computeMetaBonuses(meta);
+    const pendingBadges = countPendingMetaBadges(meta);
 
-    const key = `${hero.id}:${hLvl}:${weapon.id}:${wLvl}:${charm.id}:${cLvl}:${meta.inkCoins}`;
+    const key = [
+      hero.id,
+      hLvl,
+      weapon.id,
+      wLvl,
+      meta.equipAffixes[weapon.id] ?? '',
+      charm.id,
+      cLvl,
+      meta.equipAffixes[charm.id] ?? '',
+      meta.inkCoins,
+      meta.paragon.level,
+      meta.paragon.points.offense,
+      meta.paragon.points.precision,
+      meta.paragon.points.arcane,
+      meta.paragon.points.fortune,
+      meta.cubeWeaponPower ?? '',
+      meta.cubeCharmPower ?? '',
+      pendingBadges,
+    ].join(':');
     if (key === this.prevMenuMetaKey) {
       return;
     }
@@ -1239,23 +1310,41 @@ export class GameHUD {
     this.menuCoinBadge.textContent = `🪙 ${formatNumber(meta.inkCoins)}`;
     this.stageCard.style.setProperty('--hero-accent', hero.accentHex);
     this.stageHeroName.textContent = `${hero.name} · ${hero.title}`;
+    const paragonSuffix = meta.paragon.level > 0 ? ` · 🌟巅峰${meta.paragon.level}` : '';
     this.stageHeroLvl.textContent =
-      hLvl >= HERO_MAX_LEVEL ? `Lv.${hLvl} MAX` : `Lv.${hLvl}`;
+      (hLvl >= HERO_MAX_LEVEL ? `Lv.${hLvl} MAX` : `Lv.${hLvl}`) + paragonSuffix;
 
     this.stageGearRow.innerHTML = '';
+    const wAffix = meta.equipAffixes[weapon.id] ? '✨' : '';
+    const cAffix = meta.equipAffixes[charm.id] ? '✨' : '';
     this.stageGearRow.append(
-      el('span', 'gear-sticker', `${weapon.icon} ${weapon.name} Lv.${wLvl}`),
-      el('span', 'gear-sticker', `${charm.icon} ${charm.name} Lv.${cLvl}`),
+      el('span', `gear-sticker is-${weapon.rarity}`, `${weapon.icon}${wAffix} ${weapon.name} Lv.${wLvl}`),
+      el('span', `gear-sticker is-${charm.rarity}`, `${charm.icon}${cAffix} ${charm.name} Lv.${cLvl}`),
     );
+    if (meta.cubeWeaponPower || meta.cubeCharmPower) {
+      const icons = [
+        meta.cubeWeaponPower ? CUBE_POWER_DEFS[meta.cubeWeaponPower].icon : '',
+        meta.cubeCharmPower ? CUBE_POWER_DEFS[meta.cubeCharmPower].icon : '',
+      ]
+        .filter(Boolean)
+        .join('');
+      this.stageGearRow.append(el('span', 'gear-sticker is-legendary', `🧊 ${icons}`));
+    }
 
     const bonusParts: string[] = [];
-    if (bonuses.bonusBalls > 0) bonusParts.push(`开局球 +${bonuses.bonusBalls}`);
+    if (bonuses.bonusBalls > 0) bonusParts.push(`弹珠 +${bonuses.bonusBalls}`);
     if (bonuses.damageMult > 1) bonusParts.push(`伤害 +${Math.round((bonuses.damageMult - 1) * 100)}%`);
-    if (bonuses.bonusCritChance > 0) bonusParts.push(`暴击 +${Math.round(bonuses.bonusCritChance * 100)}%`);
-    if (bonuses.overdriveChargeMult > 1) bonusParts.push(`充能 +${Math.round((bonuses.overdriveChargeMult - 1) * 100)}%`);
+    if (bonuses.bossDamageMult > 1)
+      bonusParts.push(`首领 +${Math.round((bonuses.bossDamageMult - 1) * 100)}%`);
+    if (bonuses.bonusCritChance > 0)
+      bonusParts.push(`暴击 +${Math.round(bonuses.bonusCritChance * 100)}%`);
+    if (bonuses.bonusPierce > 0) bonusParts.push(`穿透 +${bonuses.bonusPierce}`);
     if (bonuses.bonusShield > 0) bonusParts.push(`护盾 +${bonuses.bonusShield}`);
-    if (bonuses.coinMult > 1) bonusParts.push(`金币 +${Math.round((bonuses.coinMult - 1) * 100)}%`);
     this.stageBonusEl.textContent = bonusParts.slice(0, 3).join(' · ') || '整装待发';
+
+    this.armoryBtn.textContent =
+      pendingBadges > 0 ? `🧬 暗黑工坊 (${pendingBadges})` : '🧬 暗黑工坊';
+    this.armoryBtn.classList.toggle('has-alert', pendingBadges > 0);
 
     const nowSec = typeof performance !== 'undefined' ? performance.now() * 0.001 : 0;
     renderHeroPortrait(this.stageHeroCanvas, hero.id, nowSec, false);
@@ -1266,29 +1355,57 @@ export class GameHUD {
     const bonuses = computeMetaBonuses(meta);
     this.metaCoinValue.textContent = `🪙 ${formatNumber(meta.inkCoins)} 喷墨币`;
 
+    const unspentPts = getUnspentParagonPoints(meta);
+    const claimableJourney = JOURNEY_MILESTONES.filter((m) =>
+      isMilestoneClaimable(meta, m.id),
+    ).length;
+    this.metaTabCube.textContent = unspentPts > 0 ? `🧊 魔盒·巅峰(${unspentPts})` : '🧊 魔盒·巅峰';
+    this.metaTabJourney.textContent =
+      claimableJourney > 0 ? `🏆 旅程(${claimableJourney})` : '🏆 旅程';
+
     const summaryParts = [
-      `开局球 +${bonuses.bonusBalls}`,
-      `伤害 ${Math.round(bonuses.damageMult * 100)}%`,
+      `弹珠 +${bonuses.bonusBalls}`,
+      `全伤 ${Math.round(bonuses.damageMult * 100)}%`,
       `暴击 +${Math.round(bonuses.bonusCritChance * 100)}%`,
       `充能 ${Math.round(bonuses.overdriveChargeMult * 100)}%`,
-      `护盾 +${bonuses.bonusShield}`,
     ];
-    if (bonuses.coinMult > 1) {
-      summaryParts.push(`金币 ${Math.round(bonuses.coinMult * 100)}%`);
+    if (bonuses.bossDamageMult > 1) {
+      summaryParts.push(`首领伤 +${Math.round((bonuses.bossDamageMult - 1) * 100)}%`);
     }
-    this.metaBonusBar.textContent = `当前出战总加成：${summaryParts.join(' · ')}`;
+    if (bonuses.bonusPierce > 0) {
+      summaryParts.push(`穿透 +${bonuses.bonusPierce}`);
+    }
+    if (bonuses.seasonResonanceActive) {
+      summaryParts.push('⚡赛季共鸣+15%币');
+    }
+    this.metaBonusBar.textContent = `当前总加成：${summaryParts.join(' · ')}`;
 
     this.metaBody.innerHTML = '';
     this.metaHeroCanvases = [];
     if (this.activeMetaTab === 'heroes') {
       this.renderHeroesTab(meta);
-    } else {
+    } else if (this.activeMetaTab === 'equip') {
       this.renderEquipTab(meta);
+    } else if (this.activeMetaTab === 'cube') {
+      this.renderCubeAndParagonTab(meta);
+    } else {
+      this.renderJourneyTab(meta);
     }
   }
 
   private renderHeroesTab(meta: MetaState): void {
     const nowSec = typeof performance !== 'undefined' ? performance.now() * 0.001 : 0;
+    const seasonSt = getSeasonState();
+    const theme = getSeasonTheme(
+      seasonSt.writableSeasonId ? seasonSt.seasonNumber : seasonSt.nextSeasonNumber,
+    );
+    const banner = el(
+      'div',
+      'meta-season-callout',
+      `⚡ S${theme.seasonNumber}「${theme.name}」：${theme.subtitle}`,
+    );
+    this.metaBody.append(banner);
+
     for (const hero of HERO_LIST) {
       const lvl = meta.heroLevels[hero.id] ?? 0;
       const unlocked = lvl > 0;
@@ -1297,7 +1414,7 @@ export class GameHUD {
 
       const card = el(
         'div',
-        `meta-card ${selected ? 'is-selected' : ''} ${!unlocked ? 'is-locked' : ''}`,
+        `meta-card is-rarity-${hero.rarity} ${selected ? 'is-selected' : ''} ${!unlocked ? 'is-locked' : ''}`,
       );
       card.style.setProperty('--hero-accent', hero.accentHex);
 
@@ -1317,7 +1434,7 @@ export class GameHUD {
       const nameWrap = el('div', 'meta-name-group');
       nameWrap.append(
         el('span', 'meta-card-name', hero.name),
-        el('span', 'meta-card-title', hero.title),
+        el('span', `meta-rarity-pill is-${hero.rarity}`, hero.seasonTag ?? metaRarityLabel(hero.rarity)),
       );
       const lvlText = !unlocked
         ? '🔒 未解锁'
@@ -1328,6 +1445,11 @@ export class GameHUD {
       head.append(nameWrap, lvlBadge);
 
       const passive = el('div', 'meta-card-desc', `${hero.passiveTitle}：${hero.passiveDesc}`);
+      info.append(head, passive);
+
+      if (hero.legendaryEffect) {
+        info.append(el('div', 'meta-legendary-note', `✦ ${hero.legendaryEffect}`));
+      }
 
       const actions = el('div', 'meta-card-actions');
       const upgradeBtn = el('button', 'meta-action-btn is-upgrade');
@@ -1337,9 +1459,7 @@ export class GameHUD {
         upgradeBtn.disabled = true;
       } else {
         const canAfford = meta.inkCoins >= cost;
-        upgradeBtn.textContent = !unlocked
-          ? `🔓 解锁 🪙${cost}`
-          : `⬆️ 升级 🪙${cost}`;
+        upgradeBtn.textContent = !unlocked ? `🔓 锻造 🪙${cost}` : `⬆️ 升级 🪙${cost}`;
         if (!canAfford) {
           upgradeBtn.disabled = true;
           upgradeBtn.classList.add('is-insufficient');
@@ -1375,7 +1495,7 @@ export class GameHUD {
       }
 
       actions.append(upgradeBtn, selectBtn);
-      info.append(head, passive, actions);
+      info.append(actions);
       card.append(portraitWrap, info);
       this.metaBody.append(card);
     }
@@ -1384,11 +1504,11 @@ export class GameHUD {
   private renderEquipTab(meta: MetaState): void {
     const groups: Array<{ title: string; items: typeof EQUIP_LIST }> = [
       {
-        title: '🔫 武器涂装槽（同时装备 1 件）',
+        title: '⚔️ 武器涂装槽（含赛季专属传奇 · 支持玄秘附魔重铸）',
         items: EQUIP_LIST.filter((e) => e.slot === 'weapon'),
       },
       {
-        title: '🧪 战术挂件槽（同时装备 1 件）',
+        title: '💎 战术护符槽（同时装备 1 件）',
         items: EQUIP_LIST.filter((e) => e.slot === 'charm'),
       },
     ];
@@ -1402,24 +1522,65 @@ export class GameHUD {
         const unlocked = lvl > 0;
         const equipped = meta.equippedWeapon === eq.id || meta.equippedCharm === eq.id;
         const cost = getEquipActionCost(meta, eq.id);
+        const affixId = meta.equipAffixes[eq.id];
+        const affixDef = affixId ? EQUIP_AFFIX_DEFS[affixId] : null;
 
         const card = el(
           'div',
-          `meta-card is-equip ${equipped ? 'is-selected' : ''} ${!unlocked ? 'is-locked' : ''}`,
+          `meta-card is-equip is-rarity-${eq.rarity} ${equipped ? 'is-selected' : ''} ${!unlocked ? 'is-locked' : ''}`,
         );
-        const iconBox = el('div', 'meta-equip-icon', eq.icon);
+        const iconBox = el('div', `meta-equip-icon is-${eq.rarity}`, eq.icon);
         const info = el('div', 'meta-card-info');
         const head = el('div', 'meta-card-head');
+        const nameWrap = el('div', 'meta-name-group');
+        nameWrap.append(
+          el('span', 'meta-card-name', eq.name),
+          el('span', `meta-rarity-pill is-${eq.rarity}`, eq.seasonTag ?? metaRarityLabel(eq.rarity)),
+        );
         const lvlText = !unlocked
           ? '🔒 未解锁'
           : lvl >= EQUIP_MAX_LEVEL
             ? `👑 Lv.${lvl} MAX`
             : `Lv.${lvl}/${EQUIP_MAX_LEVEL}`;
         head.append(
-          el('span', 'meta-card-name', eq.name),
+          nameWrap,
           el('span', `meta-lvl-badge ${!unlocked ? 'is-locked' : ''}`, lvlText),
         );
         const desc = el('div', 'meta-card-desc', eq.desc);
+        info.append(head, desc);
+
+        if (eq.legendaryEffect) {
+          info.append(el('div', 'meta-legendary-note', `✦ ${eq.legendaryEffect}`));
+        }
+
+        if (unlocked) {
+          const affixRow = el('div', 'meta-affix-row');
+          if (affixDef) {
+            affixRow.append(
+              el(
+                'span',
+                `meta-affix-chip is-${affixDef.rarity}`,
+                `✨ ${affixDef.name}：${affixDef.desc}`,
+              ),
+            );
+          } else {
+            affixRow.append(el('span', 'meta-affix-chip is-empty', '未附魔（可随机洗出太古词缀）'));
+          }
+          const reforgeBtn = el('button', 'meta-reforge-btn', `🎲 重铸 🪙${AFFIX_REFORGE_COST}`);
+          reforgeBtn.type = 'button';
+          if (meta.inkCoins < AFFIX_REFORGE_COST) {
+            reforgeBtn.disabled = true;
+          }
+          reforgeBtn.addEventListener('click', () => {
+            reforgeBtn.blur();
+            if (this.callbacks.onReforgeEquip(eq.id)) {
+              this.renderMetaContents();
+              this.refreshMenuStage();
+            }
+          });
+          affixRow.append(reforgeBtn);
+          info.append(affixRow);
+        }
 
         const actions = el('div', 'meta-card-actions');
         const upgradeBtn = el('button', 'meta-action-btn is-upgrade');
@@ -1429,9 +1590,7 @@ export class GameHUD {
           upgradeBtn.disabled = true;
         } else {
           const canAfford = meta.inkCoins >= cost;
-          upgradeBtn.textContent = !unlocked
-            ? `🔓 解锁 🪙${cost}`
-            : `⬆️ 升级 🪙${cost}`;
+          upgradeBtn.textContent = !unlocked ? `🔓 锻造 🪙${cost}` : `⬆️ 升级 🪙${cost}`;
           if (!canAfford) {
             upgradeBtn.disabled = true;
             upgradeBtn.classList.add('is-insufficient');
@@ -1467,10 +1626,200 @@ export class GameHUD {
         }
 
         actions.append(upgradeBtn, equipBtn);
-        info.append(head, desc, actions);
+        info.append(actions);
         card.append(iconBox, info);
         this.metaBody.append(card);
       }
+    }
+  }
+
+  private renderCubeAndParagonTab(meta: MetaState): void {
+    // 1. Diablo Paragon Board
+    const unspent = getUnspentParagonPoints(meta);
+    const needXp = paragonXpForNextLevel(meta.paragon.level);
+    const pct =
+      meta.paragon.level >= PARAGON_MAX_LEVEL
+        ? 100
+        : Math.min(100, Math.round((meta.paragon.xp / needXp) * 100));
+
+    const paragonBox = el('div', 'paragon-panel');
+    const pHead = el('div', 'paragon-head');
+    pHead.append(
+      el(
+        'div',
+        'paragon-title',
+        `🌟 巅峰等级 Lv.${meta.paragon.level}/${PARAGON_MAX_LEVEL}（可用点数：${unspent}）`,
+      ),
+    );
+    const resetBtn = el('button', 'paragon-reset-btn', '↺ 免费洗点');
+    resetBtn.type = 'button';
+    const spentTotal =
+      meta.paragon.points.offense +
+      meta.paragon.points.precision +
+      meta.paragon.points.arcane +
+      meta.paragon.points.fortune;
+    resetBtn.disabled = spentTotal <= 0;
+    resetBtn.addEventListener('click', () => {
+      resetBtn.blur();
+      if (this.callbacks.onResetParagon()) {
+        this.renderMetaContents();
+        this.refreshMenuStage();
+      }
+    });
+    pHead.append(resetBtn);
+
+    const xpWrap = el('div', 'paragon-xp-track');
+    const xpFill = el('div', 'paragon-xp-fill');
+    xpFill.style.width = `${pct}%`;
+    const xpText = el(
+      'span',
+      'paragon-xp-text',
+      meta.paragon.level >= PARAGON_MAX_LEVEL
+        ? '已达巅峰满级'
+        : `经验 ${meta.paragon.xp}/${needXp}（每局结算自动获巅峰经验）`,
+    );
+    xpWrap.append(xpFill, xpText);
+
+    const branchGrid = el('div', 'paragon-grid');
+    for (const br of PARAGON_BRANCHES) {
+      const cur = meta.paragon.points[br.id] ?? 0;
+      const cell = el('div', 'paragon-cell');
+      const cellTop = el('div', 'paragon-cell-top');
+      cellTop.append(
+        el('span', 'paragon-cell-name', `${br.icon} ${br.name}`),
+        el('span', 'paragon-cell-val', `${cur}/${PARAGON_BRANCH_MAX}`),
+      );
+      const cellDesc = el('div', 'paragon-cell-desc', br.perPointDesc);
+      const addBtn = el('button', 'paragon-add-btn', '+1 加点');
+      addBtn.type = 'button';
+      addBtn.disabled = unspent <= 0 || cur >= PARAGON_BRANCH_MAX;
+      addBtn.addEventListener('click', () => {
+        addBtn.blur();
+        if (this.callbacks.onAllocateParagon(br.id)) {
+          this.renderMetaContents();
+          this.refreshMenuStage();
+        }
+      });
+      cell.append(cellTop, cellDesc, addBtn);
+      branchGrid.append(cell);
+    }
+
+    paragonBox.append(pHead, xpWrap, branchGrid);
+    this.metaBody.append(paragonBox);
+
+    // 2. Kanai's Cube (2 Extracted Legendary Power Slots)
+    const cubeSlots: Array<{ title: string; slot: 'weapon' | 'charm' }> = [
+      { title: '🧊 卡奈魔盒 · 武器威能槽（任选 1 项激活）', slot: 'weapon' },
+      { title: '🧊 卡奈魔盒 · 护符威能槽（任选 1 项激活）', slot: 'charm' },
+    ];
+
+    for (const grp of cubeSlots) {
+      this.metaBody.append(el('div', 'meta-group-title', grp.title));
+      for (const pw of CUBE_POWER_LIST.filter((p) => p.slot === grp.slot)) {
+        const unlocked = meta.cubeUnlocked.includes(pw.id);
+        const active =
+          meta.cubeWeaponPower === pw.id || meta.cubeCharmPower === pw.id;
+
+        const card = el(
+          'div',
+          `meta-card is-cube ${active ? 'is-selected' : ''} ${!unlocked ? 'is-locked' : ''}`,
+        );
+        const iconBox = el('div', 'meta-equip-icon is-legendary', pw.icon);
+        const info = el('div', 'meta-card-info');
+        const head = el('div', 'meta-card-head');
+        head.append(
+          el('span', 'meta-card-name', pw.name),
+          el(
+            'span',
+            `meta-lvl-badge ${!unlocked ? 'is-locked' : ''}`,
+            active ? '⚡ 已萃取生效' : unlocked ? '已解锁' : `🪙 ${pw.unlockCost}`,
+          ),
+        );
+        const desc = el('div', 'meta-card-desc', pw.desc);
+        const btn = el(
+          'button',
+          `meta-action-btn ${active ? 'is-select is-active' : unlocked ? 'is-select' : 'is-upgrade'}`,
+          active ? '✅ 已激活（点击卸下）' : unlocked ? '⚡ 装配威能' : `🔓 萃取解锁 🪙${pw.unlockCost}`,
+        );
+        btn.type = 'button';
+        if (!unlocked && meta.inkCoins < pw.unlockCost) {
+          btn.disabled = true;
+          btn.classList.add('is-insufficient');
+        }
+        btn.addEventListener('click', () => {
+          btn.blur();
+          if (this.callbacks.onToggleCubePower(pw.id)) {
+            this.renderMetaContents();
+            this.refreshMenuStage();
+          }
+        });
+        info.append(head, desc, btn);
+        card.append(iconBox, info);
+        this.metaBody.append(card);
+      }
+    }
+  }
+
+  private renderJourneyTab(meta: MetaState): void {
+    const seasonSt = getSeasonState();
+    const themeNum = seasonSt.writableSeasonId
+      ? seasonSt.seasonNumber
+      : seasonSt.nextSeasonNumber;
+    const theme = getSeasonTheme(themeNum);
+
+    const headCard = el(
+      'div',
+      'meta-season-callout is-journey',
+      `🏆 S${themeNum}「${theme.name}」赛季旅程 · 完成阶梯里程碑免费领赛季限定传奇武器与英雄！`,
+    );
+    this.metaBody.append(headCard);
+
+    for (const m of JOURNEY_MILESTONES) {
+      const prog = m.getProgress(meta.journey);
+      const claimed = meta.journey.claimed.includes(m.id);
+      const ready = !claimed && prog.current >= prog.target;
+      const pct = Math.min(100, Math.round((prog.current / Math.max(1, prog.target)) * 100));
+
+      const card = el(
+        'div',
+        `journey-card ${ready ? 'is-ready' : ''} ${claimed ? 'is-claimed' : ''}`,
+      );
+      const top = el('div', 'journey-top');
+      top.append(
+        el('span', 'journey-chapter', `${m.chapter} · ${m.title}`),
+        el('span', 'journey-prog-num', `${prog.current}/${prog.target}`),
+      );
+      const req = el('div', 'journey-req', m.requirementText);
+      const bar = el('div', 'journey-bar');
+      const fill = el('div', 'journey-bar-fill');
+      fill.style.width = `${pct}%`;
+      bar.append(fill);
+
+      const foot = el('div', 'journey-foot');
+      foot.append(el('div', 'journey-reward', `🎁 ${m.rewardText}`));
+
+      const btn = el('button', 'journey-claim-btn');
+      btn.type = 'button';
+      if (claimed) {
+        btn.textContent = '✅ 已领取';
+        btn.disabled = true;
+      } else if (ready) {
+        btn.textContent = '🎁 立即领取';
+        btn.classList.add('is-ready');
+        btn.addEventListener('click', () => {
+          btn.blur();
+          if (this.callbacks.onClaimJourney(m.id)) {
+            this.renderMetaContents();
+            this.refreshMenuStage();
+          }
+        });
+      } else {
+        btn.textContent = '进行中';
+        btn.disabled = true;
+      }
+      foot.append(btn);
+      card.append(top, req, bar, foot);
+      this.metaBody.append(card);
     }
   }
 
@@ -1972,7 +2321,13 @@ export class GameHUD {
           true,
           computeMetaBonuses(this.callbacks.getMetaState()).coinMult,
         );
-        this.victoryCoinBadge.textContent = `🪙 立即结算可得 +${formatNumber(estCoins)} 喷墨币`;
+        const estXp = calculateRunParagonXp(
+          snapshot.wave,
+          snapshot.score,
+          snapshot.crisisTier,
+          true,
+        );
+        this.victoryCoinBadge.textContent = `🪙 结算 +${formatNumber(estCoins)} 喷墨币 · 🌟 +${formatNumber(estXp)} 巅峰经验`;
       }
     }
 
@@ -1982,7 +2337,7 @@ export class GameHUD {
 
     if (snapshot.lastRunCoinsEarned !== this.prevRunCoins || snapshot.phase === 'GAME_OVER') {
       this.prevRunCoins = snapshot.lastRunCoinsEarned;
-      this.overCoinBadge.textContent = `🪙 本局获得 +${formatNumber(snapshot.lastRunCoinsEarned)} 喷墨币`;
+      this.overCoinBadge.textContent = `🪙 本局 +${formatNumber(snapshot.lastRunCoinsEarned)} 喷墨币 · 🌟 +${formatNumber(snapshot.lastRunParagonXp)} 巅峰经验`;
     }
 
     if (snapshot.mode !== this.prevMode) {

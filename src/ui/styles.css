@@ -2730,3 +2730,372 @@ button:focus-visible {
   background: linear-gradient(135deg, rgba(16, 36, 56, 0.92), rgba(14, 20, 38, 0.95));
   box-shadow: 0 3px 0 var(--ink-black), inset 0 1px 0 rgba(0, 240, 255, 0.26);
 }
+
+/* ---------- Diablo-Inspired Seasonal Meta Armory (Rarity, Affix, Kanai Cube, Paragon, Journey) ---------- */
+.meta-tab-row {
+  gap: 5px;
+}
+
+.meta-tab-row .tab-btn {
+  padding: 7px 6px;
+  font-size: 11.5px;
+  white-space: nowrap;
+}
+
+.hero-armory-btn.has-alert {
+  box-shadow: 0 0 14px rgba(255, 209, 102, 0.55);
+  border-color: #ffd166;
+  animation: pulse-alert 1.8s ease-in-out infinite;
+}
+
+@keyframes pulse-alert {
+  0%, 100% { transform: scale(1); }
+  50% { transform: scale(1.03); }
+}
+
+.gear-sticker.is-seasonal,
+.gear-sticker.is-legendary {
+  border-color: rgba(255, 168, 52, 0.65);
+  color: #ffe3a3;
+  background: rgba(255, 140, 32, 0.16);
+}
+
+.meta-season-callout {
+  padding: 8px 11px;
+  border-radius: 10px;
+  font-size: 11.5px;
+  font-weight: 800;
+  color: #f3dcff;
+  background: linear-gradient(135deg, rgba(168, 72, 255, 0.24), rgba(46, 247, 255, 0.12));
+  border: 1px solid rgba(192, 108, 255, 0.45);
+  margin-bottom: 6px;
+}
+
+.meta-season-callout.is-journey {
+  color: #ffeab3;
+  background: linear-gradient(135deg, rgba(255, 146, 36, 0.24), rgba(192, 108, 255, 0.16));
+  border-color: rgba(255, 184, 56, 0.5);
+}
+
+.meta-card.is-rarity-seasonal {
+  border-color: rgba(192, 108, 255, 0.55);
+  background: linear-gradient(135deg, rgba(114, 38, 198, 0.22), rgba(20, 16, 40, 0.88));
+}
+
+.meta-card.is-rarity-legendary {
+  border-color: rgba(255, 168, 48, 0.58);
+  background: linear-gradient(135deg, rgba(168, 84, 16, 0.22), rgba(24, 16, 24, 0.88));
+}
+
+.meta-rarity-pill {
+  font-size: 10px;
+  font-weight: 800;
+  padding: 2px 6px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+}
+
+.meta-rarity-pill.is-rare {
+  color: #8ee4ff;
+  background: rgba(56, 189, 248, 0.16);
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.meta-rarity-pill.is-epic {
+  color: #e4b4ff;
+  background: rgba(168, 85, 247, 0.2);
+  border-color: rgba(168, 85, 247, 0.45);
+}
+
+.meta-rarity-pill.is-legendary {
+  color: #ffd37a;
+  background: rgba(255, 148, 32, 0.24);
+  border-color: rgba(255, 168, 48, 0.55);
+}
+
+.meta-rarity-pill.is-seasonal {
+  color: #ffe3ff;
+  background: linear-gradient(135deg, rgba(180, 68, 255, 0.45), rgba(255, 86, 48, 0.38));
+  border-color: rgba(255, 196, 102, 0.65);
+}
+
+.meta-legendary-note {
+  font-size: 10.5px;
+  font-weight: 700;
+  color: #ffd37a;
+  line-height: 1.35;
+}
+
+.meta-equip-icon.is-seasonal,
+.meta-equip-icon.is-legendary {
+  border-color: rgba(255, 174, 52, 0.65);
+  box-shadow: 0 0 12px rgba(255, 140, 32, 0.28);
+}
+
+.meta-affix-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+
+.meta-affix-chip {
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 3px 7px;
+  border-radius: 7px;
+  border: 1px solid rgba(255, 255, 255, 0.14);
+}
+
+.meta-affix-chip.is-empty {
+  color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.04);
+}
+
+.meta-affix-chip.is-rare {
+  color: #93e5ff;
+  background: rgba(56, 189, 248, 0.14);
+  border-color: rgba(56, 189, 248, 0.35);
+}
+
+.meta-affix-chip.is-epic {
+  color: #e9bcff;
+  background: rgba(168, 85, 247, 0.18);
+  border-color: rgba(168, 85, 247, 0.42);
+}
+
+.meta-affix-chip.is-legendary {
+  color: #ffe08a;
+  background: rgba(255, 145, 25, 0.24);
+  border-color: rgba(255, 180, 48, 0.65);
+}
+
+.meta-reforge-btn {
+  padding: 3px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(192, 108, 255, 0.55);
+  background: rgba(168, 85, 247, 0.22);
+  color: #f3e0ff;
+  font-size: 10.5px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.meta-reforge-btn:disabled {
+  opacity: 0.42;
+  cursor: not-allowed;
+}
+
+/* Paragon Panel */
+.paragon-panel {
+  padding: 10px 11px;
+  border-radius: 12px;
+  background: linear-gradient(150deg, rgba(46, 26, 84, 0.58), rgba(14, 16, 34, 0.92));
+  border: 1px solid rgba(140, 110, 255, 0.42);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.paragon-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.paragon-title {
+  font-size: 12.5px;
+  font-weight: 900;
+  color: #ffe38f;
+}
+
+.paragon-reset-btn {
+  padding: 4px 8px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-main);
+  font-size: 10.5px;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.paragon-reset-btn:disabled {
+  opacity: 0.4;
+  cursor: not-allowed;
+}
+
+.paragon-xp-track {
+  position: relative;
+  height: 18px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.42);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.paragon-xp-fill {
+  position: absolute;
+  inset: 0 auto 0 0;
+  background: linear-gradient(90deg, #7c3aed, #00e5ff);
+  transition: width 0.25s ease;
+}
+
+.paragon-xp-text {
+  position: relative;
+  z-index: 1;
+  font-size: 10px;
+  font-weight: 800;
+  color: #ffffff;
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.8);
+}
+
+.paragon-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+
+.paragon-cell {
+  padding: 8px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.paragon-cell-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12px;
+  font-weight: 800;
+}
+
+.paragon-cell-val {
+  color: var(--cyan);
+  font-variant-numeric: tabular-nums;
+}
+
+.paragon-cell-desc {
+  font-size: 10px;
+  color: var(--text-dim);
+  line-height: 1.3;
+  flex: 1;
+}
+
+.paragon-add-btn {
+  padding: 5px 8px;
+  border-radius: 7px;
+  border: 1px solid rgba(46, 247, 255, 0.55);
+  background: linear-gradient(135deg, rgba(46, 247, 255, 0.24), rgba(184, 255, 26, 0.2));
+  color: #e9ffff;
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.paragon-add-btn:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
+}
+
+/* Season Journey Cards */
+.journey-card {
+  padding: 10px 11px;
+  border-radius: 11px;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.journey-card.is-ready {
+  border-color: rgba(255, 209, 102, 0.72);
+  background: linear-gradient(135deg, rgba(255, 168, 48, 0.16), rgba(34, 24, 52, 0.85));
+}
+
+.journey-card.is-claimed {
+  opacity: 0.65;
+}
+
+.journey-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 900;
+}
+
+.journey-chapter {
+  color: #ffe399;
+}
+
+.journey-prog-num {
+  color: var(--cyan);
+  font-variant-numeric: tabular-nums;
+}
+
+.journey-req {
+  font-size: 11px;
+  color: var(--text-dim);
+}
+
+.journey-bar {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.42);
+  overflow: hidden;
+}
+
+.journey-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #b8ff1a, #2ef7ff);
+  transition: width 0.25s ease;
+}
+
+.journey-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.journey-reward {
+  font-size: 11px;
+  font-weight: 700;
+  color: #f3e4ff;
+  line-height: 1.3;
+}
+
+.journey-claim-btn {
+  flex-shrink: 0;
+  padding: 6px 10px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: rgba(255, 255, 255, 0.08);
+  color: var(--text-dim);
+  font-size: 11px;
+  font-weight: 800;
+  cursor: pointer;
+}
+
+.journey-claim-btn.is-ready {
+  color: #161004;
+  border-color: #ffe08a;
+  background: linear-gradient(135deg, #ffd166, #b8ff1a);
+  box-shadow: 0 0 12px rgba(255, 209, 102, 0.45);
+}
+
+.journey-claim-btn:disabled {
+  cursor: default;
+}

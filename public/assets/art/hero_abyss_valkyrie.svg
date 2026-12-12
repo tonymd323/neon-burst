@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <defs>
+    <radialGradient id="bgV" cx="50%" cy="38%" r="68%">
+      <stop offset="0%" stop-color="#5b1e9c"/>
+      <stop offset="52%" stop-color="#221048"/>
+      <stop offset="100%" stop-color="#0a081a"/>
+    </radialGradient>
+    <linearGradient id="hairV" x1="0" y1="0" x2="0.8" y2="1">
+      <stop offset="0%" stop-color="#e8b8ff"/>
+      <stop offset="42%" stop-color="#b44cff"/>
+      <stop offset="100%" stop-color="#4e16b5"/>
+    </linearGradient>
+    <linearGradient id="wingV" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#44fff8"/>
+      <stop offset="55%" stop-color="#a855ff"/>
+      <stop offset="100%" stop-color="#ff2e97"/>
+    </linearGradient>
+    <linearGradient id="skinV" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#fff0e8"/>
+      <stop offset="75%" stop-color="#f5d4c5"/>
+      <stop offset="100%" stop-color="#deb19e"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" fill="url(#bgV)"/>
+  <!-- Electric storm rays -->
+  <g opacity="0.28" fill="#44fff8">
+    <path d="M128 118 L0 20 L48 0 Z M128 118 L256 18 L256 76 Z M128 118 L24 256 L0 220 Z M128 118 L242 256 L256 210 Z"/>
+  </g>
+  <!-- Valkyrie Energy Halo -->
+  <ellipse cx="128" cy="34" rx="56" ry="12" fill="none" stroke="#44fff8" stroke-width="5" opacity="0.9"/>
+  <ellipse cx="128" cy="34" rx="44" ry="8" fill="none" stroke="#f0abff" stroke-width="2.5" opacity="0.85"/>
+  <!-- Neon Cyber Wings behind shoulders -->
+  <path d="M18 148 L72 114 L82 178 L34 196 Z" fill="url(#wingV)" stroke="#0e0a1c" stroke-width="6.5" stroke-linejoin="round"/>
+  <path d="M238 148 L184 114 L174 178 L222 196 Z" fill="url(#wingV)" stroke="#0e0a1c" stroke-width="6.5" stroke-linejoin="round"/>
+  <!-- Flowing Valkyrie Twin-Tails -->
+  <path d="M56 106 C28 142 30 198 62 224 C84 218 86 184 78 152 Z" fill="#5e1ec9" stroke="#0e0a1c" stroke-width="7" stroke-linejoin="round"/>
+  <path d="M200 106 C228 142 226 198 194 224 C172 218 170 184 178 152 Z" fill="#5e1ec9" stroke="#0e0a1c" stroke-width="7" stroke-linejoin="round"/>
+  <!-- Valkyrie Battle Armor -->
+  <path d="M40 256 C48 202 82 184 128 184 C174 184 208 202 216 256 Z" fill="#1b1433" stroke="#0e0a1c" stroke-width="7"/>
+  <path d="M84 190 L128 238 L172 190 L158 256 L98 256 Z" fill="url(#wingV)" stroke="#0e0a1c" stroke-width="5" stroke-linejoin="round"/>
+  <polygon points="128,200 140,218 128,236 116,218" fill="#44fff8" stroke="#0e0a1c" stroke-width="3.5"/>
+  <rect x="114" y="168" width="28" height="26" rx="11" fill="#e5b8a4" stroke="#0e0a1c" stroke-width="6"/>
+  <!-- Face -->
+  <path d="M70 112 C70 68 94 52 128 52 C162 52 186 68 186 112 C186 156 162 180 128 180 C94 180 70 156 70 112 Z" fill="url(#skinV)" stroke="#0e0a1c" stroke-width="7"/>
+  <!-- Glowing Lightning Eyes -->
+  <ellipse cx="101" cy="124" rx="14" ry="15" fill="#ffffff" stroke="#0e0a1c" stroke-width="5"/>
+  <ellipse cx="155" cy="124" rx="14" ry="15" fill="#ffffff" stroke="#0e0a1c" stroke-width="5"/>
+  <circle cx="103" cy="126" r="9.5" fill="#9b3dff"/>
+  <circle cx="153" cy="126" r="9.5" fill="#9b3dff"/>
+  <circle cx="103" cy="126" r="5" fill="#44fff8"/>
+  <circle cx="153" cy="126" r="5" fill="#44fff8"/>
+  <circle cx="98" cy="120" r="3.6" fill="#ffffff"/>
+  <circle cx="148" cy="120" r="3.6" fill="#ffffff"/>
+  <path d="M84 109 L115 115 M172 109 L141 115" stroke="#0e0a1c" stroke-width="6" stroke-linecap="round"/>
+  <!-- Confident smile -->
+  <path d="M116 158 Q128 166 142 157" fill="none" stroke="#0e0a1c" stroke-width="4.5" stroke-linecap="round"/>
+  <!-- Glossy Valkyrie Hair + Winged Tiara -->
+  <path d="M56 114 C50 56 84 26 128 26 C172 26 206 56 200 114 C188 92 170 78 152 80 C140 104 116 104 104 80 C86 78 68 92 56 114 Z" fill="url(#hairV)" stroke="#0e0a1c" stroke-width="7" stroke-linejoin="round"/>
+  <!-- Winged Valkyrie Headgear -->
+  <path d="M46 72 L78 58 L84 82 L54 90 Z" fill="#44fff8" stroke="#0e0a1c" stroke-width="5" stroke-linejoin="round"/>
+  <path d="M210 72 L178 58 L172 82 L202 90 Z" fill="#44fff8" stroke="#0e0a1c" stroke-width="5" stroke-linejoin="round"/>
+  <polygon points="128,44 139,66 128,78 117,66" fill="#44fff8" stroke="#0e0a1c" stroke-width="4.5" stroke-linejoin="round"/>
+  <path d="M88 46 Q128 32 168 46" fill="none" stroke="#ffffff" stroke-width="6" stroke-linecap="round" opacity="0.72"/>
+</svg>

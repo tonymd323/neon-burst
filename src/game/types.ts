@@ -41,36 +41,118 @@ export type BossArchetype = 'aegis' | 'overmind' | 'sovereign' | 'titan';
 
 export type StarterCoreId = 'thunder_core' | 'phantom_core' | 'fusion_core';
 
-export type HeroId = 'inkling_ace' | 'octo_punk' | 'reef_tech' | 'gold_captain';
+export type HeroId =
+  | 'inkling_ace'
+  | 'octo_punk'
+  | 'reef_tech'
+  | 'gold_captain'
+  | 'abyss_valkyrie'
+  | 'inferno_reaper';
 
 export type EquipSlot = 'weapon' | 'charm';
+
+export type MetaRarity = 'rare' | 'epic' | 'legendary' | 'seasonal';
 
 export type EquipId =
   | 'splat_nozzle'
   | 'heavy_roller'
   | 'dual_squelcher'
+  | 'thunderfury_nozzle'
+  | 'hellfire_cannon'
   | 'ink_tank_plus'
   | 'bubbler_badge'
-  | 'golden_egg_charm';
+  | 'golden_egg_charm'
+  | 'soulstone_relic';
+
+export type EquipAffixId =
+  | 'affix_dmg_4'
+  | 'affix_dmg_8'
+  | 'affix_crit_5'
+  | 'affix_crit_mult'
+  | 'affix_boss_12'
+  | 'affix_charge_10'
+  | 'affix_ball_1'
+  | 'affix_coin_25'
+  | 'affix_reroll_1';
+
+export type CubePowerSlot = 'weapon' | 'charm';
+
+export type CubePowerId =
+  | 'cube_chain_spark'
+  | 'cube_boss_bane'
+  | 'cube_echo_volley'
+  | 'cube_greed_ring'
+  | 'cube_aegis_pulse'
+  | 'cube_reroll_tome';
+
+export type ParagonBranchId = 'offense' | 'precision' | 'arcane' | 'fortune';
+
+export type JourneyMilestoneId =
+  | 'j_first_run'
+  | 'j_boss_slayer'
+  | 'j_combo_master'
+  | 'j_wave_10'
+  | 'j_campaign_clear';
 
 export interface HeroDef {
   id: HeroId;
   name: string;
   title: string;
+  rarity: MetaRarity;
+  seasonTag?: string; // e.g., 'S1 限定'
+  seasonNumber?: number; // grants Season Resonance coin bonus during this season
   inkHue: number;
   accentHex: string;
   unlockCost: number;
   passiveTitle: string;
   passiveDesc: string;
+  legendaryEffect?: string;
 }
 
 export interface EquipDef {
   id: EquipId;
   slot: EquipSlot;
+  rarity: MetaRarity;
+  seasonTag?: string;
+  seasonNumber?: number;
   name: string;
   icon: string;
   unlockCost: number;
   desc: string;
+  legendaryEffect?: string;
+  startingPerk?: PerkId;
+}
+
+export interface EquipAffixDef {
+  id: EquipAffixId;
+  name: string;
+  rarity: 'rare' | 'epic' | 'legendary';
+  desc: string;
+}
+
+export interface CubePowerDef {
+  id: CubePowerId;
+  slot: CubePowerSlot;
+  name: string;
+  icon: string;
+  unlockCost: number;
+  desc: string;
+}
+
+export interface ParagonState {
+  level: number;
+  xp: number;
+  points: Record<ParagonBranchId, number>;
+}
+
+export interface SeasonJourneyProgress {
+  seasonId: string;
+  runsPlayed: number;
+  maxWave: number;
+  maxCombo: number;
+  totalKills: number;
+  victories: number;
+  claimed: JourneyMilestoneId[];
 }
 
 export interface MetaState {
@@ -80,20 +162,33 @@ export interface MetaState {
   equippedWeapon: EquipId;
   equippedCharm: EquipId;
   equipLevels: Record<EquipId, number>; // 0 = locked, 1..3 = unlocked level
+  equipAffixes: Partial<Record<EquipId, EquipAffixId>>;
+  cubeUnlocked: CubePowerId[];
+  cubeWeaponPower: CubePowerId | null;
+  cubeCharmPower: CubePowerId | null;
+  paragon: ParagonState;
+  journey: SeasonJourneyProgress;
 }
 
 export interface MetaBonuses {
   heroHue: number;
   bonusBalls: number;
   damageMult: number;
+  bossDamageMult: number;
   bonusCritChance: number;
   bonusCritMult: number;
+  bonusPierce: number;
   startOverdriveCharge: number;
   overdriveChargeMult: number;
   bonusShield: number;
   bonusRerolls: number;
   coinMult: number;
   scoreBonusMult: number;
+  startingPerks: PerkId[];
+  bossKillHealShield: boolean;
+  comboChargePulse: boolean;
+  echoVolleyBonus: boolean;
+  seasonResonanceActive: boolean;
 }
 
 export type PerkRarity = 'common' | 'rare' | 'epic' | 'cursed';
@@ -325,4 +420,6 @@ export interface GameSnapshot {
   heroInkHue: number;
   inkCoins: number;
   lastRunCoinsEarned: number;
+  lastRunParagonXp: number;
+  paragonLevel: number;
 }

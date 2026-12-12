@@ -2,11 +2,14 @@ import './ui/styles.css';
 import {
   LAUNCH_Y,
   type BossEventId,
+  type CubePowerId,
   type EquipId,
   type GameEvent,
   type GameMode,
   type GameSnapshot,
   type HeroId,
+  type JourneyMilestoneId,
+  type ParagonBranchId,
   type PerkId,
   type StarterCoreId,
 } from './game/types';
@@ -264,6 +267,56 @@ const hud = new GameHUD(hudRoot, {
   onUpgradeEquip: (id: EquipId) => {
     activeSynth.unlock();
     const ok = engine.unlockOrUpgradeEquip(id);
+    if (ok) {
+      activeSynth.playUiClick();
+      hud.sync(engine.getSnapshot());
+      hud.refreshMetaIfOpen();
+    }
+    return ok;
+  },
+  onReforgeEquip: (id: EquipId) => {
+    activeSynth.unlock();
+    const rolled = engine.reforgeEquipAffix(id);
+    if (rolled) {
+      activeSynth.playUiClick();
+      hud.sync(engine.getSnapshot());
+      hud.refreshMetaIfOpen();
+    }
+    return rolled !== null;
+  },
+  onToggleCubePower: (id: CubePowerId) => {
+    activeSynth.unlock();
+    const ok = engine.unlockOrEquipCubePower(id);
+    if (ok) {
+      activeSynth.playUiClick();
+      hud.sync(engine.getSnapshot());
+      hud.refreshMetaIfOpen();
+    }
+    return ok;
+  },
+  onAllocateParagon: (branch: ParagonBranchId) => {
+    activeSynth.unlock();
+    const ok = engine.allocateParagonPoint(branch);
+    if (ok) {
+      activeSynth.playUiClick();
+      hud.sync(engine.getSnapshot());
+      hud.refreshMetaIfOpen();
+    }
+    return ok;
+  },
+  onResetParagon: () => {
+    activeSynth.unlock();
+    const ok = engine.resetParagonPoints();
+    if (ok) {
+      activeSynth.playUiClick();
+      hud.sync(engine.getSnapshot());
+      hud.refreshMetaIfOpen();
+    }
+    return ok;
+  },
+  onClaimJourney: (id: JourneyMilestoneId) => {
+    activeSynth.unlock();
+    const ok = engine.claimJourneyMilestone(id);
     if (ok) {
       activeSynth.playUiClick();
       hud.sync(engine.getSnapshot());
