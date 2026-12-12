@@ -1,12 +1,17 @@
 import type { GameMode } from '../game/types';
 
-export const CLOUD_API_URL = 'https://neon-burst-api.tonymd323.workers.dev';
+// Fill these two after creating a free Supabase project (Tokyo / Singapore region).
+// The anon key is a public, client-safe key; data access is protected by RLS + RPC checks.
+export const SUPABASE_URL = 'https://nahhzoyvbfkrkdledzsg.supabase.co';
+export const SUPABASE_ANON_KEY = 'sb_publishable_kCqiul7V1nVAfDNpDKJoLw_aLD0HuAF';
 
-const AUTH_TOKEN_KEY = 'neon_burst_auth_token';
+const SESSION_KEY = 'neon_burst_sb_session';
 const AUTH_USER_KEY = 'neon_burst_auth_user';
 const BEST_ROGUELITE_KEY = 'neon_burst_best_roguelite';
 const BEST_ZEN_KEY = 'neon_burst_best_zen';
 const UNLOCKED_TIER_KEY = 'neon_burst_unlocked_tier';
+const PASSWORD_SUFFIX = '#nb26';
+const EMAIL_DOMAIN = 'neonburst.game';
 
 export interface AccountUser {
   id: string;
@@ -72,6 +77,12 @@ export interface ScoreSubmissionResult {
   error?: string;
 }
 
+interface StoredSession {
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: number; // epoch seconds
+}
+
 function readStorage(key: string): string | null {
   try {
     if (typeof localStorage !== 'undefined') {
@@ -103,30 +114,73 @@ function removeStorage(key: string): void {
   }
 }
 
-function resolveApiBase(): string {
-  const envUrl = (import.meta as { env?: { VITE_API_BASE_URL?: string } }).env?.VITE_API_BASE_URL;
-  const base = envUrl && envUrl.trim().length > 0 ? envUrl.trim() : CLOUD_API_URL;
-  return base.replace(/\/+$/, '');
+function resolveConfig(): { url: string; key: string } {
+  const env = (import.meta as { env?: Record<string, string | undefined> }).env ?? {};
+  const url = (env.VITE_SUPABASE_URL || SUPABASE_URL).trim().replace(/\/+$/, '');
+  const key = (env.VITE_SUPABASE_ANON_KEY || SUPABASE_ANON_KEY).trim();
+  return { url, key };
+}
+
+function usernameToEmail(username: string): string {
+  const bytes = new TextEncoder().encode(username.trim().toLowerCase());
+  let hex = '';
+  for (const b of bytes) {
+    hex += b.toString(16).padStart(2, '0');
+  }
+  return `u${hex}@${EMAIL_DOMAIN}`;
+}
+
+function translateAuthError(message: string | undefined, fallback: string): string {
+  const msg = (message ?? '').toLowerCase();
+  if (msg.includes('already registered') || msg.includes('already exists')) {
+    return '该昵称已被占用，请更换或直接登录';
+  }
+  if (msg.includes('invalid login') || msg.includes('invalid credentials')) {
+    return '昵称或密码错误';
+  }
+  if (msg.includes('rate limit') || msg.includes('too many')) {
+    return '操作过于频繁，请稍后再试';
+  }
+  if (msg.includes('昵称')) {
+    return message ?? fallback;
+  }
+  if (msg.includes('database error')) {
+    return '昵称需为 2~16 位中英文、数字或下划线';
+  }
+  return message && /[\u4e00-\u9fa5]/.test(message) ? message : fallback;
 }
 
 export class AccountClient {
   private readonly baseUrl: string;
-  private token: string | null;
-  private user: AccountUser | null;
+  private readonly anonKey: string;
+  private session: StoredSession | null = null;
+  private user: AccountUser | null = null;
 
-  constructor(baseUrl = resolveApiBase()) {
-    this.baseUrl = baseUrl.replace(/\/+$/, '');
-    this.token = readStorage(AUTH_TOKEN_KEY);
+  constructor() {
+    const cfg = resolveConfig();
+    this.baseUrl = cfg.url;
+    this.anonKey = cfg.key;
+
+    const rawSession = readStorage(SESSION_KEY);
+    if (rawSession) {
+      try {
+        this.session = JSON.parse(rawSession) as StoredSession;
+      } catch {
+        this.session = null;
+      }
+    }
     const rawUser = readStorage(AUTH_USER_KEY);
-    if (rawUser) {
+    if (rawUser && this.session) {
       try {
         this.user = JSON.parse(rawUser) as AccountUser;
       } catch {
         this.user = null;
       }
-    } else {
-      this.user = null;
     }
+  }
+
+  isConfigured(): boolean {
+    return this.baseUrl.length > 0 && this.anonKey.length > 0;
   }
 
   getUser(): AccountUser | null {
@@ -134,75 +188,193 @@ export class AccountClient {
   }
 
   isLoggedIn(): boolean {
-    return Boolean(this.token && this.user);
-  }
-
-  private saveSession(token: string, user: AccountUser): void {
-    this.token = token;
-    this.user = user;
-    writeStorage(AUTH_TOKEN_KEY, token);
-    writeStorage(AUTH_USER_KEY, JSON.stringify(user));
+    return Boolean(this.session && this.user);
   }
 
   logout(): void {
-    this.token = null;
+    this.session = null;
     this.user = null;
-    removeStorage(AUTH_TOKEN_KEY);
+    removeStorage(SESSION_KEY);
     removeStorage(AUTH_USER_KEY);
   }
 
-  private buildGuestSync(): Record<string, unknown> {
+  private saveSession(raw: { access_token: string; refresh_token: string; expires_in?: number; expires_at?: number }): void {
+    const expiresAt = raw.expires_at ?? Math.floor(Date.now() / 1000) + (raw.expires_in ?? 3600);
+    this.session = {
+      accessToken: raw.access_token,
+      refreshToken: raw.refresh_token,
+      expiresAt,
+    };
+    writeStorage(SESSION_KEY, JSON.stringify(this.session));
+  }
+
+  private saveUser(user: AccountUser): void {
+    this.user = user;
+    writeStorage(AUTH_USER_KEY, JSON.stringify(user));
+  }
+
+  private async ensureAccessToken(): Promise<string | null> {
+    if (!this.session) return null;
+    const now = Math.floor(Date.now() / 1000);
+    if (this.session.expiresAt - 60 > now) {
+      return this.session.accessToken;
+    }
+    try {
+      const res = await fetch(`${this.baseUrl}/auth/v1/token?grant_type=refresh_token`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', apikey: this.anonKey },
+        body: JSON.stringify({ refresh_token: this.session.refreshToken }),
+      });
+      if (!res.ok) {
+        if (res.status === 400 || res.status === 401) {
+          this.logout();
+        }
+        return null;
+      }
+      this.saveSession(await res.json());
+      return this.session?.accessToken ?? null;
+    } catch {
+      return this.session.accessToken;
+    }
+  }
+
+  private async rpc<T>(fn: string, args: Record<string, unknown>, authed: boolean): Promise<T> {
+    const headers: Record<string, string> = {
+      'Content-Type': 'application/json',
+      apikey: this.anonKey,
+    };
+    const token = authed ? await this.ensureAccessToken() : this.session ? await this.ensureAccessToken() : null;
+    // New-style publishable keys (sb_publishable_...) are not JWTs, so only legacy anon keys go in Authorization.
+    if (token) {
+      headers.Authorization = `Bearer ${token}`;
+    } else if (!this.anonKey.startsWith('sb_')) {
+      headers.Authorization = `Bearer ${this.anonKey}`;
+    }
+    if (authed && !token) {
+      throw new Error('登录已过期，请重新登录');
+    }
+    const res = await fetch(`${this.baseUrl}/rest/v1/rpc/${fn}`, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify(args),
+    });
+    if (!res.ok) {
+      let message = `请求失败 (${res.status})`;
+      try {
+        const err = (await res.json()) as { message?: string };
+        if (err.message) message = err.message;
+      } catch {
+        // ignore
+      }
+      throw new Error(message);
+    }
+    return (await res.json()) as T;
+  }
+
+  private buildGuestSync(): {
+    unlockedTier: number;
+    roguelite?: ScoreSubmissionPayload;
+    zen?: ScoreSubmissionPayload;
+  } {
     const unlockedTier = Number.parseInt(readStorage(UNLOCKED_TIER_KEY) ?? '1', 10) || 1;
     const rogueBest = Number.parseInt(readStorage(BEST_ROGUELITE_KEY) ?? '0', 10) || 0;
     const zenBest = Number.parseInt(readStorage(BEST_ZEN_KEY) ?? '0', 10) || 0;
 
+    const make = (mode: GameMode, score: number, divisor: number): ScoreSubmissionPayload => ({
+      mode,
+      score,
+      wave: Math.max(1, Math.min(30, Math.ceil(score / divisor))),
+      crisisTier: 1,
+      starterCore: '',
+      topPerks: '',
+      maxCombo: 0,
+      victory: false,
+      durationSec: 180,
+    });
+
     return {
       unlockedTier,
-      roguelite:
-        rogueBest > 0
-          ? {
-              mode: 'roguelite',
-              score: rogueBest,
-              wave: Math.max(1, Math.min(30, Math.ceil(rogueBest / 350))),
-              crisisTier: 1,
-              durationSec: 180,
-            }
-          : undefined,
-      zen:
-        zenBest > 0
-          ? {
-              mode: 'zen',
-              score: zenBest,
-              wave: Math.max(1, Math.min(30, Math.ceil(zenBest / 500))),
-              crisisTier: 1,
-              durationSec: 180,
-            }
-          : undefined,
+      roguelite: rogueBest > 0 ? make('roguelite', rogueBest, 350) : undefined,
+      zen: zenBest > 0 ? make('zen', zenBest, 500) : undefined,
     };
+  }
+
+  private async finishLogin(): Promise<AccountUser> {
+    const guest = this.buildGuestSync();
+    let profile = await this.rpc<AccountUser & { error?: string }>(
+      'nb_sync_profile',
+      { p_guest_tier: guest.unlockedTier },
+      true,
+    );
+    if (profile.error) throw new Error(profile.error);
+
+    for (const payload of [guest.roguelite, guest.zen]) {
+      if (payload) {
+        try {
+          await this.rpc('nb_submit_score', { p: payload }, true);
+        } catch {
+          // Guest score migration is best-effort.
+        }
+      }
+    }
+
+    profile = await this.rpc<AccountUser & { error?: string }>(
+      'nb_sync_profile',
+      { p_guest_tier: guest.unlockedTier },
+      true,
+    );
+    if (profile.error) throw new Error(profile.error);
+    this.saveUser(profile);
+    return profile;
   }
 
   async register(
     username: string,
     password: string,
   ): Promise<{ ok: boolean; user?: AccountUser; error?: string }> {
+    if (!this.isConfigured()) {
+      return { ok: false, error: '云端排行榜尚未配置' };
+    }
     try {
-      const res = await fetch(`${this.baseUrl}/api/auth/register`, {
+      const res = await fetch(`${this.baseUrl}/auth/v1/signup`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', apikey: this.anonKey },
         body: JSON.stringify({
-          username,
-          password,
-          guestSync: this.buildGuestSync(),
+          email: usernameToEmail(username),
+          password: password + PASSWORD_SUFFIX,
+          data: { username: username.trim() },
         }),
       });
-      const data = (await res.json()) as { token?: string; user?: AccountUser; error?: string };
-      if (!res.ok || !data.token || !data.user) {
-        return { ok: false, error: data.error ?? '注册失败' };
+      const data = (await res.json()) as {
+        access_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+        msg?: string;
+        message?: string;
+        error_description?: string;
+      };
+      if (!res.ok) {
+        return {
+          ok: false,
+          error: translateAuthError(data.msg ?? data.message ?? data.error_description, '注册失败'),
+        };
       }
-      this.saveSession(data.token, data.user);
-      return { ok: true, user: data.user };
-    } catch {
-      return { ok: false, error: '云端服务暂不可达，请检查网络' };
+      if (!data.access_token || !data.refresh_token) {
+        return {
+          ok: false,
+          error: '云端仍要求邮箱确认，请在 Supabase 后台关闭 Confirm email',
+        };
+      }
+      this.saveSession({
+        access_token: data.access_token,
+        refresh_token: data.refresh_token,
+        expires_in: data.expires_in,
+      });
+      const user = await this.finishLogin();
+      return { ok: true, user };
+    } catch (err) {
+      this.logout();
+      return { ok: false, error: err instanceof Error && err.message ? translateAuthError(err.message, '云端服务暂不可达，请检查网络') : '云端服务暂不可达，请检查网络' };
     }
   }
 
@@ -210,72 +382,73 @@ export class AccountClient {
     username: string,
     password: string,
   ): Promise<{ ok: boolean; user?: AccountUser; error?: string }> {
+    if (!this.isConfigured()) {
+      return { ok: false, error: '云端排行榜尚未配置' };
+    }
     try {
-      const res = await fetch(`${this.baseUrl}/api/auth/login`, {
+      const res = await fetch(`${this.baseUrl}/auth/v1/token?grant_type=password`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: { 'Content-Type': 'application/json', apikey: this.anonKey },
         body: JSON.stringify({
-          username,
-          password,
-          guestSync: this.buildGuestSync(),
+          email: usernameToEmail(username),
+          password: password + PASSWORD_SUFFIX,
         }),
       });
-      const data = (await res.json()) as { token?: string; user?: AccountUser; error?: string };
-      if (!res.ok || !data.token || !data.user) {
-        return { ok: false, error: data.error ?? '登录失败' };
+      const data = (await res.json()) as {
+        access_token?: string;
+        refresh_token?: string;
+        expires_in?: number;
+        msg?: string;
+        message?: string;
+        error_description?: string;
+      };
+      if (!res.ok || !data.access_token || !data.refresh_token) {
+        return {
+          ok: false,
+          error: translateAuthError(data.msg ?? data.message ?? data.error_description, '登录失败'),
+        };
       }
-      this.saveSession(data.token, data.user);
-      return { ok: true, user: data.user };
+      this.saveSession({
+        access_token: data.access_token,
+        refresh_token: data.refresh_token,
+        expires_in: data.expires_in,
+      });
+      const user = await this.finishLogin();
+      return { ok: true, user };
     } catch {
+      this.logout();
       return { ok: false, error: '云端服务暂不可达，请检查网络' };
     }
   }
 
   async syncProfile(): Promise<AccountUser | null> {
-    if (!this.token) return null;
+    if (!this.session || !this.isConfigured()) return null;
     try {
-      const res = await fetch(`${this.baseUrl}/api/auth/me`, {
-        headers: { Authorization: `Bearer ${this.token}` },
-      });
-      if (res.status === 401) {
-        this.logout();
-        return null;
+      const profile = await this.rpc<AccountUser & { error?: string }>(
+        'nb_sync_profile',
+        { p_guest_tier: 1 },
+        true,
+      );
+      if (profile.error) {
+        return this.user;
       }
-      if (!res.ok) return this.user;
-      const data = (await res.json()) as { user?: AccountUser };
-      if (data.user) {
-        this.user = data.user;
-        writeStorage(AUTH_USER_KEY, JSON.stringify(data.user));
-      }
-      return this.user;
+      this.saveUser(profile);
+      return profile;
     } catch {
       return this.user;
     }
   }
 
   async submitScore(payload: ScoreSubmissionPayload): Promise<ScoreSubmissionResult> {
-    if (!this.token) {
+    if (!this.session || !this.isConfigured()) {
       return { accepted: false, error: '未登录' };
     }
     try {
-      const res = await fetch(`${this.baseUrl}/api/scores`, {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${this.token}`,
-        },
-        body: JSON.stringify(payload),
-      });
-      if (res.status === 401) {
-        this.logout();
-        return { accepted: false, error: '登录已过期，请重新登录' };
-      }
-      const data = (await res.json()) as ScoreSubmissionResult;
-      if (!res.ok) {
-        return { accepted: false, error: data.error ?? '上传失败' };
-      }
-      if (this.user && typeof data.unlockedTier === 'number') {
-        this.user.unlockedTier = Math.max(this.user.unlockedTier, data.unlockedTier);
+      const data = await this.rpc<ScoreSubmissionResult>('nb_submit_score', { p: payload }, true);
+      if (data.accepted && this.user) {
+        if (typeof data.unlockedTier === 'number') {
+          this.user.unlockedTier = Math.max(this.user.unlockedTier, data.unlockedTier);
+        }
         if (typeof data.bestScore === 'number') {
           this.user.bestScores[payload.mode] = Math.max(
             this.user.bestScores[payload.mode] ?? 0,
@@ -285,25 +458,24 @@ export class AccountClient {
         writeStorage(AUTH_USER_KEY, JSON.stringify(this.user));
       }
       return data;
-    } catch {
-      return { accepted: false, error: '网络波动，暂未同步至云端' };
+    } catch (err) {
+      return {
+        accepted: false,
+        error: err instanceof Error && err.message ? err.message : '网络波动，暂未同步至云端',
+      };
     }
   }
 
   async getLeaderboard(mode: GameMode): Promise<LeaderboardResponse> {
+    if (!this.isConfigured()) {
+      return { mode, entries: [], myEntry: null, offline: true, error: '云端排行榜尚未配置' };
+    }
     try {
-      const headers: Record<string, string> = {};
-      if (this.token) {
-        headers.Authorization = `Bearer ${this.token}`;
-      }
-      const res = await fetch(
-        `${this.baseUrl}/api/leaderboard?mode=${encodeURIComponent(mode)}&limit=50`,
-        { headers },
+      return await this.rpc<LeaderboardResponse>(
+        'nb_get_leaderboard',
+        { p_mode: mode, p_limit: 50 },
+        false,
       );
-      if (!res.ok) {
-        return { mode, entries: [], myEntry: null, offline: true, error: '排行榜暂不可用' };
-      }
-      return (await res.json()) as LeaderboardResponse;
     } catch {
       return {
         mode,
