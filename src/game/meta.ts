@@ -24,7 +24,7 @@ export const HERO_DEFS: Record<HeroId, HeroDef> = {
     accentHex: '#c4ff17',
     unlockCost: 0,
     passiveTitle: '百球墨囊',
-    passiveDesc: '初始弹珠 +1（每升1级再 +1 球，满级伤害 +12%）',
+    passiveDesc: '初始弹珠 +1（Lv.3/Lv.5 再 +1 球，每级基础伤害 +4%）',
   },
   octo_punk: {
     id: 'octo_punk',
@@ -34,7 +34,7 @@ export const HERO_DEFS: Record<HeroId, HeroDef> = {
     accentHex: '#ff2474',
     unlockCost: 150,
     passiveTitle: '霓虹重炮',
-    passiveDesc: '暴击率 +14%（每升1级暴击率 +4%，暴击倍率 +0.15×）',
+    passiveDesc: '暴击率 +9%（每升1级暴击率 +3%，暴击倍率 +0.1×）',
   },
   reef_tech: {
     id: 'reef_tech',
@@ -44,7 +44,7 @@ export const HERO_DEFS: Record<HeroId, HeroDef> = {
     accentHex: '#00e8d4',
     unlockCost: 220,
     passiveTitle: '极速蓄墨',
-    passiveDesc: '开局自带 30% 大招能量，充能 +20%（每级能量与充能 +10%）',
+    passiveDesc: '开局自带 16% 大招能量，充能 +14%（每级能量与充能 +6%）',
   },
   gold_captain: {
     id: 'gold_captain',
@@ -54,7 +54,7 @@ export const HERO_DEFS: Record<HeroId, HeroDef> = {
     accentHex: '#ffea28',
     unlockCost: 300,
     passiveTitle: '黄金防线',
-    passiveDesc: '防线护盾 +1、全伤 +15%（每级伤害 +10%，Lv.3 起刷新 +1）',
+    passiveDesc: '防线护盾 +1、全伤 +10%（每级伤害 +6%，Lv.3 起刷新 +1）',
   },
 };
 
@@ -72,7 +72,7 @@ export const EQUIP_DEFS: Record<EquipId, EquipDef> = {
     name: '增压宽口喷嘴',
     icon: '🔫',
     unlockCost: 0,
-    desc: '开局弹珠 +2（每升1级额外 +1 球）',
+    desc: '开局弹珠 +1（每升1级额外 +1 球）',
   },
   heavy_roller: {
     id: 'heavy_roller',
@@ -80,7 +80,7 @@ export const EQUIP_DEFS: Record<EquipId, EquipDef> = {
     name: '重型滚筒压头',
     icon: '🖌️',
     unlockCost: 100,
-    desc: '基础伤害 +18%（每升1级额外 +10% 伤害）',
+    desc: '基础伤害 +12%（每升1级额外 +6% 伤害）',
   },
   dual_squelcher: {
     id: 'dual_squelcher',
@@ -88,7 +88,7 @@ export const EQUIP_DEFS: Record<EquipId, EquipDef> = {
     name: '双枪极速扳机',
     icon: '⚡',
     unlockCost: 160,
-    desc: '暴击率 +10%（每升1级暴击 +5%、暴击伤害 +0.1×）',
+    desc: '暴击率 +7%（每升1级暴击 +3%、暴击伤害 +0.08×）',
   },
   ink_tank_plus: {
     id: 'ink_tank_plus',
@@ -96,7 +96,7 @@ export const EQUIP_DEFS: Record<EquipId, EquipDef> = {
     name: '扩容副墨罐',
     icon: '🧪',
     unlockCost: 0,
-    desc: '大招充能 +18%、开局能量 +20%（每升1级 +10%）',
+    desc: '大招充能 +12%、开局能量 +12%（每升1级 +6%）',
   },
   bubbler_badge: {
     id: 'bubbler_badge',
@@ -256,23 +256,23 @@ export function computeMetaBonuses(state: MetaState): MetaBonuses {
   let coinMult = 1;
   let scoreBonusMult = 1;
 
-  // Hero passive bonuses
+  // Hero passive bonuses (tuned to feel rewarding without trivializing early waves)
   switch (hero.id) {
     case 'inkling_ace':
-      bonusBalls += hLvl;
-      if (hLvl >= 5) damageMult += 0.12;
+      bonusBalls += Math.ceil(hLvl / 2); // Lv.1-2: +1, Lv.3-4: +2, Lv.5: +3
+      damageMult += (hLvl - 1) * 0.04;
       break;
     case 'octo_punk':
-      bonusCritChance += 0.14 + (hLvl - 1) * 0.04;
-      bonusCritMult += (hLvl - 1) * 0.15;
+      bonusCritChance += 0.09 + (hLvl - 1) * 0.03;
+      bonusCritMult += (hLvl - 1) * 0.1;
       break;
     case 'reef_tech':
-      startOverdriveCharge += 30 + (hLvl - 1) * 10;
-      overdriveChargeMult += 0.2 + (hLvl - 1) * 0.1;
+      startOverdriveCharge += 16 + (hLvl - 1) * 6;
+      overdriveChargeMult += 0.14 + (hLvl - 1) * 0.06;
       break;
     case 'gold_captain':
       bonusShield += 1;
-      damageMult += 0.15 + (hLvl - 1) * 0.1;
+      damageMult += 0.1 + (hLvl - 1) * 0.06;
       if (hLvl >= 3) bonusRerolls += 1;
       break;
   }
@@ -281,14 +281,14 @@ export function computeMetaBonuses(state: MetaState): MetaBonuses {
   const wLvl = Math.max(1, state.equipLevels[state.equippedWeapon] ?? 1);
   switch (state.equippedWeapon) {
     case 'splat_nozzle':
-      bonusBalls += 1 + wLvl; // Lv.1 = +2, Lv.2 = +3, Lv.3 = +4
+      bonusBalls += wLvl; // Lv.1 = +1, Lv.2 = +2, Lv.3 = +3
       break;
     case 'heavy_roller':
-      damageMult += 0.18 + (wLvl - 1) * 0.1;
+      damageMult += 0.12 + (wLvl - 1) * 0.06;
       break;
     case 'dual_squelcher':
-      bonusCritChance += 0.1 + (wLvl - 1) * 0.05;
-      bonusCritMult += (wLvl - 1) * 0.1;
+      bonusCritChance += 0.07 + (wLvl - 1) * 0.03;
+      bonusCritMult += (wLvl - 1) * 0.08;
       break;
   }
 
@@ -296,8 +296,8 @@ export function computeMetaBonuses(state: MetaState): MetaBonuses {
   const cLvl = Math.max(1, state.equipLevels[state.equippedCharm] ?? 1);
   switch (state.equippedCharm) {
     case 'ink_tank_plus':
-      overdriveChargeMult += 0.18 + (cLvl - 1) * 0.1;
-      startOverdriveCharge += 20 + (cLvl - 1) * 10;
+      overdriveChargeMult += 0.12 + (cLvl - 1) * 0.06;
+      startOverdriveCharge += 12 + (cLvl - 1) * 6;
       break;
     case 'bubbler_badge':
       bonusShield += 1;
@@ -305,7 +305,7 @@ export function computeMetaBonuses(state: MetaState): MetaBonuses {
       break;
     case 'golden_egg_charm':
       coinMult += 0.35 + (cLvl - 1) * 0.2;
-      scoreBonusMult += 0.1 + (cLvl - 1) * 0.06;
+      scoreBonusMult += 0.08 + (cLvl - 1) * 0.05;
       break;
   }
 
@@ -315,7 +315,7 @@ export function computeMetaBonuses(state: MetaState): MetaBonuses {
     damageMult,
     bonusCritChance,
     bonusCritMult,
-    startOverdriveCharge: Math.min(80, startOverdriveCharge),
+    startOverdriveCharge: Math.min(55, startOverdriveCharge),
     overdriveChargeMult,
     bonusShield,
     bonusRerolls,

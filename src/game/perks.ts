@@ -70,7 +70,7 @@ export const STARTER_CORES: Record<StarterCoreId, StarterCoreDef> = {
     icon: '⚡',
     subtitle: '高频连锁电弧',
     ultimateName: '⚡ 雷霆天罚',
-    ultimateDesc: '全屏雷暴打击 + 召唤 3 道纵贯高压激光，下轮火球暴击率 +35%',
+    ultimateDesc: '全屏雷暴打击 + 召唤 3 道纵贯高压激光，下轮火球暴击率 +25%',
     description: '初始携带「暴击雷霆 Lv.1」与「狂暴蓄能 Lv.1」，开局 +1 颗弹珠',
     startingPerks: { thunder_crit: 1, overdrive_surge: 1 },
     bonusBalls: 1,
@@ -92,7 +92,7 @@ export const STARTER_CORES: Record<StarterCoreId, StarterCoreDef> = {
     icon: '💣',
     subtitle: '破盾高伤清场',
     ultimateName: '💣 聚变新星',
-    ultimateDesc: '1.5× 聚变重创全场 + 引爆场内炸弹并空投 2 枚高爆聚变核弹',
+    ultimateDesc: '1.28× 聚变重创全场 + 引爆场内炸弹并空投 2 枚高爆聚变核弹',
     description: '初始携带「巨力重锤 Lv.1」与「爆裂余波 Lv.1」，单发重击暴力破阵',
     startingPerks: { heavy_impact: 1, shatter_shrapnel: 1 },
     bonusBalls: 0,
@@ -111,7 +111,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     name: '散射双子',
     icon: '💫',
     rarity: 'common',
-    description: '每层追加 2 颗侧翼弹球 + 主弹仓 12% 同步斜射齐发',
+    description: '每层追加 1 颗侧翼弹球 + 主弹仓 8% 同步斜射齐发',
     maxStacks: 3,
   },
   heavy_impact: {
@@ -119,7 +119,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     name: '巨力重锤',
     icon: '🔨',
     rarity: 'common',
-    description: '所有弹球基础伤害 +1（满级单发压制力翻倍）',
+    description: '所有弹球基础伤害 +1（稳步抬高单发压制力）',
     maxStacks: 5,
   },
   overdrive_surge: {
@@ -127,7 +127,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     name: '狂暴蓄能',
     icon: '🔥',
     rarity: 'common',
-    description: '超载充能速度 +35%，超载冲击波威力 +0.55×',
+    description: '超载充能速度 +25%，超载冲击波威力 +0.3×',
     maxStacks: 3,
   },
   thunder_crit: {
@@ -135,7 +135,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     name: '暴击雷霆',
     icon: '⚡',
     rarity: 'rare',
-    description: '每层 +15% 暴击率，暴击 2× 伤害并释放多段连锁电弧',
+    description: '每层 +11% 暴击率，暴击 1.75× 伤害并释放连锁电弧',
     maxStacks: 4,
   },
   shatter_shrapnel: {
@@ -143,7 +143,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     name: '爆裂余波',
     icon: '💥',
     rarity: 'rare',
-    description: '击碎砖块时飞溅高伤霓虹破片（75% 弹伤）冲击周围砖块',
+    description: '击碎怪物时飞溅霓虹破片（50% 弹伤）冲击周围目标',
     maxStacks: 4,
   },
   emp_breaker: {
@@ -151,7 +151,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     name: '破盾重击',
     icon: '🛡️',
     rarity: 'rare',
-    description: '瞬间震碎目标全层护盾并造成 1.6× 破甲伤害，对首领额外 +25%',
+    description: '瞬间震碎目标全层护盾并造成 1.4× 破甲伤害，对首领额外 +18%',
     maxStacks: 3,
   },
   corrosion: {
@@ -159,7 +159,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     name: '腐蚀烙印',
     icon: '🧪',
     rarity: 'rare',
-    description: '命中永久禁疗再生块，并附加 +25%/层 易伤烙印',
+    description: '命中永久禁疗再生怪，并附加 +18%/层 易伤烙印',
     maxStacks: 3,
   },
   plasma_burn: {
@@ -167,7 +167,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     name: '炽焰燃烧',
     icon: '☄️',
     rarity: 'rare',
-    description: '命中叠加灼烧，回合末造成 12%/层 生命真伤（克制高血首领）',
+    description: '命中叠加灼烧，回合末造成 6%/层 生命真伤（首领上限 18%）',
     maxStacks: 3,
   },
   phase_pierce: {
@@ -175,7 +175,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     name: '穿透幽灵',
     icon: '👻',
     rarity: 'epic',
-    description: '击碎砖块不反弹继续穿透（每层 +1 穿透，弹速 +10%）',
+    description: '击碎怪物不反弹继续穿透（每层 +1 穿透，弹速 +8%）',
     maxStacks: 3,
   },
   echo_bounce: {
@@ -183,7 +183,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     name: '磁吸返场',
     icon: '🧲',
     rarity: 'epic',
-    description: '每层 +20% 概率触底返场，返场弹球进化为 +50% 紫焰强化弹',
+    description: '每层 +15% 概率触底返场，返场弹球进化为 +30% 紫焰强化弹',
     maxStacks: 3,
   },
   cryo_lock: {
@@ -191,7 +191,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     name: '极寒冻结',
     icon: '❄️',
     rarity: 'epic',
-    description: '暴击或激光命中的疾行块将被冻结，下回合只前进 1 格并易伤',
+    description: '暴击或激光命中的疾行怪将被冻结，下回合只前进 1 格并易伤',
     maxStacks: 1,
   },
   prism_split: {
@@ -199,7 +199,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     name: '折光棱镜',
     icon: '💎',
     rarity: 'epic',
-    description: '主弹球首次撞击墙壁或斜坡时 32%/58% 概率裂变出幻影分身球',
+    description: '主弹球首次撞击墙壁或斜坡时 24%/45% 概率裂变出幻影分身球',
     maxStacks: 2,
   },
   combo_overclock: {
@@ -207,7 +207,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     name: '蓄能连击',
     icon: '🛰️',
     rarity: 'epic',
-    description: '单轮每满 26/18 连击，自动发射一道贯穿最高血量目标的支援激光',
+    description: '单轮每满 34/24 连击，自动发射一道贯穿最高血量目标的支援激光',
     maxStacks: 2,
   },
   glass_cannon: {
@@ -215,7 +215,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     name: '玻璃大炮',
     icon: '🩸',
     rarity: 'cursed',
-    description: '双刃剑遗物：最终伤害 ×1.9，但核心护盾上限 -1（最低保底 1）',
+    description: '双刃剑遗物：最终伤害 ×1.65，但核心护盾上限 -1（最低保底 1）',
     maxStacks: 1,
   },
   blood_overdrive: {
@@ -223,7 +223,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     name: '狂热献祭',
     icon: '🩸',
     rarity: 'cursed',
-    description: '双刃剑遗物：每回合自动 +35% 超载，改为击破精英掉落 +1 弹珠',
+    description: '双刃剑遗物：每回合自动 +25% 超载，改为击破精英掉落 +1 弹珠',
     maxStacks: 1,
   },
   chaotic_split: {
@@ -231,7 +231,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     name: '超频分裂',
     icon: '🩸',
     rarity: 'cursed',
-    description: '双刃剑遗物：每轮弹珠总量 +45%，附带 ±6° 狂乱散射角',
+    description: '双刃剑遗物：每轮弹珠总量 +35%，附带 ±6° 狂乱散射角',
     maxStacks: 1,
   },
 };
@@ -259,7 +259,7 @@ export const SYNERGY_DEFS: Record<SynergyId, SynergyDef> = {
     id: 'fusion_inferno',
     name: '聚变炼狱',
     icon: '🌋',
-    description: '击碎砖块有 25% 概率原地引发微型聚变爆破，破片与燃烧伤害翻倍',
+    description: '击碎怪物有 18% 概率原地引发微型聚变爆破，破片与燃烧伤害 +50%',
     keyPerk: 'heavy_impact',
     supportPerks: ['shatter_shrapnel', 'plasma_burn', 'glass_cannon'],
     minTotalStacks: 3,
@@ -353,18 +353,18 @@ export interface StageInfo {
 /** Smoother stepped progression with intra-stage ramp so difficulty rises without harsh cliffs. */
 export function getStageInfo(wave: number): StageInfo {
   if (wave <= 5) {
-    return { chapter: 1, name: '阶段 I · 霓虹初醒', mult: 1.0 + (wave - 1) * 0.06 };
+    return { chapter: 1, name: '阶段 I · 霓虹初醒', mult: 1.0 + (wave - 1) * 0.09 };
   }
   if (wave <= 10) {
-    return { chapter: 2, name: '阶段 II · 装甲矩阵', mult: 1.38 + (wave - 6) * 0.1 };
+    return { chapter: 2, name: '阶段 II · 装甲矩阵', mult: 1.55 + (wave - 6) * 0.14 };
   }
   if (wave <= 15) {
-    return { chapter: 3, name: '阶段 III · 极速坍缩', mult: 1.98 + (wave - 11) * 0.13 };
+    return { chapter: 3, name: '阶段 III · 极速坍缩', mult: 2.35 + (wave - 11) * 0.18 };
   }
   return {
     chapter: 4,
     name: '阶段 IV · 深渊超频',
-    mult: 2.85 * Math.pow(1.1, Math.max(0, wave - 16)),
+    mult: 3.45 * Math.pow(1.13, Math.max(0, wave - 16)),
   };
 }
 
@@ -542,28 +542,28 @@ export function computePerkStats(perks: Record<PerkId, number>): PerkStats {
 
   return {
     baseDamageBonus: heavy,
-    twinSideBalls: twin * 2,
-    twinRatio: twin * 0.12,
-    critChance: Math.min(0.85, thunder * 0.15),
+    twinSideBalls: twin,
+    twinRatio: twin * 0.08,
+    critChance: Math.min(0.75, thunder * 0.11),
     lightningJumps: (thunder > 0 ? 1 + Math.floor(thunder / 2) : 0) + (hasStormMatrix ? 1 : 0),
     pierceCount: pierce,
-    speedMultiplier: 1 + pierce * 0.1 + (hasPhantomSwarm ? 0.08 : 0),
-    shrapnelCount: shrapnel > 0 ? shrapnel + 2 : 0,
-    overdriveGainMult: 1 + surge * 0.35,
-    overdriveDamageMult: 2.1 + surge * 0.55,
-    echoChance: Math.min(0.7, echo * 0.2),
-    empBonusMult: emp > 0 ? 1.6 + (emp - 1) * 0.5 : 1,
-    bossDamageBonus: emp * 0.25,
-    corrosionBonusPerStack: corrosion * 0.25,
+    speedMultiplier: 1 + pierce * 0.08 + (hasPhantomSwarm ? 0.06 : 0),
+    shrapnelCount: shrapnel > 0 ? shrapnel + 1 : 0,
+    overdriveGainMult: 1 + surge * 0.25,
+    overdriveDamageMult: 1.45 + surge * 0.3,
+    echoChance: Math.min(0.55, echo * 0.15),
+    empBonusMult: emp > 0 ? 1.4 + (emp - 1) * 0.35 : 1,
+    bossDamageBonus: emp * 0.18,
+    corrosionBonusPerStack: corrosion * 0.18,
     hasCryoLock: cryo > 0,
-    prismSplitChance: prism === 0 ? 0 : prism === 1 ? 0.32 : 0.58,
+    prismSplitChance: prism === 0 ? 0 : prism === 1 ? 0.24 : 0.45,
     burnStacksPerHit: burn,
-    comboLaserThreshold: overclock === 0 ? 0 : overclock === 1 ? 26 : 18,
-    damageMultiplier: glass > 0 ? 1.9 : 1,
+    comboLaserThreshold: overclock === 0 ? 0 : overclock === 1 ? 34 : 24,
+    damageMultiplier: glass > 0 ? 1.65 : 1,
     shieldCapPenalty: glass,
-    autoOverdrivePerTurn: blood * 35,
+    autoOverdrivePerTurn: blood * 25,
     suppressFreeAddBall: blood > 0,
-    ballCountMultiplier: chaotic > 0 ? 1.45 : 1,
+    ballCountMultiplier: chaotic > 0 ? 1.35 : 1,
     jitterRad: chaotic > 0 ? (6 * Math.PI) / 180 : 0,
     activeSynergies,
     hasStormMatrix,

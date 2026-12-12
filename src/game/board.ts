@@ -252,19 +252,19 @@ export class BoardManager {
     const suppressFreeAddBall = Boolean(options?.suppressFreeAddBall && mode === 'roguelite');
     const isBossWave = mode === 'roguelite' && wave >= 5 && wave % 5 === 0;
 
-    // Gentle ballCount scaling (0.28) so stacking balls actually snowballs power instead of rubber-banding.
+    // Balanced HP scaling accounting for heroes, starter gear, and perk synergies
     const baseHp =
       mode === 'zen'
-        ? Math.max(3, Math.round(3 + wave * 1.3 + ballCount * 0.22))
+        ? Math.max(3, Math.round(3 + wave * 1.45 + ballCount * 0.25))
         : Math.max(
-            2,
+            4,
             Math.round(
-              (2 + wave * 1.9 + ballCount * 0.28) * stage.mult * tierCfg.hpMult,
+              (4 + wave * 2.55 + ballCount * 0.42) * stage.mult * tierCfg.hpMult,
             ),
           );
 
     const scaledHp = (mult = 1): number =>
-      Math.max(mode === 'zen' ? 2 : 1, Math.round(baseHp * mult));
+      Math.max(mode === 'zen' ? 2 : 2, Math.round(baseHp * mult));
 
     if (wave === 1) {
       this.spawnOpeningWave(mode, scaledHp, suppressFreeAddBall);
@@ -275,8 +275,8 @@ export class BoardManager {
       this.clearBossFootprint();
       const profile = bossProfileForWave(wave);
       const bossHp = Math.max(
-        48,
-        Math.round(baseHp * profile.hpMult + ballCount * 2.1 * tierCfg.hpMult),
+        75,
+        Math.round(baseHp * (profile.hpMult * 1.32) + ballCount * 3.2 * tierCfg.hpMult),
       );
       const boss = this.placeTile('boss_core', 3, 1, bossHp, 0, 2, 2);
       if (boss) {
@@ -608,15 +608,16 @@ export class BoardManager {
     bossPulseActive = false,
     fusionInferno = false,
   ): RoguelikeAdvanceOutcome {
-    // 0. End-of-turn Plasma Burn true damage
+    // 0. End-of-turn Plasma Burn true damage (rebalanced so bosses don't melt in 1 turn)
     const burning = this.tiles.filter((t) => isSolidTile(t.kind) && t.hp > 0 && (t.burnStacks ?? 0) > 0);
     for (const tile of burning) {
       if (!this.tiles.includes(tile) || tile.hp <= 0) continue;
       const stacks = tile.burnStacks ?? 0;
-      const mult = fusionInferno ? 2 : 1;
+      const mult = fusionInferno ? 1.5 : 1;
+      const cap = tile.kind === 'boss_core' ? 0.18 : 0.24;
       const burnDmg = Math.max(
-        stacks * 2 * mult,
-        Math.round(tile.hp * Math.min(0.36, stacks * 0.12) * mult),
+        stacks * 2,
+        Math.round(tile.hp * Math.min(cap, stacks * 0.06 * mult)),
       );
       const center = tileCenter(tile);
       onEvent?.({ type: 'burn_tick', x: center.x, y: center.y, damage: burnDmg });

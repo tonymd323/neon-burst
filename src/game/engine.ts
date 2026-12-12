@@ -569,7 +569,7 @@ export class GameEngine {
     const isOd = this.overdriveArmed;
     this.overdriveArmed = false;
 
-    this.overdriveCritBonusThisTurn = isOd && this.starterCore === 'thunder_core' ? 0.35 : 0;
+    this.overdriveCritBonusThisTurn = isOd && this.starterCore === 'thunder_core' ? 0.25 : 0;
     this.overdrivePhantomSplitThisTurn = isOd && this.starterCore === 'phantom_core';
 
     const baseDamage = Math.max(
@@ -775,11 +775,11 @@ export class GameEngine {
     const metaBonuses = this.getMetaBonuses();
     this.overdriveCharge = 0;
 
-    // Rebalanced Overdrive scales meaningfully with wave + ball count + perks + meta
+    // Rebalanced Overdrive: strong tactical swing without instant board-wiping bosses
     const baseWaveDmg = Math.max(
-      10,
+      6,
       Math.round(
-        (10 + this.wave * 3.0 + this.totalBalls * 0.85) *
+        (6 + this.wave * 1.45 + this.totalBalls * 0.35) *
           stats.overdriveDamageMult *
           stats.damageMultiplier *
           metaBonuses.damageMult,
@@ -789,7 +789,7 @@ export class GameEngine {
     const isThunderUlt = this.starterCore === 'thunder_core';
     const isPhantomUlt = this.starterCore === 'phantom_core';
 
-    const waveDmg = isFusionUlt ? Math.round(baseWaveDmg * 1.5) : baseWaveDmg;
+    const waveDmg = isFusionUlt ? Math.round(baseWaveDmg * 1.28) : baseWaveDmg;
 
     this.suppressingOverdriveCharge = true;
     try {
@@ -799,10 +799,10 @@ export class GameEngine {
 
       if (isThunderUlt) {
         const denseCols = this.board.findDensestColumns(3);
-        const laserDmg = Math.max(6, Math.round(waveDmg * 0.85));
+        const laserDmg = Math.max(4, Math.round(waveDmg * 0.55));
         for (const col of denseCols) {
           const beam = this.board.fireColumnLaser(col, laserDmg, 195, this.handleBoardEvent, {
-            empMult: Math.max(1.5, stats.empBonusMult),
+            empMult: Math.max(1.35, stats.empBonusMult),
             bossDamageBonus: stats.bossDamageBonus,
             corrosionBonus: stats.corrosionBonusPerStack,
             applyCryo: stats.hasCryoLock,
@@ -810,7 +810,7 @@ export class GameEngine {
           this.spawnVisualLaser(beam.x1, beam.y1, beam.x2, beam.y2, beam.hue, 11);
         }
       } else if (isFusionUlt) {
-        this.board.spawnBonusBombs(2, Math.max(24, waveDmg * 1.4));
+        this.board.spawnBonusBombs(2, Math.max(16, Math.round(waveDmg * 1.15)));
       }
     } finally {
       this.suppressingOverdriveCharge = false;
@@ -829,7 +829,7 @@ export class GameEngine {
     if (this.phase === 'AIMING') {
       this.overdriveArmed = true;
     } else if (this.phase === 'FIRING') {
-      if (isThunderUlt) this.overdriveCritBonusThisTurn = 0.35;
+      if (isThunderUlt) this.overdriveCritBonusThisTurn = 0.25;
       if (isPhantomUlt) this.overdrivePhantomSplitThisTurn = true;
       for (const ball of this.ballPool.items) {
         if (ball.active && !ball.isPhantom && !ball.isOverdrive) {
@@ -1137,7 +1137,7 @@ export class GameEngine {
           ball.y = LAUNCH_Y - 1;
           ball.echoed = true;
           ball.vy = -Math.abs(ball.vy);
-          ball.damage = Math.max(ball.damage + 1, Math.round(ball.damage * 1.5));
+          ball.damage = Math.max(ball.damage + 1, Math.round(ball.damage * 1.3));
           ball.hue = 285;
           const nudged = enforceMinVerticalVelocity(ball.vx, ball.vy, 0.14);
           ball.vx = nudged.vx;
@@ -1348,8 +1348,8 @@ export class GameEngine {
           tile.squash = 0.25;
           tile.triggeredThisTurn = true;
           const laserDamage = Math.max(
-            2,
-            Math.round(ball.damage * (1 + this.wave * 0.16)),
+            1,
+            Math.round(ball.damage * (0.65 + this.wave * 0.06)),
           );
           const beams = this.board.fireLaser(
             tile,
@@ -1415,7 +1415,7 @@ export class GameEngine {
       this.lastComboLaserMark = this.combo;
       const topTarget = this.board.findHighestHpSolid();
       if (topTarget) {
-        const laserDmg = Math.max(3, Math.round(ball.damage * (1.8 + this.wave * 0.15)));
+        const laserDmg = Math.max(2, Math.round(ball.damage * (1.05 + this.wave * 0.07)));
         const beam = this.board.fireColumnLaser(
           topTarget.col,
           laserDmg,
@@ -1504,10 +1504,10 @@ export class GameEngine {
       this.applyShrapnelSplash(tile, ball.damage, stats);
     }
 
-    if (destroyed && stats.hasFusionInferno && tile.kind !== 'bomb' && Math.random() < 0.25) {
+    if (destroyed && stats.hasFusionInferno && tile.kind !== 'bomb' && Math.random() < 0.18) {
       this.board.detonateMicroFusion(
         tile,
-        Math.max(4, Math.round(ball.damage * 2.2)),
+        Math.max(3, Math.round(ball.damage * 1.4)),
         this.combo,
         this.handleBoardEvent,
       );
@@ -1626,8 +1626,8 @@ export class GameEngine {
 
     if (adjacent.length === 0) return;
 
-    const splashMult = stats.hasFusionInferno ? 1.5 : 0.75;
-    const splashDamage = Math.max(2, Math.round(ballDamage * splashMult));
+    const splashMult = stats.hasFusionInferno ? 0.9 : 0.5;
+    const splashDamage = Math.max(1, Math.round(ballDamage * splashMult));
     const maxTargets = Math.min(adjacent.length, stats.shrapnelCount);
     for (let i = 0; i < maxTargets; i++) {
       const target = adjacent[i]!;
@@ -1690,7 +1690,7 @@ export class GameEngine {
   }
 
   private computeDamage(baseAmount: number, isCrit: boolean, bonusCritMult = 0): number {
-    const critMult = isCrit ? 2 + bonusCritMult : 1;
+    const critMult = isCrit ? 1.75 + bonusCritMult : 1;
     const exact = baseAmount * critMult + this.damageRemainder;
     const applied = Math.max(1, Math.floor(exact));
     this.damageRemainder = exact - applied;
@@ -1708,7 +1708,7 @@ export class GameEngine {
     const gainMult = stats ? stats.overdriveGainMult : 1;
     this.overdriveCharge = Math.min(
       100,
-      this.overdriveCharge + baseAmount * gainMult * metaBonuses.overdriveChargeMult,
+      this.overdriveCharge + baseAmount * 0.74 * gainMult * metaBonuses.overdriveChargeMult,
     );
   }
 

@@ -19,6 +19,7 @@ import { drawInkSplat, drawTileArtwork, traceRoundedRect } from './tileArt';
 
 const MAX_PARTICLES = 1500;
 const MAX_SHARDS = 220;
+const MAX_SPLASHES = 56;
 const MAX_RINGS = 36;
 const MAX_ARCS = 28;
 const MAX_SWEEP_BARS = 10;
@@ -29,7 +30,17 @@ const STAR_MOTE_COUNT = 44;
 const GRID_PIXEL_W = GRID_COLS * CELL_SIZE;
 const GRID_PIXEL_H = GRID_ROWS * CELL_SIZE;
 const INK_OUTLINE = '#0d0f1d';
-const INK_CANVAS_SCALE = 2;
+
+interface ImpactSplash {
+  x: number;
+  y: number;
+  radius: number;
+  maxRadius: number;
+  life: number;
+  maxLife: number;
+  hue: number;
+  seed: number;
+}
 
 interface StarFlare {
   x: number;
@@ -128,8 +139,8 @@ function hash01(seed: number): number {
 
 /**
  * Splatfest Night-Electric Canvas 2D renderer:
- * - Real brushed concrete skatepark court (`arena_court.jpg`)
- * - Seamless merged single-color Hero fluorescent ink turf (never muddy!)
+ * - Clean brushed concrete skatepark court (`arena_court.jpg`) with zero muddy floor stains
+ * - Crisp transient Splatoon liquid ink-splashes on every impact/burst (pop & evaporate!)
  * - Full electric-kinetic VFX: velocity light needles, comet orbs, dynamic arena lights,
  *   chromatic shockwaves, starburst lens flares, forked lightning & fever plasma rails!
  */
@@ -137,10 +148,6 @@ export class NeonRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
   private readonly atlas: SpriteAtlas;
-
-  // Persistent single-color Hero fluorescent turf canvas
-  private readonly inkCanvas: HTMLCanvasElement | null;
-  private readonly inkCtx: CanvasRenderingContext2D | null;
 
   private cssWidth = BOARD_WIDTH;
   private cssHeight = BOARD_HEIGHT;
@@ -157,8 +164,6 @@ export class NeonRenderer {
   private splatSeed = 1;
   private arcSeedCounter = 1;
   private currentHeroHue = 84;
-  private lastWaveSeen = 0;
-  private lastScoreSeen = 0;
 
   // Pre-allocated zero-GC VFX pools
   private readonly particles: Particle[];
@@ -168,6 +173,10 @@ export class NeonRenderer {
   private readonly shards: CrystalShard[];
   private shardCount = 0;
   private shardCursor = 0;
+
+  private readonly splashes: ImpactSplash[];
+  private splashCount = 0;
+  private splashCursor = 0;
 
   private readonly rings: ShockwaveRing[];
   private ringCount = 0;
@@ -195,21 +204,6 @@ export class NeonRenderer {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', { alpha: false }) ?? canvas.getContext('2d');
     this.atlas = createSpriteAtlas();
-
-    if (typeof document !== 'undefined') {
-      const ic = document.createElement('canvas');
-      ic.width = BOARD_WIDTH * INK_CANVAS_SCALE;
-      ic.height = BOARD_HEIGHT * INK_CANVAS_SCALE;
-      this.inkCanvas = ic;
-      this.inkCtx = ic.getContext('2d');
-      if (this.inkCtx) {
-        this.inkCtx.scale(INK_CANVAS_SCALE, INK_CANVAS_SCALE);
-        this.resetInkCanvas(84);
-      }
-    } else {
-      this.inkCanvas = null;
-      this.inkCtx = null;
-    }
 
     this.particles = new Array<Particle>(MAX_PARTICLES);
     for (let i = 0; i < MAX_PARTICLES; i++) {
@@ -239,6 +233,20 @@ export class NeonRenderer {
         life: 0,
         maxLife: 0.5,
         hue: 185,
+      };
+    }
+
+    this.splashes = new Array<ImpactSplash>(MAX_SPLASHES);
+    for (let i = 0; i < MAX_SPLASHES; i++) {
+      this.splashes[i] = {
+        x: 0,
+        y: 0,
+        radius: 6,
+        maxRadius: 24,
+        life: 0,
+        maxLife: 0.3,
+        hue: 84,
+        seed: i + 1,
       };
     }
 
@@ -301,40 +309,30 @@ export class NeonRenderer {
     this.updateTransformMetrics(initW, initH, initDpr);
   }
 
-  /** Clears turf canvas and seeds clean single-color Hero corner accent splats. */
-  resetInkCanvas(heroHue = this.currentHeroHue): void {
-    const ictx = this.inkCtx;
-    if (!ictx) return;
-    ictx.save();
-    ictx.setTransform(1, 0, 0, 1, 0, 0);
-    ictx.clearRect(0, 0, BOARD_WIDTH * INK_CANVAS_SCALE, BOARD_HEIGHT * INK_CANVAS_SCALE);
-    ictx.restore();
-
-    // Subtle tasteful hero turf accents near the launch zone
-    drawInkSplat(ictx, 54, LAUNCH_Y - 24, 24, heroHue, 11, 1.0);
-    drawInkSplat(ictx, BOARD_WIDTH - 54, LAUNCH_Y - 26, 22, heroHue, 23, 1.0);
-  }
-
-  /** Stamps seamless single-color Hero ink onto the turf canvas (never clashes!). */
-  private splatHeroTurf(x: number, y: number, radius: number): void {
-    const ictx = this.inkCtx;
-    if (!ictx) return;
-    if (y > LAUNCH_Y - 4 || y < GRID_OFFSET_Y - 8) return;
+  /** Spawns a crisp ephemeral Splatoon ink-splash burst on impact (no lingering floor stain). */
+  private spawnImpactSplash(
+    x: number,
+    y: number,
+    maxRadius: number,
+    hue: number,
+    life = 0.32,
+  ): void {
+    let sp: ImpactSplash;
+    if (this.splashCount < MAX_SPLASHES) {
+      sp = this.splashes[this.splashCount++]!;
+    } else {
+      sp = this.splashes[this.splashCursor % MAX_SPLASHES]!;
+      this.splashCursor++;
+    }
     this.splatSeed += 1;
-    // Slight harmonious analogous variation (+/- 5 deg) around Hero's signature ink hue
-    const hue = (this.currentHeroHue + ((this.splatSeed % 3) - 1) * 5 + 360) % 360;
-    drawInkSplat(ictx, x, y, radius, hue, this.splatSeed, 1.0);
-  }
-
-  private gentlyFadeOldInk(amount = 0.12): void {
-    const ictx = this.inkCtx;
-    if (!ictx) return;
-    ictx.save();
-    ictx.setTransform(1, 0, 0, 1, 0, 0);
-    ictx.globalCompositeOperation = 'destination-out';
-    ictx.fillStyle = `rgba(0, 0, 0, ${amount})`;
-    ictx.fillRect(0, 0, BOARD_WIDTH * INK_CANVAS_SCALE, BOARD_HEIGHT * INK_CANVAS_SCALE);
-    ictx.restore();
+    sp.x = x;
+    sp.y = y;
+    sp.radius = Math.max(4, maxRadius * 0.28);
+    sp.maxRadius = maxRadius;
+    sp.life = life;
+    sp.maxLife = life;
+    sp.hue = hue;
+    sp.seed = this.splatSeed;
   }
 
   resize(
@@ -366,15 +364,13 @@ export class NeonRenderer {
     switch (ev.type) {
       case 'brick_hit': {
         if (ev.crit) {
-          this.splatHeroTurf(ev.x, ev.y, 17);
+          this.spawnImpactSplash(ev.x, ev.y, 24, 48, 0.34);
           this.spawnRadialSparks(ev.x, ev.y, 12, 45, 130, 350, 2.8, 5.2, 0.2, 0.4, true);
           this.spawnFlare(ev.x, ev.y, 54, 0.24, 45);
           this.spawnLightFlash(ev.x, ev.y, 85, 0.22, 45, 0.68);
           this.addShake(3.2);
         } else {
-          if (Math.random() < 0.35) {
-            this.splatHeroTurf(ev.x, ev.y, 9 + Math.random() * 5);
-          }
+          this.spawnImpactSplash(ev.x, ev.y, 14 + Math.random() * 5, heroHue, 0.24);
           this.spawnRadialSparks(ev.x, ev.y, 5, ev.hue, 90, 250, 2.0, 3.6, 0.16, 0.3, true);
           this.spawnLightFlash(ev.x, ev.y, 48, 0.14, ev.hue, 0.36);
           this.addShake(0.85);
@@ -385,10 +381,12 @@ export class NeonRenderer {
         const isBoss = ev.kind === 'boss_core';
         if (isBoss) {
           for (let k = 0; k < 4; k++) {
-            this.splatHeroTurf(
-              ev.x + (Math.random() - 0.5) * 68,
-              ev.y + (Math.random() - 0.5) * 68,
-              32 + Math.random() * 16,
+            this.spawnImpactSplash(
+              ev.x + (Math.random() - 0.5) * 64,
+              ev.y + (Math.random() - 0.5) * 64,
+              42 + Math.random() * 18,
+              k % 2 === 0 ? heroHue : 48,
+              0.46,
             );
           }
           this.spawnRadialSparks(ev.x, ev.y, 38, heroHue, 140, 520, 2.8, 7.2, 0.24, 0.56, true);
@@ -402,7 +400,7 @@ export class NeonRenderer {
           this.flashAlpha = 0.5;
           this.addShake(12.2);
         } else {
-          this.splatHeroTurf(ev.x, ev.y, 20 + Math.random() * 9);
+          this.spawnImpactSplash(ev.x, ev.y, 28 + Math.random() * 8, ev.hue, 0.36);
           this.spawnRadialSparks(ev.x, ev.y, 14, ev.hue, 140, 380, 2.4, 5.2, 0.2, 0.46, true);
           this.spawnRadialSparks(ev.x, ev.y, 12, heroHue, 60, 230, 2.6, 5.4, 0.24, 0.54, false);
           this.spawnCrystalShards(ev.x, ev.y, 8, ev.hue, 1.0);
@@ -414,7 +412,8 @@ export class NeonRenderer {
         break;
       }
       case 'bomb_explode': {
-        this.splatHeroTurf(ev.x, ev.y, 44);
+        this.spawnImpactSplash(ev.x, ev.y, 56, 22, 0.44);
+        this.spawnImpactSplash(ev.x + 18, ev.y - 14, 34, 48, 0.38);
         this.spawnRadialSparks(ev.x, ev.y, 32, 15, 170, 520, 3.6, 7.6, 0.28, 0.62, true);
         this.spawnRadialSparks(ev.x, ev.y, 24, 45, 70, 320, 3.4, 7.2, 0.3, 0.66, false);
         this.spawnCrystalShards(ev.x, ev.y, 14, 22, 1.15);
@@ -453,12 +452,9 @@ export class NeonRenderer {
         break;
       }
       case 'laser_fire': {
-        for (let s = 1; s <= 4; s++) {
-          const t = s / 5;
-          this.splatHeroTurf(lerp(ev.x1, ev.x2, t), lerp(ev.y1, ev.y2, t), 10);
-        }
         const mx = (ev.x1 + ev.x2) * 0.5;
         const my = (ev.y1 + ev.y2) * 0.5;
+        this.spawnImpactSplash(mx, my, 20, ev.hue, 0.26);
         this.spawnRadialSparks(mx, my, 10, ev.hue, 80, 240, 2.4, 4.8, 0.18, 0.34, true);
         this.spawnLightFlash(mx, my, 110, 0.22, ev.hue, 0.65);
         this.spawnFlare(mx, my, 46, 0.18, ev.hue);
@@ -484,7 +480,7 @@ export class NeonRenderer {
         for (let b = 0; b < 6; b++) {
           const bx = 55 + ((b * 62) % (BOARD_WIDTH - 110));
           const by = 140 + ((b * 79) % 340);
-          this.splatHeroTurf(bx, by, 26);
+          this.spawnImpactSplash(bx, by, 36, burstHues[b]!, 0.42);
           this.spawnRadialSparks(bx, by, 14, burstHues[b]!, 120, 420, 3.2, 7.0, 0.32, 0.72, true);
           this.spawnFlare(bx, by, 72, 0.34, burstHues[b]!);
         }
@@ -499,7 +495,7 @@ export class NeonRenderer {
         break;
       }
       case 'pickup_ball': {
-        this.splatHeroTurf(ev.x, ev.y, 14);
+        this.spawnImpactSplash(ev.x, ev.y, 22, 135, 0.3);
         this.spawnRing(ev.x, ev.y, 4, 38, 0.32, 135, false);
         this.spawnFlare(ev.x, ev.y, 46, 0.24, 135);
         this.spawnLightFlash(ev.x, ev.y, 70, 0.24, 135, 0.62);
@@ -513,7 +509,7 @@ export class NeonRenderer {
         break;
       }
       case 'bumper_hit': {
-        this.splatHeroTurf(ev.x, ev.y, 16);
+        this.spawnImpactSplash(ev.x, ev.y, 24, 336, 0.3);
         this.spawnRing(ev.x, ev.y, 8, 48, 0.3, 185, true);
         this.spawnFlare(ev.x, ev.y, 52, 0.22, ev.hue);
         this.spawnLightFlash(ev.x, ev.y, 85, 0.22, 185, 0.68);
@@ -522,7 +518,6 @@ export class NeonRenderer {
         break;
       }
       case 'wave_clear': {
-        this.gentlyFadeOldInk(0.14);
         this.spawnRadialSparks(BOARD_WIDTH * 0.5, GRID_OFFSET_Y + 20, 20, heroHue, 90, 260, 2.6, 5.0, 0.28, 0.52, true);
         this.spawnLightFlash(BOARD_WIDTH * 0.5, GRID_OFFSET_Y + 40, 150, 0.36, heroHue, 0.65);
         break;
@@ -578,20 +573,7 @@ export class NeonRenderer {
     this.updateVfx(dt);
 
     const snapshot = engine.getSnapshot();
-    const nextHeroHue = Number.isFinite(snapshot.heroInkHue) ? snapshot.heroInkHue : 84;
-    if (nextHeroHue !== this.currentHeroHue) {
-      this.currentHeroHue = nextHeroHue;
-      this.resetInkCanvas(nextHeroHue);
-    }
-
-    if (
-      (snapshot.wave === 1 && snapshot.score === 0 && (this.lastWaveSeen > 1 || this.lastScoreSeen > 0)) ||
-      (snapshot.phase === 'MENU' && this.lastScoreSeen > 0)
-    ) {
-      this.resetInkCanvas(this.currentHeroHue);
-    }
-    this.lastWaveSeen = snapshot.wave;
-    this.lastScoreSeen = snapshot.score;
+    this.currentHeroHue = Number.isFinite(snapshot.heroInkHue) ? snapshot.heroInkHue : 84;
 
     // Clear full backing store in cyber-void
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -615,9 +597,10 @@ export class NeonRenderer {
     ctx.rect(0, 0, BOARD_WIDTH, BOARD_HEIGHT);
     ctx.clip();
 
-    this.drawCourtAndElectricTurf(ctx, snapshot);
+    this.drawCourtBackdrop(ctx, snapshot);
     this.drawDynamicArenaLights(ctx);
     this.drawTiles(ctx, engine.board.tiles, snapshot);
+    this.drawImpactSplashes(ctx);
     this.drawCrystalShards(ctx);
     this.drawAimPreview(ctx, engine, snapshot);
     this.drawLauncher(ctx, engine, snapshot);
@@ -862,6 +845,21 @@ export class NeonRenderer {
     }
 
     i = 0;
+    while (i < this.splashCount) {
+      const sp = this.splashes[i]!;
+      sp.life -= dt;
+      if (sp.life <= 0) {
+        const last = --this.splashCount;
+        if (i !== last) {
+          this.splashes[i] = this.splashes[last]!;
+          this.splashes[last] = sp;
+        }
+        continue;
+      }
+      i++;
+    }
+
+    i = 0;
     while (i < this.ringCount) {
       const r = this.rings[i]!;
       r.life -= dt;
@@ -945,11 +943,11 @@ export class NeonRenderer {
     }
   }
 
-  private drawCourtAndElectricTurf(ctx: CanvasRenderingContext2D, snapshot: GameSnapshot): void {
+  private drawCourtBackdrop(ctx: CanvasRenderingContext2D, snapshot: GameSnapshot): void {
     const isBoss = snapshot.bossTurnsLeft !== null;
     const fever = clamp((snapshot.combo - 10) / 30, 0, 1);
 
-    // 1. AAA Night-Stadium Concrete Skatepark Court (`arena_court.jpg`)
+    // 1. Clean AAA Night-Stadium Concrete Skatepark Court (`arena_court.jpg`)
     const courtImg = getArtImage('arena_court');
     if (courtImg) {
       ctx.drawImage(courtImg, 0, 0, BOARD_WIDTH, BOARD_HEIGHT);
@@ -976,19 +974,6 @@ export class NeonRenderer {
       const bx = BOARD_WIDTH * 0.72 + Math.cos(this.time * 0.34) * 40;
       const by = BOARD_HEIGHT * 0.6 + Math.sin(this.time * 0.26) * 36;
       ctx.drawImage(auroraB, bx - 165, by - 165, 330, 330);
-      ctx.restore();
-    }
-
-    // 2. SEAMLESS MERGED SINGLE-COLOR HERO FLUORESCENT TURF LAYER!
-    // Composited ONCE as a unified sheet so overlapping splats NEVER darken into mud,
-    // and glowing softly on top of the concrete court with Splatfest night-ink radiance!
-    if (this.inkCanvas) {
-      ctx.save();
-      ctx.globalAlpha = 0.26;
-      ctx.drawImage(this.inkCanvas, 0, 0, BOARD_WIDTH, BOARD_HEIGHT);
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = 0.14;
-      ctx.drawImage(this.inkCanvas, 0, 0, BOARD_WIDTH, BOARD_HEIGHT);
       ctx.restore();
     }
 
@@ -1088,6 +1073,32 @@ export class NeonRenderer {
       drawTileArtwork(ctx, tile, w, h, this.time, snapshot.bossTurnsLeft, this.atlas);
       ctx.restore();
     }
+  }
+
+  /** Renders snappy transient liquid paint splashes that burst on impact and dissolve cleanly. */
+  private drawImpactSplashes(ctx: CanvasRenderingContext2D): void {
+    if (this.splashCount === 0) return;
+    ctx.save();
+    for (let i = 0; i < this.splashCount; i++) {
+      const sp = this.splashes[i]!;
+      const t = 1 - clamp(sp.life / Math.max(0.001, sp.maxLife), 0, 1);
+      // Fast pop-out on first 30% of lifetime, then crisp fade-out
+      const easeOut = 1 - (1 - t) * (1 - t) * (1 - t);
+      const r = lerp(sp.radius, sp.maxRadius, easeOut);
+      const alpha = t < 0.22 ? 0.82 : (1 - (t - 0.22) / 0.78) * 0.82;
+      if (alpha <= 0.02) continue;
+
+      drawInkSplat(ctx, sp.x, sp.y, r, sp.hue, sp.seed, alpha);
+
+      // Juicy wet specular glint on the splash peak
+      if (t < 0.6) {
+        ctx.fillStyle = `rgba(255, 255, 255, ${(alpha * 0.55).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.arc(sp.x - r * 0.25, sp.y - r * 0.25, Math.max(1.5, r * 0.18), 0, Math.PI * 2);
+        ctx.fill();
+      }
+    }
+    ctx.restore();
   }
 
   private drawCrystalShards(ctx: CanvasRenderingContext2D): void {

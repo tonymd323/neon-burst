@@ -239,14 +239,14 @@ describe('GameEngine', () => {
     let snap = engine.getSnapshot();
     expect(snap.mode).toBe('zen');
     expect(snap.phase).toBe('AIMING');
-    expect(snap.totalBalls).toBe(33);
+    expect(snap.totalBalls).toBe(32);
     expect(engine.board.tiles.length).toBeGreaterThan(0);
 
     engine.startGame('roguelite');
     snap = engine.getSnapshot();
     expect(snap.mode).toBe('roguelite');
     expect(snap.phase).toBe('AIMING');
-    expect(snap.totalBalls).toBe(9);
+    expect(snap.totalBalls).toBe(8);
     expect(engine.board.tiles.length).toBeGreaterThan(0);
   });
 

@@ -143,7 +143,7 @@ describe('Roguelike Enemy Mechanics', () => {
     engine.board.tiles.length = 0;
 
     const initialBalls = engine.getSnapshot().totalBalls;
-    expect(initialBalls).toBe(9);
+    expect(initialBalls).toBe(8);
 
     const hole = makeTile({
       id: 40,
@@ -255,18 +255,18 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
     let snap = engine.getSnapshot();
     expect(snap.phase).toBe('AIMING');
     expect(snap.starterCore).toBe('phantom_core');
-    expect(snap.totalBalls).toBe(11);
+    expect(snap.totalBalls).toBe(10);
     expect(snap.perks.phase_pierce).toBe(1);
     expect(snap.perks.twin_volley).toBe(1);
 
-    // Glass cannon cuts shield cap by 1 and boosts damage 1.9x; chaotic_split multiplies ball count 1.45x
+    // Glass cannon cuts shield cap by 1 and boosts damage 1.65x; chaotic_split multiplies ball count 1.35x
     const perks = createEmptyPerks();
     perks.glass_cannon = 1;
     perks.chaotic_split = 1;
     const stats = computePerkStats(perks);
-    expect(stats.damageMultiplier).toBe(1.9);
+    expect(stats.damageMultiplier).toBe(1.65);
     expect(stats.shieldCapPenalty).toBe(1);
-    expect(stats.ballCountMultiplier).toBe(1.45);
+    expect(stats.ballCountMultiplier).toBe(1.35);
 
     // Advance rapidly through wave 14 -> wave 15 Boss, then defeat Boss 15
     for (let w = 1; w <= 14; w++) {
@@ -553,12 +553,12 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
     expect(snap.heroInkHue).toBe(HERO_DEFS.inkling_ace.inkHue);
     expect(snap.inkCoins).toBe(120);
     expect(snap.lastRunCoinsEarned).toBe(0);
-    expect(snap.totalBalls).toBe(9);
-    expect(snap.overdriveCharge).toBe(20);
+    expect(snap.totalBalls).toBe(8);
+    expect(snap.overdriveCharge).toBe(12);
 
     engine.startGame('zen');
     snap = engine.getSnapshot();
-    expect(snap.totalBalls).toBe(33);
+    expect(snap.totalBalls).toBe(32);
   });
 
   it('supports unlocking, upgrading, selecting heroes and equipping weapons/charms with coin checks', () => {
@@ -577,7 +577,7 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
     expect(meta.heroLevels.inkling_ace).toBe(2);
 
     engine.startGame('roguelite');
-    expect(engine.getSnapshot().totalBalls).toBe(10); // 6 + 2 (inkling Lv.2) + 2 (splat_nozzle Lv.1)
+    expect(engine.getSnapshot().totalBalls).toBe(8); // 6 + 1 (inkling Lv.2) + 1 (splat_nozzle Lv.1)
 
     // Earn a run's worth of coins to unlock heavy_roller (100) and octo_punk (150)
     engine.board.tiles = [makeTile({ id: 501, kind: 'boss_core', col: 3, row: 8, widthCells: 2, heightCells: 2, hp: 999, maxHp: 999 })];
@@ -688,7 +688,7 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
 
     engine.startGame('roguelite');
     const eggSnap = engine.getSnapshot();
-    expect(eggSnap.scoreMultiplier).toBeCloseTo(1.1, 4);
+    expect(eggSnap.scoreMultiplier).toBeCloseTo(1.08, 4);
 
     // Trigger boss breach defeat
     engine.board.tiles = [
@@ -714,14 +714,14 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
     (engine as unknown as { triggerGameOver: () => void }).triggerGameOver();
     expect(engine.getSnapshot().inkCoins).toBe(coinsBefore + expectedCoins);
 
-    // Unlock reef_tech (220) and verify startOverdriveCharge combines hero (30) + ink_tank_plus (20) = 50
+    // Unlock reef_tech (220) and verify startOverdriveCharge combines hero (16) + ink_tank_plus (12) = 28
     expect(engine.equipItem('ink_tank_plus')).toBe(true);
     expect(engine.unlockOrUpgradeHero('reef_tech')).toBe(true);
     engine.startGame('roguelite');
     const reefSnap = engine.getSnapshot();
     expect(reefSnap.heroId).toBe('reef_tech');
     expect(reefSnap.heroInkHue).toBe(HERO_DEFS.reef_tech.inkHue);
-    expect(reefSnap.overdriveCharge).toBe(50);
+    expect(reefSnap.overdriveCharge).toBe(28);
 
     // Unlock dual_squelcher (160) + octo_punk (150) and verify crit bonus applies via computeDamage
     expect(engine.unlockOrUpgradeEquip('dual_squelcher')).toBe(true);
