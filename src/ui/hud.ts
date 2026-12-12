@@ -9,6 +9,10 @@ import {
 } from '../game/perks';
 import {
   AFFIX_REFORGE_COST,
+  BALL_SKIN_LIST,
+  CAPSULE_FIVE_COST,
+  CAPSULE_PITY_LIMIT,
+  CAPSULE_SINGLE_COST,
   CUBE_POWER_DEFS,
   CUBE_POWER_LIST,
   EQUIP_AFFIX_DEFS,
@@ -19,9 +23,13 @@ import {
   HERO_LIST,
   HERO_MAX_LEVEL,
   JOURNEY_MILESTONES,
+  MAX_ARMED_DRINKS,
+  OVERCLOCK_BOOST_COST,
+  OVERCLOCK_BOOST_XP,
   PARAGON_BRANCHES,
   PARAGON_BRANCH_MAX,
   PARAGON_MAX_LEVEL,
+  TACTICAL_DRINK_LIST,
   calculateRunInkCoins,
   calculateRunParagonXp,
   computeMetaBonuses,
@@ -34,7 +42,9 @@ import {
   paragonXpForNextLevel,
 } from '../game/meta';
 import type {
+  BallSkinId,
   BossEventId,
+  CapsuleReward,
   CubePowerId,
   DefeatReason,
   EquipId,
@@ -50,6 +60,7 @@ import type {
   PerkId,
   PerkRarity,
   StarterCoreId,
+  TacticalDrinkId,
 } from '../game/types';
 import {
   TUTORIAL_DISPLAY_ORDER,
@@ -103,6 +114,11 @@ export interface HudCallbacks {
   onAllocateParagon: (branch: ParagonBranchId) => boolean;
   onResetParagon: () => boolean;
   onClaimJourney: (id: JourneyMilestoneId) => boolean;
+  onBuyOverclockBoost: () => boolean;
+  onOpenCapsules: (count: 1 | 5) => CapsuleReward[];
+  onBuyOrSelectSkin: (id: BallSkinId) => boolean;
+  onBuyDrink: (id: TacticalDrinkId, qty: number) => boolean;
+  onToggleArmDrink: (id: TacticalDrinkId) => boolean;
 }
 
 interface ChoiceSlotRefs {
@@ -243,11 +259,13 @@ export class GameHUD {
   private readonly metaCoinValue: HTMLSpanElement;
   private readonly metaTabHeroes: HTMLButtonElement;
   private readonly metaTabEquip: HTMLButtonElement;
+  private readonly metaTabShop: HTMLButtonElement;
   private readonly metaTabCube: HTMLButtonElement;
   private readonly metaTabJourney: HTMLButtonElement;
   private readonly metaBody: HTMLDivElement;
   private readonly metaBonusBar: HTMLDivElement;
-  private activeMetaTab: 'heroes' | 'equip' | 'cube' | 'journey' = 'heroes';
+  private activeMetaTab: 'heroes' | 'equip' | 'shop' | 'cube' | 'journey' = 'heroes';
+  private lastCapsuleRewards: CapsuleReward[] = [];
   private metaHeroCanvases: Array<{ canvas: HTMLCanvasElement; id: HeroId; locked: boolean }> = [];
 
   // Starter, Perk, Event, Victory, Game Over Modals
@@ -986,17 +1004,21 @@ export class GameHUD {
     this.metaTabHeroes.type = 'button';
     this.metaTabEquip = el('button', 'tab-btn', '⚔️ 装备');
     this.metaTabEquip.type = 'button';
-    this.metaTabCube = el('button', 'tab-btn', '🧩 插件·超频');
+    this.metaTabShop = el('button', 'tab-btn', '🛍️ 盲盒');
+    this.metaTabShop.type = 'button';
+    this.metaTabCube = el('button', 'tab-btn', '🧩 超频');
     this.metaTabCube.type = 'button';
     this.metaTabJourney = el('button', 'tab-btn', '🏆 旅程');
     this.metaTabJourney.type = 'button';
     this.metaTabHeroes.addEventListener('click', () => this.setMetaTab('heroes'));
     this.metaTabEquip.addEventListener('click', () => this.setMetaTab('equip'));
+    this.metaTabShop.addEventListener('click', () => this.setMetaTab('shop'));
     this.metaTabCube.addEventListener('click', () => this.setMetaTab('cube'));
     this.metaTabJourney.addEventListener('click', () => this.setMetaTab('journey'));
     metaTabs.append(
       this.metaTabHeroes,
       this.metaTabEquip,
+      this.metaTabShop,
       this.metaTabCube,
       this.metaTabJourney,
     );
@@ -1262,7 +1284,9 @@ export class GameHUD {
     }
   }
 
-  openMetaModal(initialTab: 'heroes' | 'equip' | 'cube' | 'journey' = 'heroes'): void {
+  openMetaModal(
+    initialTab: 'heroes' | 'equip' | 'shop' | 'cube' | 'journey' = 'heroes',
+  ): void {
     this.setMetaTab(initialTab);
     this.setModalOpen(this.metaModal, true);
   }
@@ -1274,10 +1298,11 @@ export class GameHUD {
     }
   }
 
-  private setMetaTab(tab: 'heroes' | 'equip' | 'cube' | 'journey'): void {
+  private setMetaTab(tab: 'heroes' | 'equip' | 'shop' | 'cube' | 'journey'): void {
     this.activeMetaTab = tab;
     this.metaTabHeroes.classList.toggle('is-active', tab === 'heroes');
     this.metaTabEquip.classList.toggle('is-active', tab === 'equip');
+    this.metaTabShop.classList.toggle('is-active', tab === 'shop');
     this.metaTabCube.classList.toggle('is-active', tab === 'cube');
     this.metaTabJourney.classList.toggle('is-active', tab === 'journey');
     this.renderMetaContents();
@@ -1311,6 +1336,8 @@ export class GameHUD {
       meta.paragon.points.fortune,
       meta.cubeWeaponPower ?? '',
       meta.cubeCharmPower ?? '',
+      meta.selectedBallSkin,
+      meta.armedDrinks.join(','),
       pendingBadges,
     ].join(':');
     if (key === this.prevMenuMetaKey) {
@@ -1341,6 +1368,11 @@ export class GameHUD {
         .join('');
       this.stageGearRow.append(el('span', 'gear-sticker is-legendary', `🧩 ${icons}`));
     }
+    if (meta.armedDrinks.length > 0) {
+      this.stageGearRow.append(
+        el('span', 'gear-sticker is-seasonal', `🥤 特饮×${meta.armedDrinks.length}`),
+      );
+    }
 
     const bonusParts: string[] = [];
     if (bonuses.bonusBalls > 0) bonusParts.push(`弹珠 +${bonuses.bonusBalls}`);
@@ -1370,7 +1402,7 @@ export class GameHUD {
     const claimableJourney = JOURNEY_MILESTONES.filter((m) =>
       isMilestoneClaimable(meta, m.id),
     ).length;
-    this.metaTabCube.textContent = unspentPts > 0 ? `🧩 插件·超频(${unspentPts})` : '🧩 插件·超频';
+    this.metaTabCube.textContent = unspentPts > 0 ? `🧩 超频(${unspentPts})` : '🧩 超频';
     this.metaTabJourney.textContent =
       claimableJourney > 0 ? `🏆 旅程(${claimableJourney})` : '🏆 旅程';
 
@@ -1397,6 +1429,8 @@ export class GameHUD {
       this.renderHeroesTab(meta);
     } else if (this.activeMetaTab === 'equip') {
       this.renderEquipTab(meta);
+    } else if (this.activeMetaTab === 'shop') {
+      this.renderShopTab(meta);
     } else if (this.activeMetaTab === 'cube') {
       this.renderCubeAndParagonTab(meta);
     } else {
@@ -1644,6 +1678,203 @@ export class GameHUD {
     }
   }
 
+  private renderShopTab(meta: MetaState): void {
+    // 1. Neon Blind Box Capsule Machine
+    const pityLeft = Math.max(1, CAPSULE_PITY_LIMIT - meta.capsulePity);
+    const ownedSkinsCount = meta.unlockedSkins.length;
+    const totalSkinsCount = BALL_SKIN_LIST.length;
+
+    const capsulePanel = el('div', 'shop-capsule-panel');
+    const cHead = el('div', 'shop-capsule-head');
+    cHead.append(
+      el('div', 'shop-capsule-title', '🎰 街潮霓虹盲盒机'),
+      el(
+        'span',
+        'shop-pity-pill',
+        ownedSkinsCount < totalSkinsCount
+          ? `距必出限定涂装还差 ${pityLeft} 抽`
+          : `距超限爆箱还差 ${pityLeft} 抽`,
+      ),
+    );
+    const cDesc = el(
+      'div',
+      'meta-card-desc',
+      '随机开出限定炫彩弹珠涂装、战前特饮、高额超频经验包！每 5 抽触发超限保底。',
+    );
+    const cBtns = el('div', 'shop-capsule-btns');
+    const pull1Btn = el(
+      'button',
+      'meta-action-btn is-upgrade',
+      `🎲 单抽 🪙${CAPSULE_SINGLE_COST}`,
+    );
+    pull1Btn.type = 'button';
+    if (meta.inkCoins < CAPSULE_SINGLE_COST) {
+      pull1Btn.disabled = true;
+      pull1Btn.classList.add('is-insufficient');
+    }
+    pull1Btn.addEventListener('click', () => {
+      pull1Btn.blur();
+      const rewards = this.callbacks.onOpenCapsules(1);
+      if (rewards.length > 0) {
+        this.lastCapsuleRewards = rewards;
+        this.renderMetaContents();
+        this.refreshMenuStage();
+      }
+    });
+
+    const pull5Btn = el(
+      'button',
+      'meta-action-btn is-select is-active',
+      `🔥 五连抽 🪙${CAPSULE_FIVE_COST} (9折)`,
+    );
+    pull5Btn.type = 'button';
+    if (meta.inkCoins < CAPSULE_FIVE_COST) {
+      pull5Btn.disabled = true;
+      pull5Btn.classList.add('is-insufficient');
+    }
+    pull5Btn.addEventListener('click', () => {
+      pull5Btn.blur();
+      const rewards = this.callbacks.onOpenCapsules(5);
+      if (rewards.length > 0) {
+        this.lastCapsuleRewards = rewards;
+        this.renderMetaContents();
+        this.refreshMenuStage();
+      }
+    });
+    cBtns.append(pull1Btn, pull5Btn);
+    capsulePanel.append(cHead, cDesc, cBtns);
+
+    if (this.lastCapsuleRewards.length > 0) {
+      const dropList = el('div', 'shop-drop-list');
+      for (const r of this.lastCapsuleRewards) {
+        const item = el('div', `shop-drop-item is-${r.rarity}`);
+        item.append(
+          el('span', 'shop-drop-label', r.label),
+          el('span', 'shop-drop-detail', r.detail),
+        );
+        dropList.append(item);
+      }
+      capsulePanel.append(dropList);
+    }
+    this.metaBody.append(capsulePanel);
+
+    // 2. Pre-Run Tactical Drinks Bar (Repeatable Coin Sink)
+    this.metaBody.append(
+      el(
+        'div',
+        'meta-group-title',
+        `🥤 战前特饮吧（下局肉鸽自动生效 · 已携带 ${meta.armedDrinks.length}/${MAX_ARMED_DRINKS}）`,
+      ),
+    );
+    for (const drink of TACTICAL_DRINK_LIST) {
+      const stock = meta.drinkInventory[drink.id] ?? 0;
+      const armed = meta.armedDrinks.includes(drink.id);
+      const card = el('div', `meta-card is-equip ${armed ? 'is-selected' : ''}`);
+      const iconBox = el('div', 'meta-equip-icon is-epic', drink.icon);
+      const info = el('div', 'meta-card-info');
+      const head = el('div', 'meta-card-head');
+      const nameWrap = el('div', 'meta-name-group');
+      nameWrap.append(
+        el('span', 'meta-card-name', drink.name),
+        el('span', 'meta-rarity-pill is-rare', `库存 ×${stock}`),
+      );
+      head.append(
+        nameWrap,
+        el('span', `meta-lvl-badge ${armed ? '' : 'is-locked'}`, armed ? '✅ 已携带' : '未携带'),
+      );
+      const desc = el('div', 'meta-card-desc', drink.desc);
+
+      const actions = el('div', 'meta-card-actions');
+      const buy1Btn = el('button', 'meta-action-btn is-upgrade', `买 1 瓶 🪙${drink.cost}`);
+      buy1Btn.type = 'button';
+      if (meta.inkCoins < drink.cost) {
+        buy1Btn.disabled = true;
+        buy1Btn.classList.add('is-insufficient');
+      }
+      buy1Btn.addEventListener('click', () => {
+        buy1Btn.blur();
+        if (this.callbacks.onBuyDrink(drink.id, 1)) {
+          this.renderMetaContents();
+          this.refreshMenuStage();
+        }
+      });
+
+      const buy3Btn = el('button', 'meta-action-btn is-upgrade', `×3 🪙${drink.cost * 3}`);
+      buy3Btn.type = 'button';
+      if (meta.inkCoins < drink.cost * 3) {
+        buy3Btn.disabled = true;
+        buy3Btn.classList.add('is-insufficient');
+      }
+      buy3Btn.addEventListener('click', () => {
+        buy3Btn.blur();
+        if (this.callbacks.onBuyDrink(drink.id, 3)) {
+          this.renderMetaContents();
+          this.refreshMenuStage();
+        }
+      });
+
+      const armBtn = el(
+        'button',
+        `meta-action-btn is-select ${armed ? 'is-active' : ''}`,
+        armed ? '卸下' : '携带',
+      );
+      armBtn.type = 'button';
+      armBtn.disabled = !armed && stock <= 0;
+      armBtn.addEventListener('click', () => {
+        armBtn.blur();
+        if (this.callbacks.onToggleArmDrink(drink.id)) {
+          this.renderMetaContents();
+          this.refreshMenuStage();
+        }
+      });
+
+      actions.append(buy1Btn, buy3Btn, armBtn);
+      info.append(head, desc, actions);
+      card.append(iconBox, info);
+      this.metaBody.append(card);
+    }
+
+    // 3. Collectible Ball Skins Shelf
+    this.metaBody.append(
+      el(
+        'div',
+        'meta-group-title',
+        `🎨 弹珠炫彩涂装柜（已收集 ${ownedSkinsCount}/${totalSkinsCount} · 盲盒抽取或直购）`,
+      ),
+    );
+    const skinGrid = el('div', 'skin-grid');
+    for (const skin of BALL_SKIN_LIST) {
+      const owned = meta.unlockedSkins.includes(skin.id);
+      const selected = meta.selectedBallSkin === skin.id;
+      const cell = el(
+        'div',
+        `skin-card is-rarity-${skin.rarity} ${selected ? 'is-selected' : ''} ${!owned ? 'is-locked' : ''}`,
+      );
+      const swatch = el('div', 'skin-swatch');
+      swatch.style.background = skin.previewGradient;
+      swatch.textContent = skin.icon;
+      const title = el('div', 'skin-name', skin.name);
+      const desc = el('div', 'skin-desc', skin.desc);
+      const btn = el(
+        'button',
+        `paragon-add-btn ${selected ? 'is-equipped' : ''}`,
+        selected ? '✅ 使用中' : owned ? '装备涂装' : `🔓 🪙${skin.directCost}`,
+      );
+      btn.type = 'button';
+      btn.disabled = selected || (!owned && meta.inkCoins < skin.directCost);
+      btn.addEventListener('click', () => {
+        btn.blur();
+        if (this.callbacks.onBuyOrSelectSkin(skin.id)) {
+          this.renderMetaContents();
+          this.refreshMenuStage();
+        }
+      });
+      cell.append(swatch, title, desc, btn);
+      skinGrid.append(cell);
+    }
+    this.metaBody.append(skinGrid);
+  }
+
   private renderCubeAndParagonTab(meta: MetaState): void {
     // 1. Diablo Paragon Board
     const unspent = getUnspentParagonPoints(meta);
@@ -1662,7 +1893,24 @@ export class GameHUD {
         `⚡ 超频等级 Lv.${meta.paragon.level}/${PARAGON_MAX_LEVEL}（可用点数：${unspent}）`,
       ),
     );
-    const resetBtn = el('button', 'paragon-reset-btn', '↺ 免费洗点');
+    const pActions = el('div', 'paragon-head-actions');
+    const boostBtn = el(
+      'button',
+      'paragon-boost-btn',
+      `⚡ 注能 +${OVERCLOCK_BOOST_XP}XP (🪙${OVERCLOCK_BOOST_COST})`,
+    );
+    boostBtn.type = 'button';
+    boostBtn.disabled =
+      meta.paragon.level >= PARAGON_MAX_LEVEL || meta.inkCoins < OVERCLOCK_BOOST_COST;
+    boostBtn.addEventListener('click', () => {
+      boostBtn.blur();
+      if (this.callbacks.onBuyOverclockBoost()) {
+        this.renderMetaContents();
+        this.refreshMenuStage();
+      }
+    });
+
+    const resetBtn = el('button', 'paragon-reset-btn', '↺ 洗点');
     resetBtn.type = 'button';
     const spentTotal =
       meta.paragon.points.offense +
@@ -1677,7 +1925,8 @@ export class GameHUD {
         this.refreshMenuStage();
       }
     });
-    pHead.append(resetBtn);
+    pActions.append(boostBtn, resetBtn);
+    pHead.append(pActions);
 
     const xpWrap = el('div', 'paragon-xp-track');
     const xpFill = el('div', 'paragon-xp-fill');

@@ -1,6 +1,7 @@
 import './ui/styles.css';
 import {
   LAUNCH_Y,
+  type BallSkinId,
   type BossEventId,
   type CubePowerId,
   type EquipId,
@@ -12,6 +13,7 @@ import {
   type ParagonBranchId,
   type PerkId,
   type StarterCoreId,
+  type TacticalDrinkId,
 } from './game/types';
 import { GameEngine } from './game/engine';
 import { TutorialTracker } from './game/tutorial';
@@ -317,6 +319,56 @@ const hud = new GameHUD(hudRoot, {
   onClaimJourney: (id: JourneyMilestoneId) => {
     activeSynth.unlock();
     const ok = engine.claimJourneyMilestone(id);
+    if (ok) {
+      activeSynth.playUiClick();
+      hud.sync(engine.getSnapshot());
+      hud.refreshMetaIfOpen();
+    }
+    return ok;
+  },
+  onBuyOverclockBoost: () => {
+    activeSynth.unlock();
+    const ok = engine.buyOverclockBoost();
+    if (ok) {
+      activeSynth.playUiClick();
+      hud.sync(engine.getSnapshot());
+      hud.refreshMetaIfOpen();
+    }
+    return ok;
+  },
+  onOpenCapsules: (count: 1 | 5) => {
+    activeSynth.unlock();
+    const rewards = engine.openMysteryCapsules(count);
+    if (rewards.length > 0) {
+      activeSynth.playUiClick();
+      hud.sync(engine.getSnapshot());
+      hud.refreshMetaIfOpen();
+    }
+    return rewards;
+  },
+  onBuyOrSelectSkin: (id: BallSkinId) => {
+    activeSynth.unlock();
+    const ok = engine.buyOrSelectBallSkin(id);
+    if (ok) {
+      activeSynth.playUiClick();
+      hud.sync(engine.getSnapshot());
+      hud.refreshMetaIfOpen();
+    }
+    return ok;
+  },
+  onBuyDrink: (id: TacticalDrinkId, qty: number) => {
+    activeSynth.unlock();
+    const ok = engine.buyTacticalDrink(id, qty);
+    if (ok) {
+      activeSynth.playUiClick();
+      hud.sync(engine.getSnapshot());
+      hud.refreshMetaIfOpen();
+    }
+    return ok;
+  },
+  onToggleArmDrink: (id: TacticalDrinkId) => {
+    activeSynth.unlock();
+    const ok = engine.toggleArmDrink(id);
     if (ok) {
       activeSynth.playUiClick();
       hud.sync(engine.getSnapshot());

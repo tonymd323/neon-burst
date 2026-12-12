@@ -19,6 +19,9 @@ import {
   HERO_DEFS,
   EQUIP_DEFS,
   AFFIX_REFORGE_COST,
+  CAPSULE_FIVE_COST,
+  OVERCLOCK_BOOST_COST,
+  TACTICAL_DRINK_DEFS,
   calculateRunInkCoins,
   computeMetaBonuses,
   getUnspentParagonPoints,
@@ -951,5 +954,60 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
     expect(engine.claimJourneyMilestone('j_wave_10')).toBe(true);
     expect(engine.getMetaState().heroLevels.abyss_valkyrie).toBe(1);
     expect(engine.getMetaState().selectedHero).toBe('abyss_valkyrie');
+  });
+
+  it('Ink Coin sinks: Mystery Blind Box pity, Ball Skins, Tactical Drinks consumption, Overclock Boost, and Lv.5 Gear', () => {
+    const engine = new GameEngine();
+    const internalMeta = (engine as unknown as { meta: ReturnType<GameEngine['getMetaState']> }).meta;
+    internalMeta.inkCoins = 2500;
+
+    // 1. Upgrade default weapon all the way to Lv.5
+    expect(engine.unlockOrUpgradeEquip('splat_nozzle')).toBe(true); // Lv.2
+    expect(engine.unlockOrUpgradeEquip('splat_nozzle')).toBe(true); // Lv.3
+    expect(engine.unlockOrUpgradeEquip('splat_nozzle')).toBe(true); // Lv.4
+    expect(engine.unlockOrUpgradeEquip('splat_nozzle')).toBe(true); // Lv.5
+    expect(engine.unlockOrUpgradeEquip('splat_nozzle')).toBe(false); // Max Lv.5
+    expect(engine.getMetaState().equipLevels.splat_nozzle).toBe(5);
+
+    // 2. Direct Overclock Boost (100 coins -> +220 XP => Lv.0 -> Lv.1 immediately)
+    const coinsBeforeBoost = engine.getMetaState().inkCoins;
+    expect(engine.buyOverclockBoost()).toBe(true);
+    expect(engine.getMetaState().inkCoins).toBe(coinsBeforeBoost - OVERCLOCK_BOOST_COST);
+    expect(engine.getMetaState().paragon.level).toBeGreaterThanOrEqual(1);
+
+    // 3. Mystery Blind Box 5-pull costs 360 and guarantees at least 1 unowned skin via 5-pull pity
+    const coinsBeforePull = engine.getMetaState().inkCoins;
+    const rewards = engine.openMysteryCapsules(5);
+    expect(rewards).toHaveLength(5);
+    expect(engine.getMetaState().inkCoins).toBe(coinsBeforePull - CAPSULE_FIVE_COST);
+    expect(engine.getMetaState().unlockedSkins.length).toBeGreaterThanOrEqual(2);
+    expect(engine.getSnapshot().ballSkin).toBe(engine.getMetaState().selectedBallSkin);
+
+    // 4. Direct skin purchase & equip
+    expect(engine.buyOrSelectBallSkin('prism_rainbow')).toBe(true);
+    expect(engine.getSnapshot().ballSkin).toBe('prism_rainbow');
+
+    // 5. Tactical Drinks: buy & arm 2 drinks, verify consumed & applied on roguelite startGame
+    const coinsBeforeDrink = engine.getMetaState().inkCoins;
+    expect(engine.buyTacticalDrink('drink_volt_soda', 1)).toBe(true);
+    expect(engine.buyTacticalDrink('drink_lucky_fizz', 1)).toBe(true);
+    expect(engine.getMetaState().inkCoins).toBe(
+      coinsBeforeDrink -
+        TACTICAL_DRINK_DEFS.drink_volt_soda.cost -
+        TACTICAL_DRINK_DEFS.drink_lucky_fizz.cost,
+    );
+    expect(engine.getMetaState().armedDrinks).toEqual(['drink_volt_soda', 'drink_lucky_fizz']);
+
+    const voltStockBeforeRun = engine.getMetaState().drinkInventory.drink_volt_soda;
+    const fizzStockBeforeRun = engine.getMetaState().drinkInventory.drink_lucky_fizz;
+    engine.startGame('roguelite');
+    const runSnap = engine.getSnapshot();
+    // Volt Soda adds +25% starting Overdrive (12% default ink_tank_plus + 25% = 37%)
+    expect(runSnap.overdriveCharge).toBeGreaterThanOrEqual(37);
+    // Lucky Fizz adds +2 starting rerolls (3 base + 2 = 5)
+    expect(runSnap.rerollsLeft).toBeGreaterThanOrEqual(5);
+    // Exactly 1 bottle of each armed drink is consumed on run start
+    expect(engine.getMetaState().drinkInventory.drink_volt_soda).toBe(voltStockBeforeRun - 1);
+    expect(engine.getMetaState().drinkInventory.drink_lucky_fizz).toBe(fizzStockBeforeRun - 1);
   });
 });

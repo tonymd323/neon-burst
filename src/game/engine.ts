@@ -4,9 +4,11 @@ import {
   BASE_BALL_SPEED,
   BOARD_WIDTH,
   Ball,
+  BallSkinId,
   BossEventDef,
   BossEventId,
   CELL_SIZE,
+  CapsuleReward,
   CubePowerId,
   DefeatReason,
   EquipAffixId,
@@ -27,6 +29,7 @@ import {
   PerkId,
   StarterCoreId,
   SynergyId,
+  TacticalDrinkId,
   Tile,
 } from './types';
 import { ObjectPool } from './pool';
@@ -57,11 +60,19 @@ import {
 import { BoardManager, isSolidTile } from './board';
 import {
   AFFIX_REFORGE_COST,
+  BALL_SKIN_DEFS,
+  CAPSULE_FIVE_COST,
+  CAPSULE_SINGLE_COST,
   CUBE_POWER_DEFS,
   EQUIP_DEFS,
   HERO_DEFS,
   JOURNEY_MILESTONES,
+  MAX_ARMED_DRINKS,
+  OVERCLOCK_BOOST_COST,
+  OVERCLOCK_BOOST_XP,
   PARAGON_BRANCH_MAX,
+  PARAGON_MAX_LEVEL,
+  TACTICAL_DRINK_DEFS,
   calculateRunInkCoins,
   calculateRunParagonXp,
   computeMetaBonuses,
@@ -73,6 +84,7 @@ import {
   isMilestoneClaimable,
   loadMetaState,
   rollEquipmentAffix,
+  rollMysteryCapsule,
   saveMetaState,
 } from './meta';
 
@@ -200,6 +212,8 @@ export class GameEngine {
   private lastRunParagonXp = 0;
   private runCoinsAwarded = false;
   private runKills = 0;
+  private runCoinDrinkMult = 1;
+  private runXpDrinkMult = 1;
   private cubeEchoUsedThisTurn = false;
   private damageRemainder = 0.5;
 
@@ -316,6 +330,9 @@ export class GameEngine {
         ...this.meta.journey,
         claimed: [...this.meta.journey.claimed],
       },
+      unlockedSkins: [...this.meta.unlockedSkins],
+      drinkInventory: { ...this.meta.drinkInventory },
+      armedDrinks: [...this.meta.armedDrinks],
     };
   }
 
@@ -469,6 +486,75 @@ export class GameEngine {
     return true;
   }
 
+  buyOverclockBoost(): boolean {
+    if (this.meta.paragon.level >= PARAGON_MAX_LEVEL) return false;
+    if (this.meta.inkCoins < OVERCLOCK_BOOST_COST) return false;
+    this.meta.inkCoins -= OVERCLOCK_BOOST_COST;
+    grantParagonXp(this.meta, OVERCLOCK_BOOST_XP);
+    saveMetaState(this.meta);
+    return true;
+  }
+
+  openMysteryCapsules(count: 1 | 5): CapsuleReward[] {
+    const cost = count === 5 ? CAPSULE_FIVE_COST : CAPSULE_SINGLE_COST;
+    if (this.meta.inkCoins < cost) return [];
+    this.meta.inkCoins -= cost;
+    const rewards: CapsuleReward[] = [];
+    for (let i = 0; i < count; i++) {
+      rewards.push(rollMysteryCapsule(this.meta));
+    }
+    saveMetaState(this.meta);
+    return rewards;
+  }
+
+  buyOrSelectBallSkin(id: BallSkinId): boolean {
+    const def = BALL_SKIN_DEFS[id];
+    if (!def) return false;
+    if (!this.meta.unlockedSkins.includes(id)) {
+      if (this.meta.inkCoins < def.directCost) return false;
+      this.meta.inkCoins -= def.directCost;
+      this.meta.unlockedSkins.push(id);
+    }
+    this.meta.selectedBallSkin = id;
+    saveMetaState(this.meta);
+    return true;
+  }
+
+  buyTacticalDrink(id: TacticalDrinkId, qty = 1): boolean {
+    const def = TACTICAL_DRINK_DEFS[id];
+    if (!def) return false;
+    const count = Math.max(1, Math.min(10, Math.floor(qty)));
+    const totalCost = def.cost * count;
+    if (this.meta.inkCoins < totalCost) return false;
+    this.meta.inkCoins -= totalCost;
+    this.meta.drinkInventory[id] = Math.min(99, (this.meta.drinkInventory[id] ?? 0) + count);
+    if (
+      !this.meta.armedDrinks.includes(id) &&
+      this.meta.armedDrinks.length < MAX_ARMED_DRINKS
+    ) {
+      this.meta.armedDrinks.push(id);
+    }
+    saveMetaState(this.meta);
+    return true;
+  }
+
+  toggleArmDrink(id: TacticalDrinkId): boolean {
+    if (!(id in TACTICAL_DRINK_DEFS)) return false;
+    const idx = this.meta.armedDrinks.indexOf(id);
+    if (idx >= 0) {
+      this.meta.armedDrinks.splice(idx, 1);
+      saveMetaState(this.meta);
+      return true;
+    }
+    if ((this.meta.drinkInventory[id] ?? 0) <= 0) return false;
+    if (this.meta.armedDrinks.length >= MAX_ARMED_DRINKS) {
+      this.meta.armedDrinks.shift();
+    }
+    this.meta.armedDrinks.push(id);
+    saveMetaState(this.meta);
+    return true;
+  }
+
   setUnlockedTier(tier: number): void {
     const clamped = Math.max(1, Math.min(5, Math.floor(tier || 1)));
     if (clamped > this.unlockedTier) {
@@ -500,14 +586,46 @@ export class GameEngine {
     this.lastRunParagonXp = 0;
     this.runCoinsAwarded = false;
     this.runKills = 0;
+    this.runCoinDrinkMult = 1;
+    this.runXpDrinkMult = 1;
     this.cubeEchoUsedThisTurn = false;
     this.damageRemainder = 0.5;
+
+    // Consume armed pre-run Tactical Drinks for Roguelite runs
+    let drinkStartCharge = 0;
+    let drinkBonusShield = 0;
+    let drinkBonusRerolls = 0;
+    if (mode === 'roguelite' && this.meta.armedDrinks.length > 0) {
+      const remainingArmed: TacticalDrinkId[] = [];
+      let changed = false;
+      for (const drinkId of this.meta.armedDrinks) {
+        if ((this.meta.drinkInventory[drinkId] ?? 0) > 0) {
+          this.meta.drinkInventory[drinkId] -= 1;
+          changed = true;
+          if (drinkId === 'drink_volt_soda') drinkStartCharge += 25;
+          else if (drinkId === 'drink_nano_shield') drinkBonusShield += 1;
+          else if (drinkId === 'drink_lucky_fizz') drinkBonusRerolls += 2;
+          else if (drinkId === 'drink_overclock_shot') {
+            this.runCoinDrinkMult += 0.3;
+            this.runXpDrinkMult += 0.5;
+          }
+          if (this.meta.drinkInventory[drinkId] > 0) {
+            remainingArmed.push(drinkId);
+          }
+        }
+      }
+      this.meta.armedDrinks = remainingArmed;
+      if (changed) {
+        saveMetaState(this.meta);
+      }
+    }
+
     this.totalBalls = (mode === 'zen' ? 30 : 6) + metaBonuses.bonusBalls;
     this.pendingBallsGained = 0;
     this.combo = 0;
     this.maxCombo = 0;
     this.lastComboLaserMark = 0;
-    this.overdriveCharge = Math.min(100, metaBonuses.startOverdriveCharge);
+    this.overdriveCharge = Math.min(75, metaBonuses.startOverdriveCharge + drinkStartCharge);
     this.overdriveArmed = false;
     this.overdriveCritBonusThisTurn = 0;
     this.overdrivePhantomSplitThisTurn = false;
@@ -526,7 +644,7 @@ export class GameEngine {
     this.victoryAchieved = false;
     this.endlessAbyss = false;
     this.runDurationSec = 0;
-    this.rerollsLeft = 3 + metaBonuses.bonusRerolls;
+    this.rerollsLeft = 3 + metaBonuses.bonusRerolls + drinkBonusRerolls;
     this.knownSynergies.clear();
     this.bossTurnsLeft = null;
     this.launchQueue = [];
@@ -541,8 +659,8 @@ export class GameEngine {
       const requestedTier = options?.crisisTier ?? this.crisisTier;
       this.crisisTier = Math.max(1, Math.min(this.unlockedTier, Math.floor(requestedTier)));
       const tierCfg = getCrisisTierConfig(this.crisisTier);
-      this.baseMaxShield = tierCfg.startShield + metaBonuses.bonusShield;
-      this.coreShield = tierCfg.startShield + metaBonuses.bonusShield;
+      this.baseMaxShield = tierCfg.startShield + metaBonuses.bonusShield + drinkBonusShield;
+      this.coreShield = tierCfg.startShield + metaBonuses.bonusShield + drinkBonusShield;
       this.scoreMultiplier = tierCfg.scoreMult * metaBonuses.scoreBonusMult;
       this.phase = options?.promptStarter ? 'STARTER_SELECT' : 'AIMING';
     } else {
@@ -1104,6 +1222,7 @@ export class GameEngine {
       topPerksSummary: summarizeTopPerks(this.perks, 3),
       heroId: this.meta.selectedHero,
       heroInkHue: metaBonuses.heroHue,
+      ballSkin: this.meta.selectedBallSkin,
       inkCoins: this.meta.inkCoins,
       lastRunCoinsEarned: this.lastRunCoinsEarned,
       lastRunParagonXp: this.lastRunParagonXp,
@@ -1886,13 +2005,11 @@ export class GameEngine {
       this.score,
       this.crisisTier,
       this.victoryAchieved,
-      metaBonuses.coinMult,
+      metaBonuses.coinMult * this.runCoinDrinkMult,
     );
-    const xpEarned = calculateRunParagonXp(
-      this.wave,
-      this.score,
-      this.crisisTier,
-      this.victoryAchieved,
+    const xpEarned = Math.round(
+      calculateRunParagonXp(this.wave, this.score, this.crisisTier, this.victoryAchieved) *
+        this.runXpDrinkMult,
     );
     this.lastRunCoinsEarned = earned;
     this.lastRunParagonXp = xpEarned;

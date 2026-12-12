@@ -1358,7 +1358,28 @@ export class NeonRenderer {
       const ball = balls[i]!;
       if (!ball.active) continue;
 
-      const hue = ball.isOverdrive ? 45 : ball.isPhantom ? phantomHue : heroHue;
+      let skinHue = heroHue;
+      switch (snapshot.ballSkin) {
+        case 'prism_rainbow':
+          skinHue = (this.time * 240 + ball.id * 28) % 360;
+          break;
+        case 'cyber_gold':
+          skinHue = 46;
+          break;
+        case 'sakura_pop':
+          skinHue = ball.id % 2 === 0 ? 332 : 186;
+          break;
+        case 'toxic_plasma':
+          skinHue = 104;
+          break;
+        case 'void_star':
+          skinHue = ball.id % 2 === 0 ? 276 : 196;
+          break;
+        default:
+          skinHue = heroHue;
+          break;
+      }
+      const hue = ball.isOverdrive ? 45 : ball.isPhantom ? phantomHue : skinHue;
       const n = Math.min(ball.trailCount, ball.trailX.length, ball.trailY.length);
 
       if (n >= 2) {

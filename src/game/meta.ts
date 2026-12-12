@@ -1,4 +1,7 @@
 import type {
+  BallSkinDef,
+  BallSkinId,
+  CapsuleReward,
   CubePowerDef,
   CubePowerId,
   EquipAffixDef,
@@ -13,19 +16,27 @@ import type {
   ParagonBranchId,
   PerkId,
   SeasonJourneyProgress,
+  TacticalDrinkDef,
+  TacticalDrinkId,
 } from './types';
 import { getActiveStorageSeasonId, getSeasonState } from './season';
 
 const META_STORAGE_KEY = 'neon_burst_splat_meta_v1';
 
 export const HERO_MAX_LEVEL = 5;
-export const EQUIP_MAX_LEVEL = 3;
+export const EQUIP_MAX_LEVEL = 5;
 export const AFFIX_REFORGE_COST = 35;
+export const OVERCLOCK_BOOST_COST = 100;
+export const OVERCLOCK_BOOST_XP = 220;
+export const CAPSULE_SINGLE_COST = 80;
+export const CAPSULE_FIVE_COST = 360;
+export const CAPSULE_PITY_LIMIT = 5;
+export const MAX_ARMED_DRINKS = 2;
 export const PARAGON_MAX_LEVEL = 100;
 export const PARAGON_BRANCH_MAX = 25;
 
 export const HERO_UPGRADE_COSTS = [0, 80, 140, 220, 320] as const;
-export const EQUIP_UPGRADE_COSTS = [0, 70, 140] as const;
+export const EQUIP_UPGRADE_COSTS = [0, 70, 140, 240, 380] as const;
 
 export interface SeasonThemeDef {
   seasonNumber: number;
@@ -160,7 +171,7 @@ export const EQUIP_DEFS: Record<EquipId, EquipDef> = {
     name: '增压宽口喷嘴',
     icon: '🔫',
     unlockCost: 0,
-    desc: '开局弹珠 +1（每升1级额外 +1 球）',
+    desc: '开局弹珠 +1（Lv.2/3 各再 +1 球，Lv.4/5 全伤各 +4%）',
   },
   heavy_roller: {
     id: 'heavy_roller',
@@ -371,6 +382,110 @@ export interface JourneyMilestoneDef {
   getProgress: (j: SeasonJourneyProgress) => { current: number; target: number };
 }
 
+export const BALL_SKIN_DEFS: Record<BallSkinId, BallSkinDef> = {
+  default: {
+    id: 'default',
+    name: '英雄原色霓虹',
+    icon: '🟢',
+    rarity: 'rare',
+    directCost: 0,
+    previewGradient: 'linear-gradient(135deg, #b8ff1a, #2ef7ff)',
+    desc: '跟随当前出战英雄的主色相发光弹珠',
+  },
+  prism_rainbow: {
+    id: 'prism_rainbow',
+    name: '棱镜彩虹流光',
+    icon: '🌈',
+    rarity: 'seasonal',
+    directCost: 260,
+    previewGradient: 'linear-gradient(135deg, #ff2e97, #ffea28, #2ef7ff, #a855ff)',
+    desc: '弹珠与彗尾实时流转七彩电光棱镜光谱',
+  },
+  cyber_gold: {
+    id: 'cyber_gold',
+    name: '鎏金高压电弧',
+    icon: '👑',
+    rarity: 'legendary',
+    directCost: 240,
+    previewGradient: 'linear-gradient(135deg, #fff3a1, #ffae19, #ff5e00)',
+    desc: '高饱和奢华鎏金弹体与灼目金光尾迹',
+  },
+  sakura_pop: {
+    id: 'sakura_pop',
+    name: '樱花汽水双色',
+    icon: '🌸',
+    rarity: 'epic',
+    directCost: 180,
+    previewGradient: 'linear-gradient(135deg, #ff69b4, #40f8ff)',
+    desc: '粉樱与冰青双色交替发射的街潮汽水弹幕',
+  },
+  toxic_plasma: {
+    id: 'toxic_plasma',
+    name: '荧绿核能电浆',
+    icon: '☢️',
+    rarity: 'epic',
+    directCost: 180,
+    previewGradient: 'linear-gradient(135deg, #d4ff1f, #00e676)',
+    desc: '高能酸绿电浆核心与锐利绿电光尾',
+  },
+  void_star: {
+    id: 'void_star',
+    name: '星渊极光双子',
+    icon: '🌌',
+    rarity: 'legendary',
+    directCost: 240,
+    previewGradient: 'linear-gradient(135deg, #c06cff, #00e5ff)',
+    desc: '霓虹紫与深空青交织的星渊脉冲弹幕',
+  },
+};
+
+export const BALL_SKIN_LIST: BallSkinDef[] = [
+  BALL_SKIN_DEFS.default,
+  BALL_SKIN_DEFS.prism_rainbow,
+  BALL_SKIN_DEFS.cyber_gold,
+  BALL_SKIN_DEFS.void_star,
+  BALL_SKIN_DEFS.sakura_pop,
+  BALL_SKIN_DEFS.toxic_plasma,
+];
+
+export const TACTICAL_DRINK_DEFS: Record<TacticalDrinkId, TacticalDrinkDef> = {
+  drink_volt_soda: {
+    id: 'drink_volt_soda',
+    name: '雷暴能量特饮',
+    icon: '⚡',
+    cost: 60,
+    desc: '下局开局自带 +25% 大招充能（单局消耗）',
+  },
+  drink_nano_shield: {
+    id: 'drink_nano_shield',
+    name: '纳米气泡护盾水',
+    icon: '🛡️',
+    cost: 80,
+    desc: '下局肉鸽开局临时核心护盾 +1（单局消耗）',
+  },
+  drink_lucky_fizz: {
+    id: 'drink_lucky_fizz',
+    name: '幸运骰子汽水',
+    icon: '🎲',
+    cost: 55,
+    desc: '下局开局额外获得 +2 次词条刷新（单局消耗）',
+  },
+  drink_overclock_shot: {
+    id: 'drink_overclock_shot',
+    name: '超频浓缩特调',
+    icon: '🧪',
+    cost: 90,
+    desc: '下局结算超频经验 +50% 且喷墨币 +30%（单局消耗）',
+  },
+};
+
+export const TACTICAL_DRINK_LIST: TacticalDrinkDef[] = [
+  TACTICAL_DRINK_DEFS.drink_volt_soda,
+  TACTICAL_DRINK_DEFS.drink_nano_shield,
+  TACTICAL_DRINK_DEFS.drink_lucky_fizz,
+  TACTICAL_DRINK_DEFS.drink_overclock_shot,
+];
+
 export const JOURNEY_MILESTONES: JourneyMilestoneDef[] = [
   {
     id: 'j_first_run',
@@ -500,6 +615,17 @@ export function createDefaultMetaState(): MetaState {
       },
     },
     journey: createEmptyJourney(),
+    unlockedSkins: ['default'],
+    selectedBallSkin: 'default',
+    drinkInventory: {
+      drink_volt_soda: 0,
+      drink_nano_shield: 0,
+      drink_lucky_fizz: 0,
+      drink_overclock_shot: 0,
+    },
+    armedDrinks: [],
+    capsulePulls: 0,
+    capsulePity: 0,
   };
 }
 
@@ -632,6 +758,58 @@ export function loadMetaState(): MetaState {
         ? parsed.equippedCharm
         : 'ink_tank_plus';
 
+    const unlockedSkins: BallSkinId[] = ['default'];
+    if (Array.isArray(parsed.unlockedSkins)) {
+      for (const s of parsed.unlockedSkins) {
+        if (s in BALL_SKIN_DEFS && !unlockedSkins.includes(s)) {
+          unlockedSkins.push(s);
+        }
+      }
+    }
+    const selectedBallSkin =
+      parsed.selectedBallSkin &&
+      parsed.selectedBallSkin in BALL_SKIN_DEFS &&
+      unlockedSkins.includes(parsed.selectedBallSkin)
+        ? parsed.selectedBallSkin
+        : 'default';
+
+    const drinkInventory: Record<TacticalDrinkId, number> = { ...def.drinkInventory };
+    if (parsed.drinkInventory && typeof parsed.drinkInventory === 'object') {
+      for (const d of TACTICAL_DRINK_LIST) {
+        const cnt = Number(parsed.drinkInventory[d.id]);
+        if (Number.isFinite(cnt) && cnt >= 0) {
+          drinkInventory[d.id] = Math.min(99, Math.floor(cnt));
+        }
+      }
+    }
+
+    const armedDrinks: TacticalDrinkId[] = [];
+    if (Array.isArray(parsed.armedDrinks)) {
+      for (const d of parsed.armedDrinks) {
+        if (
+          d in TACTICAL_DRINK_DEFS &&
+          drinkInventory[d] > 0 &&
+          !armedDrinks.includes(d) &&
+          armedDrinks.length < MAX_ARMED_DRINKS
+        ) {
+          armedDrinks.push(d);
+        }
+      }
+    }
+
+    const capsulePulls =
+      typeof parsed.capsulePulls === 'number' &&
+      Number.isFinite(parsed.capsulePulls) &&
+      parsed.capsulePulls >= 0
+        ? Math.floor(parsed.capsulePulls)
+        : 0;
+    const capsulePity =
+      typeof parsed.capsulePity === 'number' &&
+      Number.isFinite(parsed.capsulePity) &&
+      parsed.capsulePity >= 0
+        ? Math.min(CAPSULE_PITY_LIMIT, Math.floor(parsed.capsulePity))
+        : 0;
+
     return {
       inkCoins:
         typeof parsed.inkCoins === 'number' && Number.isFinite(parsed.inkCoins) && parsed.inkCoins >= 0
@@ -652,6 +830,12 @@ export function loadMetaState(): MetaState {
         points,
       },
       journey,
+      unlockedSkins,
+      selectedBallSkin,
+      drinkInventory,
+      armedDrinks,
+      capsulePulls,
+      capsulePity,
     };
   } catch {
     return def;
@@ -696,6 +880,70 @@ export function rollEquipmentAffix(
     }
   }
   return candidates[0]?.id ?? 'affix_dmg_4';
+}
+
+export function rollMysteryCapsule(
+  state: MetaState,
+  rng: () => number = Math.random,
+): CapsuleReward {
+  state.capsulePulls += 1;
+  state.capsulePity += 1;
+
+  const unownedSkins = BALL_SKIN_LIST.filter((s) => !state.unlockedSkins.includes(s.id));
+  const hitPity = state.capsulePity >= CAPSULE_PITY_LIMIT;
+  const r = rng();
+
+  // 1. Skin drop (guaranteed at 5-pull pity if unowned skins exist, or 18% natural rate)
+  if (unownedSkins.length > 0 && (hitPity || r < 0.18)) {
+    const picked = unownedSkins[Math.floor(rng() * unownedSkins.length)]!;
+    state.unlockedSkins.push(picked.id);
+    state.selectedBallSkin = picked.id;
+    state.capsulePity = 0;
+    return {
+      kind: 'skin',
+      rarity: 'legendary',
+      label: `${picked.icon} 限定弹珠涂装【${picked.name}】`,
+      detail: '已自动装配！出战即享炫彩弹幕特效',
+    };
+  }
+
+  // 2. Super Overclock Jackpot (12% or pity when all skins collected)
+  if (hitPity || r < 0.30) {
+    state.capsulePity = 0;
+    const xp = 420;
+    grantParagonXp(state, xp);
+    const bonusDrink = TACTICAL_DRINK_LIST[Math.floor(rng() * TACTICAL_DRINK_LIST.length)]!;
+    state.drinkInventory[bonusDrink.id] = Math.min(99, (state.drinkInventory[bonusDrink.id] ?? 0) + 1);
+    return {
+      kind: 'jackpot',
+      rarity: 'legendary',
+      label: `🌟 超限爆箱！+${xp} 超频经验`,
+      detail: `附赠 ${bonusDrink.icon} ${bonusDrink.name} ×1`,
+    };
+  }
+
+  // 3. Tactical Drink Pack (38%)
+  if (r < 0.68) {
+    const drink = TACTICAL_DRINK_LIST[Math.floor(rng() * TACTICAL_DRINK_LIST.length)]!;
+    const qty = rng() < 0.3 ? 2 : 1;
+    state.drinkInventory[drink.id] = Math.min(99, (state.drinkInventory[drink.id] ?? 0) + qty);
+    return {
+      kind: 'drink',
+      rarity: qty >= 2 ? 'epic' : 'rare',
+      label: `${drink.icon} ${drink.name} ×${qty}`,
+      detail: '可在战前特饮吧勾选下局携带',
+    };
+  }
+
+  // 4. Overclock XP Capsule (32%)
+  const xp = rng() < 0.35 ? 240 : 150;
+  grantParagonXp(state, xp);
+  return {
+    kind: 'xp',
+    rarity: xp >= 240 ? 'epic' : 'rare',
+    label: `⚡ 超频充能包 +${xp} 经验`,
+    detail: '已注入超频核心，加速解锁自由属性点',
+  };
 }
 
 export function grantParagonXp(state: MetaState, amount: number): number {
@@ -795,53 +1043,55 @@ export function computeMetaBonuses(state: MetaState): MetaBonuses {
       break;
   }
 
-  // 2. Weapon slot bonuses
+  // 2. Weapon slot bonuses (Lv.1-5 balanced progression)
   const weaponDef = EQUIP_DEFS[state.equippedWeapon] ?? EQUIP_DEFS.splat_nozzle;
   const wLvl = Math.max(1, state.equipLevels[weaponDef.id] ?? 1);
   switch (weaponDef.id) {
     case 'splat_nozzle':
-      bonusBalls += wLvl; // Lv.1 = +1, Lv.2 = +2, Lv.3 = +3
+      bonusBalls += Math.min(3, wLvl); // Lv.1-3: +1/+2/+3 balls
+      if (wLvl > 3) damageMult += (wLvl - 3) * 0.04; // Lv.4-5: +4%/+8% dmg
       break;
     case 'heavy_roller':
-      damageMult += 0.12 + (wLvl - 1) * 0.06;
+      damageMult += 0.12 + (wLvl - 1) * 0.05;
       break;
     case 'dual_squelcher':
-      bonusCritChance += 0.07 + (wLvl - 1) * 0.03;
-      bonusCritMult += (wLvl - 1) * 0.08;
+      bonusCritChance += 0.07 + (wLvl - 1) * 0.025;
+      bonusCritMult += (wLvl - 1) * 0.07;
       break;
     case 'thunderfury_nozzle':
-      damageMult += 0.1 + (wLvl - 1) * 0.05;
+      damageMult += 0.1 + (wLvl - 1) * 0.045;
       bonusCritChance += 0.05 + (wLvl - 1) * 0.02;
       break;
     case 'hellfire_cannon':
       bonusBalls += wLvl >= 3 ? 2 : 1;
-      bossDamageMult += 0.1 + (wLvl - 1) * 0.05;
+      bossDamageMult += 0.1 + (wLvl - 1) * 0.045;
       break;
   }
   if (weaponDef.startingPerk) {
     startingPerks.push(weaponDef.startingPerk);
   }
 
-  // 3. Charm slot bonuses
+  // 3. Charm slot bonuses (Lv.1-5 balanced progression)
   const charmDef = EQUIP_DEFS[state.equippedCharm] ?? EQUIP_DEFS.ink_tank_plus;
   const cLvl = Math.max(1, state.equipLevels[charmDef.id] ?? 1);
   switch (charmDef.id) {
     case 'ink_tank_plus':
-      overdriveChargeMult += 0.12 + (cLvl - 1) * 0.06;
-      startOverdriveCharge += 12 + (cLvl - 1) * 6;
+      overdriveChargeMult += 0.12 + (cLvl - 1) * 0.05;
+      startOverdriveCharge += 12 + (cLvl - 1) * 5;
       break;
     case 'bubbler_badge':
       bonusShield += 1;
-      bonusRerolls += cLvl - 1;
+      bonusRerolls += Math.min(3, cLvl - 1);
+      if (cLvl >= 5) damageMult += 0.05;
       break;
     case 'golden_egg_charm':
-      coinMult += 0.35 + (cLvl - 1) * 0.2;
-      scoreBonusMult += 0.08 + (cLvl - 1) * 0.05;
+      coinMult += 0.35 + (cLvl - 1) * 0.18;
+      scoreBonusMult += 0.08 + (cLvl - 1) * 0.04;
       break;
     case 'soulstone_relic':
       bonusShield += 1;
-      overdriveChargeMult += 0.1 + (cLvl - 1) * 0.05;
-      coinMult += 0.25 + (cLvl - 1) * 0.15;
+      overdriveChargeMult += 0.1 + (cLvl - 1) * 0.045;
+      coinMult += 0.25 + (cLvl - 1) * 0.14;
       break;
   }
   if (charmDef.startingPerk && !startingPerks.includes(charmDef.startingPerk)) {

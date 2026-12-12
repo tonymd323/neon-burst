@@ -94,6 +94,45 @@ export type JourneyMilestoneId =
   | 'j_wave_10'
   | 'j_campaign_clear';
 
+export type BallSkinId =
+  | 'default'
+  | 'prism_rainbow'
+  | 'cyber_gold'
+  | 'sakura_pop'
+  | 'toxic_plasma'
+  | 'void_star';
+
+export type TacticalDrinkId =
+  | 'drink_volt_soda'
+  | 'drink_nano_shield'
+  | 'drink_lucky_fizz'
+  | 'drink_overclock_shot';
+
+export interface BallSkinDef {
+  id: BallSkinId;
+  name: string;
+  icon: string;
+  rarity: MetaRarity;
+  directCost: number;
+  previewGradient: string;
+  desc: string;
+}
+
+export interface TacticalDrinkDef {
+  id: TacticalDrinkId;
+  name: string;
+  icon: string;
+  cost: number;
+  desc: string;
+}
+
+export interface CapsuleReward {
+  kind: 'skin' | 'drink' | 'xp' | 'jackpot';
+  rarity: 'rare' | 'epic' | 'legendary';
+  label: string;
+  detail: string;
+}
+
 export interface HeroDef {
   id: HeroId;
   name: string;
@@ -161,13 +200,19 @@ export interface MetaState {
   heroLevels: Record<HeroId, number>; // 0 = locked, 1..5 = unlocked level
   equippedWeapon: EquipId;
   equippedCharm: EquipId;
-  equipLevels: Record<EquipId, number>; // 0 = locked, 1..3 = unlocked level
+  equipLevels: Record<EquipId, number>; // 0 = locked, 1..5 = unlocked level
   equipAffixes: Partial<Record<EquipId, EquipAffixId>>;
   cubeUnlocked: CubePowerId[];
   cubeWeaponPower: CubePowerId | null;
   cubeCharmPower: CubePowerId | null;
   paragon: ParagonState;
   journey: SeasonJourneyProgress;
+  unlockedSkins: BallSkinId[];
+  selectedBallSkin: BallSkinId;
+  drinkInventory: Record<TacticalDrinkId, number>;
+  armedDrinks: TacticalDrinkId[];
+  capsulePulls: number;
+  capsulePity: number;
 }
 
 export interface MetaBonuses {
@@ -418,6 +463,7 @@ export interface GameSnapshot {
   topPerksSummary: string;
   heroId: HeroId;
   heroInkHue: number;
+  ballSkin: BallSkinId;
   inkCoins: number;
   lastRunCoinsEarned: number;
   lastRunParagonXp: number;
