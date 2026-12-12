@@ -1,0 +1,8 @@
+name = "neon-burst-api"
+main = "src/index.ts"
+compatibility_date = "2025-11-01"
+
+[[d1_databases]]
+binding = "DB"
+database_name = "neon-burst-db"
+database_id = "efaeb5c8-8065-461d-a940-9b878411f28a"

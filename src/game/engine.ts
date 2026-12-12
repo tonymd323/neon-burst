@@ -4,7 +4,10 @@ import {
   BASE_BALL_SPEED,
   BOARD_WIDTH,
   Ball,
+  BossEventDef,
+  BossEventId,
   CELL_SIZE,
+  DefeatReason,
   FloatingText,
   GameEvent,
   GameMode,
@@ -14,6 +17,8 @@ import {
   LaserBeam,
   PerkDef,
   PerkId,
+  StarterCoreDef,
+  StarterCoreId,
   Tile,
 } from './types';
 import { ObjectPool } from './pool';
@@ -28,15 +33,25 @@ import {
   tileRect,
 } from './physics';
 import {
+  BOSS_EVENTS,
   PERK_DEFS,
+  STARTER_CORES,
+  STARTER_CORE_LIST,
   computePerkStats,
   createEmptyPerks,
+  getCrisisTierConfig,
+  getStageInfo,
   rollPerkChoices,
+  summarizeTopPerks,
 } from './perks';
 import { BoardManager, isSolidTile } from './board';
 
 const BEST_SCORE_STORAGE_KEY = 'neon_burst_best_score';
+const BEST_ROGUELITE_KEY = 'neon_burst_best_roguelite';
+const BEST_ZEN_KEY = 'neon_burst_best_zen';
+const UNLOCKED_TIER_KEY = 'neon_burst_unlocked_tier';
 const MUTED_STORAGE_KEY = 'neon_burst_muted';
+
 const LAUNCH_INTERVAL_SEC = 0.026;
 const MAX_SPLITTER_CLONES_PER_TURN = 18;
 const DEG_7_RAD = (7 * Math.PI) / 180;
@@ -49,6 +64,11 @@ interface QueuedLaunchBall {
   damage: number;
   hue: number;
   pierceLeft: number;
+}
+
+export interface StartGameOptions {
+  crisisTier?: number;
+  promptStarter?: boolean;
 }
 
 function readStorage(key: string): string | null {
@@ -98,6 +118,21 @@ export class GameEngine {
   private wave = 1;
   private score = 0;
   private bestScore = 0;
+  private bestRogueliteScore = 0;
+  private bestZenScore = 0;
+  private crisisTier = 1;
+  private unlockedTier = 1;
+  private scoreMultiplier = 1;
+  private baseMaxShield = 3;
+  private coreShield = 3;
+  private bossTurnsLeft: number | null = null;
+  private starterCore: StarterCoreId | null = null;
+  private eventChoices: BossEventDef[] = [];
+  private defeatReason: DefeatReason = null;
+  private victoryAchieved = false;
+  private endlessAbyss = false;
+  private runDurationSec = 0;
+
   private totalBalls = 6;
   private pendingBallsGained = 0;
   private combo = 0;
@@ -116,6 +151,7 @@ export class GameEngine {
   private launchQueueIndex = 0;
   private spawnAccumulator = 0;
   private splitterClonesThisTurn = new Map<number, number>();
+  private blackHoleSwallowedThisTurn = 0;
   private tileScratch: Tile[] = [];
   private suppressingOverdriveCharge = false;
 
@@ -167,18 +203,25 @@ export class GameEngine {
       maxLife: 0.65,
     }));
 
-    const storedBest = readStorage(BEST_SCORE_STORAGE_KEY);
-    if (storedBest !== null) {
-      const parsed = Number.parseInt(storedBest, 10);
-      if (Number.isFinite(parsed) && parsed > 0) {
-        this.bestScore = parsed;
-      }
-    }
+    this.bestScore = this.readStoredInt(BEST_SCORE_STORAGE_KEY, 0);
+    this.bestRogueliteScore = this.readStoredInt(BEST_ROGUELITE_KEY, this.bestScore);
+    this.bestZenScore = this.readStoredInt(BEST_ZEN_KEY, 0);
+    this.bestScore = Math.max(this.bestScore, this.bestRogueliteScore, this.bestZenScore);
+
+    const storedTier = this.readStoredInt(UNLOCKED_TIER_KEY, 1);
+    this.unlockedTier = Math.max(1, Math.min(5, storedTier));
 
     const storedMuted = readStorage(MUTED_STORAGE_KEY);
     if (storedMuted === 'true') {
       this.muted = true;
     }
+  }
+
+  private readStoredInt(key: string, fallback: number): number {
+    const raw = readStorage(key);
+    if (raw === null) return fallback;
+    const parsed = Number.parseInt(raw, 10);
+    return Number.isFinite(parsed) && parsed >= 0 ? parsed : fallback;
   }
 
   get balls(): Ball[] {
@@ -193,9 +236,29 @@ export class GameEngine {
     return this.textPool.items;
   }
 
-  startGame(mode: GameMode): void {
+  setUnlockedTier(tier: number): void {
+    const clamped = Math.max(1, Math.min(5, Math.floor(tier || 1)));
+    if (clamped > this.unlockedTier) {
+      this.unlockedTier = clamped;
+      writeStorage(UNLOCKED_TIER_KEY, String(this.unlockedTier));
+    }
+  }
+
+  syncCloudBestScores(bestRoguelite?: number, bestZen?: number): void {
+    if (typeof bestRoguelite === 'number' && Number.isFinite(bestRoguelite)) {
+      this.bestRogueliteScore = Math.max(this.bestRogueliteScore, Math.floor(bestRoguelite));
+      writeStorage(BEST_ROGUELITE_KEY, String(this.bestRogueliteScore));
+    }
+    if (typeof bestZen === 'number' && Number.isFinite(bestZen)) {
+      this.bestZenScore = Math.max(this.bestZenScore, Math.floor(bestZen));
+      writeStorage(BEST_ZEN_KEY, String(this.bestZenScore));
+    }
+    this.bestScore = Math.max(this.bestScore, this.bestRogueliteScore, this.bestZenScore);
+    writeStorage(BEST_SCORE_STORAGE_KEY, String(this.bestScore));
+  }
+
+  startGame(mode: GameMode, options?: StartGameOptions): void {
     this.mode = mode;
-    this.phase = 'AIMING';
     this.wave = 1;
     this.score = 0;
     this.totalBalls = mode === 'zen' ? 30 : 6;
@@ -210,11 +273,35 @@ export class GameEngine {
     this.nextLaunchX = null;
     this.perks = createEmptyPerks();
     this.perkChoices = [];
+    this.eventChoices = [];
+    this.starterCore = null;
+    this.defeatReason = null;
+    this.victoryAchieved = false;
+    this.endlessAbyss = false;
+    this.runDurationSec = 0;
+    this.bossTurnsLeft = null;
     this.launchQueue = [];
     this.launchQueueIndex = 0;
     this.spawnAccumulator = 0;
     this.splitterClonesThisTurn.clear();
+    this.blackHoleSwallowedThisTurn = 0;
     this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
+
+    if (mode === 'roguelite') {
+      const requestedTier = options?.crisisTier ?? this.crisisTier;
+      this.crisisTier = Math.max(1, Math.min(this.unlockedTier, Math.floor(requestedTier)));
+      const tierCfg = getCrisisTierConfig(this.crisisTier);
+      this.baseMaxShield = tierCfg.startShield;
+      this.coreShield = tierCfg.startShield;
+      this.scoreMultiplier = tierCfg.scoreMult;
+      this.phase = options?.promptStarter ? 'STARTER_SELECT' : 'AIMING';
+    } else {
+      this.crisisTier = 1;
+      this.baseMaxShield = 3;
+      this.coreShield = 3;
+      this.scoreMultiplier = 1.0;
+      this.phase = 'AIMING';
+    }
 
     this.ballPool.resetAll((b) => {
       b.active = false;
@@ -227,7 +314,83 @@ export class GameEngine {
     });
 
     this.board.reset();
-    this.board.spawnWave(1, mode, this.totalBalls);
+    this.board.spawnWave(1, mode, this.totalBalls, { crisisTier: this.crisisTier });
+  }
+
+  selectStarterCore(coreId: StarterCoreId): void {
+    if (this.phase !== 'STARTER_SELECT') {
+      return;
+    }
+    const def = STARTER_CORES[coreId];
+    if (!def) {
+      return;
+    }
+
+    this.starterCore = coreId;
+    this.totalBalls = 6 + def.bonusBalls;
+    this.perks = createEmptyPerks();
+    for (const [perkId, stacks] of Object.entries(def.startingPerks)) {
+      if (stacks && stacks > 0) {
+        this.perks[perkId as PerkId] = stacks;
+      }
+    }
+
+    this.board.reset();
+    this.board.spawnWave(1, this.mode, this.totalBalls, { crisisTier: this.crisisTier });
+    this.phase = 'AIMING';
+    this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
+  }
+
+  selectBossEvent(eventId: BossEventId): void {
+    if (this.phase !== 'EVENT_SELECT') {
+      return;
+    }
+    const maxShield = this.getEffectiveMaxShield();
+
+    if (eventId === 'nano_repair') {
+      const before = this.coreShield;
+      this.coreShield = Math.min(maxShield, this.coreShield + 2);
+      if (this.coreShield === before || before + 2 > maxShield) {
+        this.overdriveCharge = Math.min(100, this.overdriveCharge + 30);
+      }
+    } else if (eventId === 'core_expand') {
+      this.totalBalls += 5;
+      const heavyMax = PERK_DEFS.heavy_impact.maxStacks;
+      this.perks.heavy_impact = Math.min(heavyMax, (this.perks.heavy_impact ?? 0) + 1);
+    } else if (eventId === 'abyss_bargain') {
+      if (this.coreShield > 1) {
+        this.coreShield -= 1;
+      }
+      const rolled = rollPerkChoices(this.perks, 1);
+      if (rolled[0]) {
+        const p = rolled[0];
+        this.perks[p.id] = Math.min(p.maxStacks, (this.perks[p.id] ?? 0) + 1);
+      }
+      this.overdriveCharge = 100;
+    }
+
+    this.coreShield = Math.min(this.coreShield, this.getEffectiveMaxShield());
+    this.eventChoices = [];
+    this.phase = 'AIMING';
+    this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
+  }
+
+  continueEndlessAbyss(): void {
+    if (this.phase !== 'VICTORY_PROMPT') {
+      return;
+    }
+    this.endlessAbyss = true;
+    this.phase = 'AIMING';
+    this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
+  }
+
+  settleVictory(): void {
+    if (this.phase !== 'VICTORY_PROMPT') {
+      return;
+    }
+    this.defeatReason = null;
+    this.victoryAchieved = true;
+    this.triggerGameOver();
   }
 
   returnToMenu(): void {
@@ -273,16 +436,22 @@ export class GameEngine {
     const isOd = this.overdriveArmed;
     this.overdriveArmed = false;
 
-    const baseDamage = 1 + stats.baseDamageBonus;
+    const baseDamage = (1 + stats.baseDamageBonus) * stats.damageMultiplier;
     const primaryDamage = isOd
       ? Math.max(baseDamage + 1, Math.round(baseDamage * stats.overdriveDamageMult))
       : baseDamage;
     const primaryHue = isOd ? 45 : 185;
     const baseAngle = this.aimPreview.angle;
 
+    const mainCount = Math.max(1, Math.round(this.totalBalls * stats.ballCountMultiplier));
+    const jitterAngle = (): number =>
+      stats.jitterRad > 0
+        ? clampLaunchAngle(baseAngle + (Math.random() * 2 - 1) * stats.jitterRad)
+        : baseAngle;
+
     this.launchQueue = [];
     this.launchQueue.push({
-      angle: baseAngle,
+      angle: jitterAngle(),
       isPhantom: false,
       isOverdrive: isOd,
       damage: primaryDamage,
@@ -304,9 +473,9 @@ export class GameEngine {
       });
     }
 
-    for (let i = 1; i < this.totalBalls; i++) {
+    for (let i = 1; i < mainCount; i++) {
       this.launchQueue.push({
-        angle: baseAngle,
+        angle: jitterAngle(),
         isPhantom: false,
         isOverdrive: isOd,
         damage: primaryDamage,
@@ -322,6 +491,7 @@ export class GameEngine {
     this.nextLaunchX = null;
     this.pendingBallsGained = 0;
     this.splitterClonesThisTurn.clear();
+    this.blackHoleSwallowedThisTurn = 0;
 
     for (const tile of this.board.tiles) {
       tile.triggeredThisTurn = false;
@@ -334,6 +504,15 @@ export class GameEngine {
 
   update(dtSeconds: number): void {
     const dt = Math.min(Math.max(dtSeconds, 0), 0.05);
+
+    if (
+      this.phase === 'AIMING' ||
+      this.phase === 'FIRING' ||
+      this.phase === 'PERK_SELECT' ||
+      this.phase === 'EVENT_SELECT'
+    ) {
+      this.runDurationSec += dt;
+    }
 
     for (const tile of this.board.tiles) {
       if (tile.hitFlash > 0) {
@@ -387,7 +566,16 @@ export class GameEngine {
     const subDt = effectiveDt / substeps;
 
     for (let step = 0; step < substeps; step++) {
-      this.stepPhysics(subDt, stats.echoChance, stats.critChance, stats.shrapnelCount);
+      this.stepPhysics(
+        subDt,
+        stats.echoChance,
+        stats.critChance,
+        stats.shrapnelCount,
+        stats.empBonusMult,
+        stats.corrosionBonusPerStack,
+        stats.hasCryoLock,
+        stats.suppressFreeAddBall,
+      );
     }
 
     for (const ball of this.ballPool.items) {
@@ -440,7 +628,7 @@ export class GameEngine {
 
     const waveDmg = Math.max(
       4,
-      Math.round((4 + this.wave * 1.5) * stats.overdriveDamageMult),
+      Math.round((4 + this.wave * 1.5) * stats.overdriveDamageMult * stats.damageMultiplier),
     );
     this.suppressingOverdriveCharge = true;
     try {
@@ -496,6 +684,7 @@ export class GameEngine {
     }
 
     this.perks[perkId] = Math.min(def.maxStacks, (this.perks[perkId] ?? 0) + 1);
+    this.coreShield = Math.min(this.coreShield, this.getEffectiveMaxShield());
     this.perkChoices = [];
     this.phase = 'AIMING';
     this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
@@ -506,13 +695,24 @@ export class GameEngine {
     writeStorage(MUTED_STORAGE_KEY, muted ? 'true' : 'false');
   }
 
+  getEffectiveMaxShield(): number {
+    const stats = computePerkStats(this.perks);
+    return Math.max(1, this.baseMaxShield - stats.shieldCapPenalty);
+  }
+
   getSnapshot(): GameSnapshot {
+    const stage = getStageInfo(this.wave);
+    const activeModeBest =
+      this.mode === 'roguelite' ? this.bestRogueliteScore : this.bestZenScore;
+
     return {
       mode: this.mode,
       phase: this.phase,
       wave: this.wave,
       score: this.score,
-      bestScore: this.bestScore,
+      bestScore: Math.max(activeModeBest, this.score),
+      bestRogueliteScore: this.bestRogueliteScore,
+      bestZenScore: this.bestZenScore,
       totalBalls: this.totalBalls,
       ballsInFlight: this.ballPool.countActive((b) => b.active),
       ballsPendingLaunch: Math.max(
@@ -531,6 +731,23 @@ export class GameEngine {
       perks: { ...this.perks },
       perkChoices: [...this.perkChoices],
       muted: this.muted,
+      crisisTier: this.crisisTier,
+      unlockedTier: this.unlockedTier,
+      scoreMultiplier: this.scoreMultiplier,
+      stageChapter: stage.chapter,
+      stageName: stage.name,
+      coreShield: this.coreShield,
+      maxCoreShield: this.getEffectiveMaxShield(),
+      bossTurnsLeft: this.bossTurnsLeft,
+      bossHpRatio: this.board.getBossHpRatio(),
+      starterCore: this.starterCore,
+      starterChoices: this.phase === 'STARTER_SELECT' ? [...STARTER_CORE_LIST] : [],
+      eventChoices: [...this.eventChoices],
+      defeatReason: this.defeatReason,
+      victoryAchieved: this.victoryAchieved,
+      endlessAbyss: this.endlessAbyss,
+      runDurationSec: Math.round(this.runDurationSec),
+      topPerksSummary: summarizeTopPerks(this.perks, 3),
     };
   }
 
@@ -611,6 +828,10 @@ export class GameEngine {
     echoChance: number,
     critChance: number,
     shrapnelCount: number,
+    empMult: number,
+    corrosionBonus: number,
+    hasCryoLock: boolean,
+    suppressFreeAddBall: boolean,
   ): void {
     for (const ball of this.ballPool.items) {
       if (!ball.active) continue;
@@ -654,7 +875,15 @@ export class GameEngine {
         }
       }
 
-      this.resolveBallTileCollisions(ball, critChance, shrapnelCount);
+      this.resolveBallTileCollisions(
+        ball,
+        critChance,
+        shrapnelCount,
+        empMult,
+        corrosionBonus,
+        hasCryoLock,
+        suppressFreeAddBall,
+      );
     }
   }
 
@@ -662,6 +891,10 @@ export class GameEngine {
     ball: Ball,
     critChance: number,
     shrapnelCount: number,
+    empMult: number,
+    corrosionBonus: number,
+    hasCryoLock: boolean,
+    suppressFreeAddBall: boolean,
   ): void {
     this.tileScratch.length = 0;
     for (let i = 0; i < this.board.tiles.length; i++) {
@@ -728,6 +961,35 @@ export class GameEngine {
         ) {
           bestReflectHit = hit;
           bestReflectTile = tile;
+        }
+        continue;
+      }
+
+      if (tile.kind === 'black_hole') {
+        const holeHit = collideCircleCircle(
+          ball.x,
+          ball.y,
+          ball.radius,
+          center.x,
+          center.y,
+          CELL_SIZE * 0.28,
+        );
+        if (!holeHit.collided) continue;
+
+        const maxPrimarySwallows = Math.max(1, Math.floor(this.totalBalls * 0.35));
+        if (ball.isPhantom || this.blackHoleSwallowedThisTurn < maxPrimarySwallows) {
+          if (!ball.isPhantom) {
+            this.blackHoleSwallowedThisTurn += 1;
+          }
+          ball.active = false;
+          tile.hitFlash = 0.85;
+          tile.squash = 0.22;
+          this.emit({
+            type: 'black_hole_swallow',
+            x: center.x,
+            y: center.y,
+          });
+          return;
         }
         continue;
       }
@@ -824,6 +1086,11 @@ export class GameEngine {
             tile,
             laserDamage,
             this.handleBoardEvent,
+            {
+              empMult,
+              corrosionBonus,
+              applyCryo: hasCryoLock,
+            },
           );
           for (const beam of beams) {
             this.laserPool.acquire(
@@ -856,6 +1123,8 @@ export class GameEngine {
           bestReflectTile,
           bestReflectHit,
           tileCenter(bestReflectTile),
+          empMult,
+          corrosionBonus,
         );
       } else {
         this.handleSolidCollision(
@@ -864,6 +1133,10 @@ export class GameEngine {
           bestReflectHit,
           critChance,
           shrapnelCount,
+          empMult,
+          corrosionBonus,
+          hasCryoLock,
+          suppressFreeAddBall,
         );
       }
     }
@@ -875,6 +1148,10 @@ export class GameEngine {
     hit: CollisionHit,
     critChance: number,
     shrapnelCount: number,
+    empMult: number,
+    corrosionBonus: number,
+    hasCryoLock: boolean,
+    suppressFreeAddBall: boolean,
   ): void {
     ball.lastSplitterId = 0;
     this.combo += 1;
@@ -891,8 +1168,19 @@ export class GameEngine {
       damage,
       this.handleBoardEvent,
       isCrit,
-      { combo: this.combo },
+      {
+        combo: this.combo,
+        empMult,
+        corrosionBonus,
+        applyCryo: hasCryoLock && isCrit,
+      },
     );
+
+    if (destroyed && tile.isElite && suppressFreeAddBall) {
+      this.totalBalls += 1;
+      this.spawnFloatingText(center.x, center.y - 12, '+1 献祭球', 135, 1.15);
+      this.emit({ type: 'pickup_ball', x: center.x, y: center.y, amount: 1 });
+    }
 
     if (isCrit) {
       const nearest = this.findNearestSolidTile(center.x, center.y, tile.id);
@@ -901,6 +1189,9 @@ export class GameEngine {
         const arcDamage = Math.max(1, Math.round(damage * 0.6));
         this.board.damageTile(nearest, arcDamage, this.handleBoardEvent, false, {
           combo: this.combo + 1,
+          empMult,
+          corrosionBonus,
+          applyCryo: hasCryoLock,
         });
         this.emit({
           type: 'lightning_arc',
@@ -913,7 +1204,7 @@ export class GameEngine {
     }
 
     if (destroyed && shrapnelCount > 0) {
-      this.applyShrapnelSplash(tile, ball.damage, shrapnelCount);
+      this.applyShrapnelSplash(tile, ball.damage, shrapnelCount, empMult, corrosionBonus);
     }
 
     if (destroyed && ball.pierceLeft > 0) {
@@ -934,6 +1225,8 @@ export class GameEngine {
     tile: Tile,
     hit: CollisionHit,
     center: { x: number; y: number },
+    empMult: number,
+    corrosionBonus: number,
   ): void {
     ball.lastSplitterId = 0;
     ball.x += hit.nx * hit.penetration;
@@ -970,7 +1263,7 @@ export class GameEngine {
         Math.max(1, ball.damage),
         this.handleBoardEvent,
         false,
-        { combo: this.combo },
+        { combo: this.combo, empMult, corrosionBonus },
       );
       this.emit({
         type: 'lightning_arc',
@@ -993,6 +1286,8 @@ export class GameEngine {
     originTile: Tile,
     ballDamage: number,
     shrapnelCount: number,
+    empMult: number,
+    corrosionBonus: number,
   ): void {
     const minCol = originTile.col - 1;
     const maxCol = originTile.col + originTile.widthCells;
@@ -1020,6 +1315,8 @@ export class GameEngine {
       if (target.hp > 0 && this.board.tiles.includes(target)) {
         this.board.damageTile(target, splashDamage, this.handleBoardEvent, false, {
           combo: this.combo,
+          empMult,
+          corrosionBonus,
         });
       }
     }
@@ -1071,6 +1368,18 @@ export class GameEngine {
     }
   }
 
+  private triggerGameOver(): void {
+    this.phase = 'GAME_OVER';
+    this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
+    this.saveBestScore();
+    this.emit({
+      type: 'game_over',
+      score: this.score,
+      bestScore: this.bestScore,
+      wave: this.wave,
+    });
+  }
+
   private finishTurn(): void {
     if (this.pendingBallsGained > 0) {
       this.totalBalls += this.pendingBallsGained;
@@ -1095,37 +1404,148 @@ export class GameEngine {
       return true;
     });
 
-    const advanceOutcome = this.board.advanceRows(
-      this.mode,
+    if (this.mode === 'zen') {
+      this.board.advanceRows('zen', this.handleBoardEvent);
+      const clearedWave = this.wave;
+      this.wave += 1;
+      this.board.spawnWave(this.wave, 'zen', this.totalBalls);
+      this.saveBestScore();
+      this.emit({ type: 'wave_clear', wave: clearedWave });
+      this.phase = 'AIMING';
+      return;
+    }
+
+    // --- Roguelike Turn Resolution ---
+    const stats = computePerkStats(this.perks);
+    const bossStillAlive = this.board.hasBoss();
+    const wasBossTurn = this.bossTurnsLeft !== null;
+
+    // 1. Check Boss Kill reward or Boss Enrage countdown
+    if (wasBossTurn && !bossStillAlive) {
+      this.bossTurnsLeft = null;
+      const maxShield = this.getEffectiveMaxShield();
+      this.coreShield = Math.min(maxShield, this.coreShield + 1);
+    } else if (wasBossTurn && bossStillAlive) {
+      this.bossTurnsLeft = Math.max(0, (this.bossTurnsLeft ?? 1) - 1);
+      if (this.bossTurnsLeft <= 0) {
+        this.coreShield = 0;
+        this.defeatReason = 'boss_enrage';
+        this.emit({
+          type: 'core_damage',
+          amount: maxShieldClamp(this.coreShield, this.getEffectiveMaxShield()),
+          shieldLeft: 0,
+          maxShield: this.getEffectiveMaxShield(),
+          reason: '首领狂暴湮灭',
+        });
+        this.triggerGameOver();
+        return;
+      }
+    }
+
+    // 2. Advance rows (with regen, boss pulse aura, blitz double-step, graded breach damage)
+    const outcome = this.board.advanceRoguelikeTurn(
       this.handleBoardEvent,
+      this.wave >= 10 && this.board.hasBoss(),
     );
 
-    if (advanceOutcome === 'breach') {
-      this.phase = 'GAME_OVER';
-      this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
-      this.saveBestScore();
+    if (outcome.bossBreached) {
+      this.coreShield = 0;
+      this.defeatReason = 'boss_breach';
       this.emit({
-        type: 'game_over',
-        score: this.score,
-        bestScore: this.bestScore,
-        wave: this.wave,
+        type: 'core_damage',
+        amount: this.getEffectiveMaxShield(),
+        shieldLeft: 0,
+        maxShield: this.getEffectiveMaxShield(),
+        reason: '首领巨核突破防线',
       });
+      this.triggerGameOver();
+      return;
+    }
+
+    if (outcome.shieldDamage > 0) {
+      this.coreShield = Math.max(0, this.coreShield - outcome.shieldDamage);
+      this.spawnFloatingText(
+        BOARD_WIDTH / 2,
+        LAUNCH_Y - 75,
+        `核心护盾 -${outcome.shieldDamage}`,
+        0,
+        1.3,
+      );
+      this.emit({
+        type: 'core_damage',
+        amount: outcome.shieldDamage,
+        shieldLeft: this.coreShield,
+        maxShield: this.getEffectiveMaxShield(),
+        reason: '敌方方块突破防线',
+      });
+      if (this.coreShield <= 0) {
+        this.defeatReason = 'shield_depleted';
+        this.triggerGameOver();
+        return;
+      }
+    }
+
+    if (stats.autoOverdrivePerTurn > 0) {
+      this.overdriveCharge = Math.min(100, this.overdriveCharge + stats.autoOverdrivePerTurn);
+    }
+
+    // While Boss is still alive on its Boss wave, stay on that Boss encounter turn
+    if (wasBossTurn && bossStillAlive) {
+      this.saveBestScore();
+      this.phase = 'AIMING';
       return;
     }
 
     const clearedWave = this.wave;
     this.wave += 1;
-    this.board.spawnWave(this.wave, this.mode, this.totalBalls);
+    this.board.spawnWave(this.wave, 'roguelite', this.totalBalls, {
+      crisisTier: this.crisisTier,
+      suppressFreeAddBall: stats.suppressFreeAddBall,
+    });
+
+    if (this.board.hasBoss()) {
+      this.bossTurnsLeft = getCrisisTierConfig(this.crisisTier).bossTurns;
+    } else {
+      this.bossTurnsLeft = null;
+    }
+
     this.saveBestScore();
     this.emit({ type: 'wave_clear', wave: clearedWave });
 
-    if (this.mode === 'roguelite' && this.wave > 1 && this.wave % 3 === 1) {
+    // Wave 15 Boss defeated -> Victory Prompt & Crisis Tier unlock!
+    if (wasBossTurn && !bossStillAlive && clearedWave === 15 && !this.endlessAbyss) {
+      this.victoryAchieved = true;
+      const nextTier = Math.min(5, this.crisisTier + 1);
+      if (nextTier > this.unlockedTier) {
+        this.unlockedTier = nextTier;
+        writeStorage(UNLOCKED_TIER_KEY, String(this.unlockedTier));
+      }
+      this.phase = 'VICTORY_PROMPT';
+      this.emit({
+        type: 'tier_victory',
+        tier: this.crisisTier,
+        wave: clearedWave,
+        unlockedTier: this.unlockedTier,
+      });
+      return;
+    }
+
+    // Other Boss wave defeated (5, 10, 20, ...) -> Post-Boss Supply Event
+    if (wasBossTurn && !bossStillAlive) {
+      this.eventChoices = [...BOSS_EVENTS];
+      this.phase = 'EVENT_SELECT';
+      return;
+    }
+
+    // Regular every-2-wave Perk selection (cleared Wave 2, 4, 6, 8, 12, 14, 16, 18...)
+    if (clearedWave % 2 === 0) {
       this.perkChoices = rollPerkChoices(this.perks, 3);
       this.phase = 'PERK_SELECT';
       this.emit({ type: 'perk_prompt', choices: [...this.perkChoices] });
-    } else {
-      this.phase = 'AIMING';
+      return;
     }
+
+    this.phase = 'AIMING';
   }
 
   private handleBoardEvent = (ev: GameEvent): void => {
@@ -1157,6 +1577,14 @@ export class GameEngine {
           this.overdriveCharge + 3.5 * stats.overdriveGainMult,
         );
       }
+    } else if (ev.type === 'shield_break') {
+      this.spawnFloatingText(
+        ev.x,
+        ev.y - 10,
+        ev.fullBreak ? '破盾!' : '护盾-1',
+        185,
+        1.05,
+      );
     } else if (ev.type === 'bomb_explode') {
       if (!this.suppressingOverdriveCharge) {
         this.overdriveCharge = Math.min(
@@ -1202,20 +1630,35 @@ export class GameEngine {
 
   private addScore(points: number): void {
     if (points <= 0) return;
-    this.score += points;
+    const scaled = Math.max(1, Math.round(points * this.scoreMultiplier));
+    this.score += scaled;
+    if (this.mode === 'roguelite' && this.score > this.bestRogueliteScore) {
+      this.bestRogueliteScore = this.score;
+    } else if (this.mode === 'zen' && this.score > this.bestZenScore) {
+      this.bestZenScore = this.score;
+    }
     if (this.score > this.bestScore) {
       this.bestScore = this.score;
     }
   }
 
   private saveBestScore(): void {
-    if (this.score > this.bestScore) {
-      this.bestScore = this.score;
+    if (this.mode === 'roguelite' && this.score > this.bestRogueliteScore) {
+      this.bestRogueliteScore = this.score;
+    } else if (this.mode === 'zen' && this.score > this.bestZenScore) {
+      this.bestZenScore = this.score;
     }
+    this.bestScore = Math.max(this.bestScore, this.bestRogueliteScore, this.bestZenScore);
     writeStorage(BEST_SCORE_STORAGE_KEY, String(this.bestScore));
+    writeStorage(BEST_ROGUELITE_KEY, String(this.bestRogueliteScore));
+    writeStorage(BEST_ZEN_KEY, String(this.bestZenScore));
   }
 
   private emit(ev: GameEvent): void {
     this.onEvent?.(ev);
   }
+}
+
+function maxShieldClamp(shieldLeft: number, maxShield: number): number {
+  return Math.max(1, maxShield - Math.max(0, shieldLeft));
 }

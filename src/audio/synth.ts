@@ -165,6 +165,27 @@ export class SoundSynth {
         case 'zen_shield':
           this.onChordSwell();
           break;
+        case 'shield_break':
+          this.playTone('sine', ev.fullBreak ? 1480 : 1180, 480, 0.095, 0.12);
+          if (ev.fullBreak) {
+            this.playTone('triangle', 1760, 880, 0.12, 0.08, 0.015);
+          }
+          break;
+        case 'core_damage':
+          vibrate([35, 30, 45]);
+          this.playTone('sawtooth', 190, 62, 0.24, 0.16);
+          this.playTone('sine', 130, 52, 0.3, 0.22);
+          break;
+        case 'black_hole_swallow':
+          if (t - this.lastGizmoMs < 35) return;
+          this.lastGizmoMs = t;
+          this.playTone('sine', 320, 85, 0.11, 0.08);
+          break;
+        case 'tier_victory':
+          vibrate([25, 40, 35, 40, 60]);
+          this.onChordSwell();
+          this.playTone('triangle', 1567.98, 1567.98, 0.35, 0.12, 0.22);
+          break;
         case 'wave_clear':
           this.playTone('sine', 523.25, 523.25, 0.14, 0.1, 0);    // C5
           this.playTone('sine', 783.99, 783.99, 0.16, 0.1, 0.06); // G5

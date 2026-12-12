@@ -11,7 +11,15 @@ export const BASE_BALL_SPEED = 680;
 
 export type GameMode = 'roguelite' | 'zen';
 
-export type GamePhase = 'MENU' | 'AIMING' | 'FIRING' | 'PERK_SELECT' | 'GAME_OVER';
+export type GamePhase =
+  | 'MENU'
+  | 'STARTER_SELECT'
+  | 'AIMING'
+  | 'FIRING'
+  | 'PERK_SELECT'
+  | 'EVENT_SELECT'
+  | 'VICTORY_PROMPT'
+  | 'GAME_OVER';
 
 export type TileKind =
   | 'square'
@@ -26,7 +34,12 @@ export type TileKind =
   | 'laser_cross'
   | 'bomb'
   | 'bumper'
+  | 'black_hole'
   | 'boss_core';
+
+export type StarterCoreId = 'thunder_core' | 'phantom_core' | 'fusion_core';
+
+export type PerkRarity = 'common' | 'rare' | 'epic' | 'cursed';
 
 export type PerkId =
   | 'twin_volley'
@@ -35,14 +48,53 @@ export type PerkId =
   | 'heavy_impact'
   | 'shatter_shrapnel'
   | 'overdrive_surge'
-  | 'echo_bounce';
+  | 'echo_bounce'
+  | 'emp_breaker'
+  | 'corrosion'
+  | 'cryo_lock'
+  | 'glass_cannon'
+  | 'blood_overdrive'
+  | 'chaotic_split';
+
+export type BossEventId = 'nano_repair' | 'core_expand' | 'abyss_bargain';
+
+export type DefeatReason = 'shield_depleted' | 'boss_breach' | 'boss_enrage' | null;
+
+export interface StarterCoreDef {
+  id: StarterCoreId;
+  name: string;
+  icon: string;
+  subtitle: string;
+  description: string;
+  startingPerks: Partial<Record<PerkId, number>>;
+  bonusBalls: number;
+}
 
 export interface PerkDef {
   id: PerkId;
   name: string;
   icon: string;
+  rarity: PerkRarity;
   description: string;
   maxStacks: number;
+}
+
+export interface BossEventDef {
+  id: BossEventId;
+  name: string;
+  icon: string;
+  description: string;
+}
+
+export interface CrisisTierConfig {
+  tier: number;
+  label: string;
+  title: string;
+  scoreMult: number;
+  hpMult: number;
+  startShield: number;
+  bossTurns: number;
+  eliteChanceBoost: number;
 }
 
 export interface Tile {
@@ -59,6 +111,13 @@ export interface Tile {
   hitFlash: number;
   squash: number;
   triggeredThisTurn: boolean;
+  shieldHp?: number;
+  maxShieldHp?: number;
+  regenRate?: number;
+  fastStep?: boolean;
+  isElite?: boolean;
+  corroded?: boolean;
+  cryoFrozen?: boolean;
 }
 
 export interface Ball {
@@ -115,6 +174,10 @@ export interface AimPreview {
 export type GameEvent =
   | { type: 'brick_hit'; x: number; y: number; hue: number; combo: number; crit: boolean; damage: number }
   | { type: 'brick_destroy'; x: number; y: number; hue: number; kind: TileKind; combo: number }
+  | { type: 'shield_break'; x: number; y: number; fullBreak: boolean }
+  | { type: 'core_damage'; amount: number; shieldLeft: number; maxShield: number; reason: string }
+  | { type: 'black_hole_swallow'; x: number; y: number }
+  | { type: 'tier_victory'; tier: number; wave: number; unlockedTier: number }
   | { type: 'bomb_explode'; x: number; y: number; radius: number }
   | { type: 'laser_fire'; x1: number; y1: number; x2: number; y2: number; hue: number }
   | { type: 'pickup_ball'; x: number; y: number; amount: number }
@@ -133,6 +196,8 @@ export interface GameSnapshot {
   wave: number;
   score: number;
   bestScore: number;
+  bestRogueliteScore: number;
+  bestZenScore: number;
   totalBalls: number;
   ballsInFlight: number;
   ballsPendingLaunch: number;
@@ -148,4 +213,21 @@ export interface GameSnapshot {
   perks: Record<PerkId, number>;
   perkChoices: PerkDef[];
   muted: boolean;
+  crisisTier: number;
+  unlockedTier: number;
+  scoreMultiplier: number;
+  stageChapter: number;
+  stageName: string;
+  coreShield: number;
+  maxCoreShield: number;
+  bossTurnsLeft: number | null;
+  bossHpRatio: number | null;
+  starterCore: StarterCoreId | null;
+  starterChoices: StarterCoreDef[];
+  eventChoices: BossEventDef[];
+  defeatReason: DefeatReason;
+  victoryAchieved: boolean;
+  endlessAbyss: boolean;
+  runDurationSec: number;
+  topPerksSummary: string;
 }

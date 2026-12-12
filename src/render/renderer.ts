@@ -369,6 +369,35 @@ export class NeonRenderer {
         this.spawnRadialSparks(BOARD_WIDTH * 0.5, GRID_OFFSET_Y + 20, 18, 185, 80, 240, 2.6, 5.0, 0.28, 0.52);
         break;
       }
+      case 'shield_break': {
+        const count = ev.fullBreak ? 18 : 9;
+        this.spawnRing(ev.x, ev.y, 8, ev.fullBreak ? 46 : 28, 0.28, 192);
+        this.spawnRadialSparks(ev.x, ev.y, count, 192, 85, 250, 2.4, 4.8, 0.18, 0.36);
+        this.addShake(ev.fullBreak ? 3.5 : 1.5);
+        break;
+      }
+      case 'core_damage': {
+        this.flashHue = 0;
+        this.flashAlpha = 0.52;
+        this.addShake(8.5);
+        this.spawnRing(BOARD_WIDTH * 0.5, LAUNCH_Y - 14, 14, 150, 0.42, 0);
+        this.spawnRadialSparks(BOARD_WIDTH * 0.5, LAUNCH_Y - 12, 24, 0, 90, 280, 3.0, 6.0, 0.24, 0.48);
+        break;
+      }
+      case 'black_hole_swallow': {
+        this.spawnRing(ev.x, ev.y, 16, 4, 0.24, 282);
+        this.spawnRadialSparks(ev.x, ev.y, 7, 282, 40, 140, 2.0, 4.0, 0.16, 0.3);
+        break;
+      }
+      case 'tier_victory': {
+        this.rainbowFlash = 1.0;
+        this.flashAlpha = 0.48;
+        this.flashHue = 45;
+        this.addShake(7.5);
+        this.spawnRadialSparks(BOARD_WIDTH * 0.5, BOARD_HEIGHT * 0.4, 40, 45, 110, 380, 3.5, 7.2, 0.35, 0.8);
+        this.spawnRing(BOARD_WIDTH * 0.5, BOARD_HEIGHT * 0.4, 12, 210, 0.5, 45);
+        break;
+      }
       case 'game_over': {
         this.spawnRing(BOARD_WIDTH * 0.5, LAUNCH_Y - 30, 12, 180, 0.55, 0);
         this.addShake(6.5);
@@ -412,7 +441,7 @@ export class NeonRenderer {
     ctx.clip();
 
     this.drawBackdropAndGrid(ctx, snapshot);
-    this.drawTiles(ctx, engine.board.tiles);
+    this.drawTiles(ctx, engine.board.tiles, snapshot);
     this.drawAimPreview(ctx, engine, snapshot);
     this.drawLauncher(ctx, engine, snapshot);
     this.drawAdditiveLayer(ctx, engine);
@@ -707,7 +736,7 @@ export class NeonRenderer {
     ctx.stroke();
   }
 
-  private drawTiles(ctx: CanvasRenderingContext2D, tiles: Tile[]): void {
+  private drawTiles(ctx: CanvasRenderingContext2D, tiles: Tile[], snapshot: GameSnapshot): void {
     for (let i = 0; i < tiles.length; i++) {
       const tile = tiles[i];
       const x = GRID_OFFSET_X + tile.col * CELL_SIZE + 2;
@@ -746,10 +775,13 @@ export class NeonRenderer {
         this.drawBombTile(ctx, tile, hw, hh, w, h, hue, flash);
       } else if (tile.kind === 'bumper') {
         this.drawBumperTile(ctx, tile, hue, flash);
+      } else if (tile.kind === 'black_hole') {
+        this.drawBlackHoleTile(ctx, tile, flash);
       } else if (tile.kind === 'boss_core') {
-        this.drawBossCoreTile(ctx, tile, hw, hh, w, h, hue, flash);
+        this.drawBossCoreTile(ctx, tile, hw, hh, w, h, hue, flash, snapshot.bossTurnsLeft);
       }
 
+      this.drawTileStatusOverlays(ctx, tile, hw, hh, w, h);
       ctx.restore();
     }
   }
@@ -1079,6 +1111,120 @@ export class NeonRenderer {
     }
   }
 
+  private drawBlackHoleTile(
+    ctx: CanvasRenderingContext2D,
+    tile: Tile,
+    flash: number,
+  ): void {
+    const r = CELL_SIZE * 0.36;
+    const rot = this.time * 3.1 + tile.id;
+
+    // Outer event horizon glow
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 1.15, 0, Math.PI * 2);
+    ctx.strokeStyle = 'rgba(180, 96, 255, 0.5)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Swirling accretion arcs
+    ctx.save();
+    ctx.rotate(rot);
+    for (let k = 0; k < 2; k++) {
+      ctx.beginPath();
+      ctx.arc(0, 0, r * 0.85, k * Math.PI, k * Math.PI + Math.PI * 0.65);
+      ctx.strokeStyle = 'rgba(220, 140, 255, 0.85)';
+      ctx.lineWidth = 2;
+      ctx.stroke();
+    }
+    ctx.restore();
+
+    // Abyss void center
+    ctx.beginPath();
+    ctx.arc(0, 0, r * 0.65, 0, Math.PI * 2);
+    ctx.fillStyle = '#05020d';
+    ctx.fill();
+    ctx.strokeStyle = '#c46bff';
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    if (flash > 0.01) {
+      ctx.beginPath();
+      ctx.arc(0, 0, r, 0, Math.PI * 2);
+      ctx.fillStyle = `rgba(210, 150, 255, ${(flash * 0.6).toFixed(3)})`;
+      ctx.fill();
+    }
+  }
+
+  private drawTileStatusOverlays(
+    ctx: CanvasRenderingContext2D,
+    tile: Tile,
+    hw: number,
+    hh: number,
+    w: number,
+    h: number,
+  ): void {
+    // 1. Energy Shield outer aura & shield pips
+    if ((tile.shieldHp ?? 0) > 0) {
+      traceRoundedRect(ctx, -hw - 2, -hh - 2, w + 4, h + 4, 8);
+      ctx.strokeStyle = 'rgba(0, 240, 255, 0.92)';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      const pips = Math.min(3, tile.shieldHp ?? 1);
+      for (let i = 0; i < pips; i++) {
+        ctx.beginPath();
+        ctx.arc(hw - 6 - i * 7, -hh + 6, 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#7bf6ff';
+        ctx.fill();
+      }
+    }
+
+    // 2. Regen Crystal indicator (+)
+    if ((tile.regenRate ?? 0) > 0) {
+      ctx.strokeStyle = tile.corroded ? '#b56bff' : '#39ff9c';
+      ctx.lineWidth = 1.8;
+      const gx = -hw + 7;
+      const gy = -hh + 7;
+      ctx.beginPath();
+      ctx.moveTo(gx - 3, gy);
+      ctx.lineTo(gx + 3, gy);
+      ctx.moveTo(gx, gy - 3);
+      ctx.lineTo(gx, gy + 3);
+      ctx.stroke();
+    }
+
+    // 3. Blitz 2-step indicator (>>) or Cryo Frozen crystal border
+    if (tile.fastStep) {
+      if (tile.cryoFrozen) {
+        traceRoundedRect(ctx, -hw + 1, -hh + 1, w - 2, h - 2, 5);
+        ctx.fillStyle = 'rgba(120, 235, 255, 0.22)';
+        ctx.fill();
+        ctx.strokeStyle = '#9cf5ff';
+        ctx.lineWidth = 1.6;
+        ctx.stroke();
+      } else {
+        ctx.strokeStyle = '#ffb830';
+        ctx.lineWidth = 1.8;
+        ctx.beginPath();
+        ctx.moveTo(-5, hh - 9);
+        ctx.lineTo(0, hh - 5);
+        ctx.lineTo(5, hh - 9);
+        ctx.moveTo(-5, hh - 13);
+        ctx.lineTo(0, hh - 9);
+        ctx.lineTo(5, hh - 13);
+        ctx.stroke();
+      }
+    }
+
+    // 4. Corrosion aura
+    if (tile.corroded) {
+      ctx.beginPath();
+      ctx.arc(-hw + 7, hh - 7, 2.6, 0, Math.PI * 2);
+      ctx.fillStyle = '#c46bff';
+      ctx.fill();
+    }
+  }
+
   private drawBossCoreTile(
     ctx: CanvasRenderingContext2D,
     tile: Tile,
@@ -1088,6 +1234,7 @@ export class NeonRenderer {
     h: number,
     hue: number,
     flash: number,
+    bossTurnsLeft: number | null,
   ): void {
     const pulse = 0.5 + 0.5 * Math.sin(this.time * 4.5);
 
@@ -1145,6 +1292,14 @@ export class NeonRenderer {
     }
 
     this.drawCenteredHp(ctx, tile.hp, 0, 12, 45, 17);
+
+    if (bossTurnsLeft !== null) {
+      ctx.font = '800 10px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = bossTurnsLeft <= 2 ? '#ff5577' : '#ffd147';
+      ctx.fillText(`⏱ ${bossTurnsLeft}回合`, 0, hh - 10);
+    }
   }
 
   private drawCenteredHp(

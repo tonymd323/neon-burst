@@ -1,9 +1,18 @@
 import './ui/styles.css';
-import { LAUNCH_Y, type GameEvent, type GameMode, type PerkId } from './game/types';
+import {
+  LAUNCH_Y,
+  type BossEventId,
+  type GameEvent,
+  type GameMode,
+  type GameSnapshot,
+  type PerkId,
+  type StarterCoreId,
+} from './game/types';
 import { GameEngine } from './game/engine';
 import { NeonRenderer } from './render/renderer';
 import { SoundSynth } from './audio/synth';
 import { GameHUD } from './ui/hud';
+import { AccountClient } from './net/api';
 
 function getRequiredElement<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -17,12 +26,55 @@ const stageFrame = getRequiredElement<HTMLDivElement>('stage-frame');
 const canvas = getRequiredElement<HTMLCanvasElement>('game-canvas');
 const hudRoot = getRequiredElement<HTMLDivElement>('hud-root');
 
+const accountClient = new AccountClient();
 let renderer: NeonRenderer | null = null;
 let synth: SoundSynth | null = null;
+let hudRef: GameHUD | null = null;
+let pendingLastRunUpload: GameSnapshot | null = null;
+
+async function uploadRunToCloud(snapshot: GameSnapshot): Promise<void> {
+  if (!hudRef) return;
+  if (!accountClient.isLoggedIn()) {
+    pendingLastRunUpload = snapshot;
+    hudRef.setCloudRankStatus('🌍 登录后可将本局战绩计入全球榜', true);
+    return;
+  }
+
+  pendingLastRunUpload = null;
+  hudRef.setCloudRankStatus('☁️ 正在上传战绩至全球排行榜...', false);
+
+  const res = await accountClient.submitScore({
+    mode: snapshot.mode,
+    score: snapshot.score,
+    wave: snapshot.wave,
+    crisisTier: snapshot.crisisTier,
+    starterCore: snapshot.starterCore ?? '',
+    topPerks: snapshot.topPerksSummary,
+    maxCombo: snapshot.maxCombo,
+    victory: snapshot.victoryAchieved,
+    durationSec: Math.max(1, snapshot.runDurationSec),
+  });
+
+  if (!res.accepted) {
+    hudRef.setCloudRankStatus(`⚠️ ${res.error ?? '暂未同步'}`, false);
+    return;
+  }
+
+  if (typeof res.unlockedTier === 'number') {
+    engine.setUnlockedTier(res.unlockedTier);
+  }
+  hudRef.setAccountUser(accountClient.getUser());
+  const rankStr = res.rank ? `全球排名 #${res.rank}` : '已记录';
+  const pbStr = res.newPersonalBest ? ' · 🎉 新纪录！' : '';
+  hudRef.setCloudRankStatus(`🌍 ${rankStr}${pbStr}`, false);
+}
 
 const engine = new GameEngine((ev: GameEvent) => {
   renderer?.handleEvent(ev);
   synth?.handleEvent(ev);
+  if (ev.type === 'game_over') {
+    void uploadRunToCloud(engine.getSnapshot());
+  }
 });
 
 const activeRenderer = new NeonRenderer(canvas);
@@ -33,11 +85,39 @@ synth = activeSynth;
 let activePointerId: number | null = null;
 
 const hud = new GameHUD(hudRoot, {
-  onStartMode: (mode: GameMode) => {
+  onStartMode: (mode: GameMode, crisisTier: number) => {
     activeSynth.unlock();
     activeSynth.playUiClick();
     activePointerId = null;
-    engine.startGame(mode);
+    pendingLastRunUpload = null;
+    engine.startGame(mode, {
+      crisisTier,
+      promptStarter: mode === 'roguelite',
+    });
+    hud.sync(engine.getSnapshot());
+  },
+  onSelectStarter: (id: StarterCoreId) => {
+    activeSynth.unlock();
+    activeSynth.playUiClick();
+    engine.selectStarterCore(id);
+    hud.sync(engine.getSnapshot());
+  },
+  onSelectBossEvent: (id: BossEventId) => {
+    activeSynth.unlock();
+    activeSynth.playUiClick();
+    engine.selectBossEvent(id);
+    hud.sync(engine.getSnapshot());
+  },
+  onContinueEndless: () => {
+    activeSynth.unlock();
+    activeSynth.playUiClick();
+    engine.continueEndlessAbyss();
+    hud.sync(engine.getSnapshot());
+  },
+  onSettleVictory: () => {
+    activeSynth.unlock();
+    activeSynth.playUiClick();
+    engine.settleVictory();
     hud.sync(engine.getSnapshot());
   },
   onReturnMenu: () => {
@@ -82,6 +162,60 @@ const hud = new GameHUD(hudRoot, {
     engine.selectPerk(id);
     hud.sync(engine.getSnapshot());
   },
+  onOpenAuth: () => {
+    activeSynth.unlock();
+    activeSynth.playUiClick();
+    hud.openAuthModal();
+  },
+  onAuthRegister: async (username: string, password: string) => {
+    const res = await accountClient.register(username, password);
+    if (!res.ok || !res.user) {
+      return res.error ?? '注册失败';
+    }
+    engine.setUnlockedTier(res.user.unlockedTier);
+    engine.syncCloudBestScores(res.user.bestScores.roguelite, res.user.bestScores.zen);
+    hud.setAccountUser(res.user);
+    hud.sync(engine.getSnapshot());
+    if (pendingLastRunUpload && engine.getSnapshot().phase === 'GAME_OVER') {
+      void uploadRunToCloud(pendingLastRunUpload);
+    }
+    return null;
+  },
+  onAuthLogin: async (username: string, password: string) => {
+    const res = await accountClient.login(username, password);
+    if (!res.ok || !res.user) {
+      return res.error ?? '登录失败';
+    }
+    engine.setUnlockedTier(res.user.unlockedTier);
+    engine.syncCloudBestScores(res.user.bestScores.roguelite, res.user.bestScores.zen);
+    hud.setAccountUser(res.user);
+    hud.sync(engine.getSnapshot());
+    if (pendingLastRunUpload && engine.getSnapshot().phase === 'GAME_OVER') {
+      void uploadRunToCloud(pendingLastRunUpload);
+    }
+    return null;
+  },
+  onLogout: () => {
+    accountClient.logout();
+    hud.setAccountUser(null);
+  },
+  onOpenLeaderboard: (mode?: GameMode) => {
+    activeSynth.unlock();
+    activeSynth.playUiClick();
+    hud.openLeaderboardModal(mode ?? engine.getSnapshot().mode);
+  },
+  onFetchLeaderboard: (mode: GameMode) => accountClient.getLeaderboard(mode),
+});
+
+hudRef = hud;
+hud.setAccountUser(accountClient.getUser());
+void accountClient.syncProfile().then((user) => {
+  if (user) {
+    engine.setUnlockedTier(user.unlockedTier);
+    engine.syncCloudBestScores(user.bestScores.roguelite, user.bestScores.zen);
+  }
+  hud.setAccountUser(user);
+  hud.sync(engine.getSnapshot());
 });
 
 function syncCanvasSize(): void {
@@ -175,7 +309,14 @@ window.addEventListener('keydown', (ev: KeyboardEvent) => {
   if (ev.repeat) {
     return;
   }
-  const phase = engine.getSnapshot().phase;
+  if (
+    document.activeElement instanceof HTMLInputElement ||
+    document.activeElement instanceof HTMLTextAreaElement
+  ) {
+    return;
+  }
+  const snap = engine.getSnapshot();
+  const phase = snap.phase;
 
   if (ev.code === 'Space') {
     if (phase === 'AIMING' || phase === 'FIRING') {
@@ -196,7 +337,7 @@ window.addEventListener('keydown', (ev: KeyboardEvent) => {
       ev.preventDefault();
       activeSynth.unlock();
       activeSynth.playUiClick();
-      engine.startGame('roguelite');
+      engine.startGame('roguelite', { crisisTier: snap.unlockedTier, promptStarter: true });
     } else if (phase === 'FIRING') {
       ev.preventDefault();
       activeSynth.unlock();
@@ -206,7 +347,10 @@ window.addEventListener('keydown', (ev: KeyboardEvent) => {
       ev.preventDefault();
       activeSynth.unlock();
       activeSynth.playUiClick();
-      engine.startGame(engine.getSnapshot().mode);
+      engine.startGame(snap.mode, {
+        crisisTier: snap.crisisTier,
+        promptStarter: snap.mode === 'roguelite',
+      });
     }
   }
 });

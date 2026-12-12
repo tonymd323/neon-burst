@@ -1,22 +1,49 @@
-import type { GameMode, GamePhase, GameSnapshot, PerkDef, PerkId } from '../game/types';
+import {
+  BOSS_EVENTS,
+  CRISIS_TIERS,
+  STARTER_CORES,
+} from '../game/perks';
+import type {
+  BossEventId,
+  DefeatReason,
+  GameMode,
+  GamePhase,
+  GameSnapshot,
+  PerkDef,
+  PerkId,
+  PerkRarity,
+  StarterCoreId,
+} from '../game/types';
+import type { AccountUser, LeaderboardResponse } from '../net/api';
 
 export interface HudCallbacks {
-  onStartMode: (mode: GameMode) => void;
+  onStartMode: (mode: GameMode, crisisTier: number) => void;
+  onSelectStarter: (id: StarterCoreId) => void;
+  onSelectBossEvent: (id: BossEventId) => void;
+  onContinueEndless: () => void;
+  onSettleVictory: () => void;
   onReturnMenu: () => void;
   onToggleMute: () => void;
   onToggleFastForward: () => void;
   onRecall: () => void;
   onOverdrive: () => void;
   onSelectPerk: (id: PerkId) => void;
+  onOpenAuth: () => void;
+  onAuthRegister: (username: string, password: string) => Promise<string | null>;
+  onAuthLogin: (username: string, password: string) => Promise<string | null>;
+  onLogout: () => void;
+  onOpenLeaderboard: (mode?: GameMode) => void;
+  onFetchLeaderboard: (mode: GameMode) => Promise<LeaderboardResponse>;
 }
 
-interface PerkSlotRefs {
+interface ChoiceSlotRefs {
   button: HTMLButtonElement;
   icon: HTMLSpanElement;
   name: HTMLSpanElement;
-  level: HTMLSpanElement;
+  tag: HTMLSpanElement;
+  rarity: HTMLSpanElement;
   desc: HTMLSpanElement;
-  perkId: PerkId | null;
+  id: string | null;
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(
@@ -38,6 +65,36 @@ function formatNumber(n: number): string {
   return Math.max(0, Math.floor(n)).toLocaleString('en-US');
 }
 
+function rarityLabel(rarity: PerkRarity): string {
+  switch (rarity) {
+    case 'rare':
+      return '稀有';
+    case 'epic':
+      return '传说';
+    case 'cursed':
+      return '🩸 双刃剑遗物';
+    default:
+      return '普通';
+  }
+}
+
+function defeatReasonText(reason: DefeatReason): string {
+  switch (reason) {
+    case 'boss_breach':
+      return '👑 首领巨核突破底线防线';
+    case 'boss_enrage':
+      return '⏱️ 首领限时狂暴湮灭';
+    case 'shield_depleted':
+      return '🛡️ 核心防线护盾耗尽';
+    default:
+      return '防线失守';
+  }
+}
+
+function romanTier(tier: number): string {
+  return ['I', 'II', 'III', 'IV', 'V'][Math.max(0, Math.min(4, tier - 1))] ?? 'I';
+}
+
 export class GameHUD {
   private readonly root: HTMLElement;
   private readonly callbacks: HudCallbacks;
@@ -47,8 +104,14 @@ export class GameHUD {
   private readonly waveValue: HTMLElement;
   private readonly scoreValue: HTMLElement;
   private readonly bestValue: HTMLElement;
+  private readonly shieldPill: HTMLDivElement;
+  private readonly shieldValue: HTMLElement;
   private readonly muteBtn: HTMLButtonElement;
   private readonly menuBtn: HTMLButtonElement;
+
+  private readonly subBar: HTMLDivElement;
+  private readonly stageBadge: HTMLSpanElement;
+  private readonly bossAlert: HTMLSpanElement;
 
   private readonly comboPill: HTMLDivElement;
 
@@ -60,18 +123,66 @@ export class GameHUD {
   private readonly overdriveFill: HTMLSpanElement;
   private readonly overdriveLabel: HTMLSpanElement;
 
+  // Menu
   private readonly menuModal: HTMLDivElement;
+  private readonly accountBtn: HTMLButtonElement;
+  private readonly openRankBtn: HTMLButtonElement;
   private readonly menuBestBadge: HTMLDivElement;
+  private readonly tierButtons: HTMLButtonElement[] = [];
+  private readonly tierFeedback: HTMLDivElement;
+  private selectedCrisisTier = 1;
+  private unlockedTier = 1;
+
+  // Starter, Perk, Event, Victory, Game Over Modals
+  private readonly starterModal: HTMLDivElement;
+  private readonly starterSlots: ChoiceSlotRefs[] = [];
 
   private readonly perkModal: HTMLDivElement;
-  private readonly perkSlots: PerkSlotRefs[] = [];
+  private readonly perkSlots: ChoiceSlotRefs[] = [];
+
+  private readonly eventModal: HTMLDivElement;
+  private readonly eventSlots: ChoiceSlotRefs[] = [];
+
+  private readonly victoryModal: HTMLDivElement;
+  private readonly victoryTitle: HTMLElement;
+  private readonly victorySubtitle: HTMLElement;
+  private readonly victoryScoreValue: HTMLElement;
 
   private readonly gameOverModal: HTMLDivElement;
+  private readonly gameOverPanel: HTMLDivElement;
+  private readonly gameOverTitle: HTMLElement;
   private readonly gameOverMode: HTMLDivElement;
+  private readonly defeatReasonEl: HTMLDivElement;
   private readonly overWaveValue: HTMLElement;
   private readonly overScoreValue: HTMLElement;
   private readonly overBestValue: HTMLElement;
   private readonly overMaxComboValue: HTMLElement;
+  private readonly cloudRankText: HTMLSpanElement;
+  private readonly cloudLoginBtn: HTMLButtonElement;
+
+  // Auth Modal
+  private readonly authModal: HTMLDivElement;
+  private readonly authTabReg: HTMLButtonElement;
+  private readonly authTabLogin: HTMLButtonElement;
+  private readonly authForm: HTMLFormElement;
+  private readonly authTabsWrap: HTMLDivElement;
+  private readonly authUsernameInput: HTMLInputElement;
+  private readonly authPasswordInput: HTMLInputElement;
+  private readonly authErrorEl: HTMLDivElement;
+  private readonly authSubmitBtn: HTMLButtonElement;
+  private readonly profileBox: HTMLDivElement;
+  private readonly profileNameEl: HTMLElement;
+  private readonly profileTierEl: HTMLElement;
+  private authMode: 'register' | 'login' = 'register';
+  private authPending = false;
+
+  // Leaderboard Modal
+  private readonly rankModal: HTMLDivElement;
+  private readonly rankTabRogue: HTMLButtonElement;
+  private readonly rankTabZen: HTMLButtonElement;
+  private readonly rankListEl: HTMLDivElement;
+  private readonly rankFooterEl: HTMLDivElement;
+  private activeRankTab: GameMode = 'roguelite';
 
   private currentMode: GameMode = 'roguelite';
   private popFlip = false;
@@ -92,6 +203,13 @@ export class GameHUD {
   private prevOverdriveArmed: boolean | null = null;
   private prevDanger: boolean | null = null;
   private prevPerkKey = '';
+  private prevShieldKey = '';
+  private prevStageKey = '';
+  private prevBossTurns: number | null | undefined = undefined;
+  private prevUnlockedTier = -1;
+  private prevVictoryFlag: boolean | null = null;
+  private prevDefeatReason: DefeatReason | undefined = undefined;
+  private prevMenuBestKey = '';
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
@@ -116,7 +234,12 @@ export class GameHUD {
     this.bestValue = el('strong', 'stat-value', '0');
     bestPill.append(this.bestValue);
 
-    stats.append(this.wavePill, scorePill, bestPill);
+    this.shieldPill = el('div', 'stat-pill is-shield');
+    this.shieldPill.append(el('span', 'stat-label', '防线'));
+    this.shieldValue = el('strong', 'stat-value', '♥♥♥');
+    this.shieldPill.append(this.shieldValue);
+
+    stats.append(this.wavePill, scorePill, bestPill, this.shieldPill);
 
     const actions = el('div', 'hud-actions');
     this.muteBtn = el('button', 'icon-btn', '🔊');
@@ -138,10 +261,16 @@ export class GameHUD {
     actions.append(this.muteBtn, this.menuBtn);
     this.topBar.append(stats, actions);
 
+    // 1b. Sub-bar (stage badge + Boss alert)
+    this.subBar = el('div', 'hud-subbar is-hidden');
+    this.stageBadge = el('span', 'stage-badge', '阶段 I · 霓虹初醒');
+    this.bossAlert = el('span', 'boss-alert is-hidden', '⚠️ 首领狂暴 5回合');
+    this.subBar.append(this.stageBadge, this.bossAlert);
+
     // 2. Floating animated Combo pill
     this.comboPill = el('div', 'combo-pill', 'COMBO ×2');
 
-    // 3. Bottom controls (Firing Utility + Overdrive)
+    // 3. Bottom controls
     this.bottomWrap = el('div', 'hud-bottom is-hidden');
     this.firingControls = el('div', 'firing-controls');
 
@@ -179,66 +308,152 @@ export class GameHUD {
     this.menuModal.setAttribute('aria-hidden', 'true');
     const menuCard = el('div', 'modal-card');
 
+    const menuTopBar = el('div', 'menu-top-bar');
+    this.accountBtn = el('button', 'menu-top-btn', '👤 游客 · 登录上榜');
+    this.accountBtn.type = 'button';
+    this.accountBtn.addEventListener('click', () => {
+      this.accountBtn.blur();
+      this.callbacks.onOpenAuth();
+    });
+
+    this.openRankBtn = el('button', 'menu-top-btn is-rank', '🏆 全球排行榜');
+    this.openRankBtn.type = 'button';
+    this.openRankBtn.addEventListener('click', () => {
+      this.openRankBtn.blur();
+      this.callbacks.onOpenLeaderboard('roguelite');
+    });
+    menuTopBar.append(this.accountBtn, this.openRankBtn);
+
     const menuHeader = el('div', 'menu-header');
     menuHeader.append(
       el('div', 'menu-kicker', 'NEON BURST · 百球狂潮'),
       el('h1', 'menu-title', '《霓虹爆裂》'),
-      el('p', 'menu-subtitle', '百球连锁粉碎 · 极致解压手游'),
+      el('p', 'menu-subtitle', '百球连锁粉碎 · 肉鸽构筑解压'),
     );
     this.menuBestBadge = el('div', 'menu-best-badge is-hidden', '🏆 历史最高 0');
     menuHeader.append(this.menuBestBadge);
 
+    // Crisis Tier selector strip
+    const tierStrip = el('div', 'tier-strip');
+    const tierHead = el('div', 'tier-strip-head');
+    tierHead.append(el('span', undefined, '肉鸽危机阶梯 (15波通关解锁下一级)'), el('span', undefined, '得分倍率'));
+    const tierPills = el('div', 'tier-pills');
+    for (let t = 1; t <= 5; t++) {
+      const cfg = CRISIS_TIERS[t]!;
+      const btn = el('button', 'tier-pill');
+      btn.type = 'button';
+      btn.dataset.tier = String(t);
+      const topLine = el('span', undefined, `危机${romanTier(t)}`);
+      const subLine = el('small', undefined, `×${cfg.scoreMult}`);
+      btn.append(topLine, subLine);
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        btn.blur();
+        if (t > this.unlockedTier) {
+          this.tierFeedback.textContent = `🔒 通关危机 ${romanTier(t - 1)} 第15波后解锁`;
+          return;
+        }
+        this.selectedCrisisTier = t;
+        this.tierFeedback.textContent = `已选 ${cfg.label} · ${cfg.title}（${cfg.bossTurns}回合首领狂暴 · ${cfg.startShield}护盾）`;
+        this.refreshTierButtons();
+      });
+      this.tierButtons.push(btn);
+      tierPills.append(btn);
+    }
+    this.tierFeedback = el('div', 'tier-feedback', '已选 危机 I · 标准协议（5回合首领狂暴 · 3护盾）');
+    tierStrip.append(tierHead, tierPills, this.tierFeedback);
+
     const modeList = el('div', 'mode-list');
-    modeList.append(
-      this.createModeCard(
-        'roguelite',
-        'is-roguelite',
-        '⚡ 霓虹闯关 (Roguelite)',
-        '进阶挑战',
-        '每3波3选1词条进化，每5波挑战巨型晶核',
-      ),
-      this.createModeCard(
-        'zen',
-        'is-zen',
-        '🫧 禅意无尽 (Zen 解压)',
-        '爽快解压',
-        '开局30球爽快扫荡，触底免费脉冲护盾清屏',
-      ),
+    const rogueliteCard = this.createModeCard(
+      'roguelite',
+      'is-roguelite',
+      '🔥 霓虹肉鸽 (Roguelite)',
+      '阶梯挑战',
+      '初始核心3选1 · 3点防线护盾 · 15波首领冲关',
     );
+    const zenCard = this.createModeCard(
+      'zen',
+      'is-zen',
+      '🫧 禅意无尽 (Zen 解压)',
+      '纯享放松',
+      '开局30球爽快扫荡 · 触底免费脉冲护盾清屏',
+    );
+    modeList.append(rogueliteCard, zenCard);
 
     const menuHint = el('div', 'menu-hint', '按住拖动瞄准，松手百球倾泻');
-    menuCard.append(menuHeader, modeList, menuHint);
+    menuCard.append(menuTopBar, menuHeader, tierStrip, modeList, menuHint);
     this.menuModal.append(menuCard);
 
-    // 5. Perk Select Modal
-    this.perkModal = el('div', 'modal-overlay perk-modal');
-    this.perkModal.setAttribute('aria-hidden', 'true');
-    const perkWrap = el('div', 'modal-card');
-    const perkHeader = el('div', 'perk-header');
-    perkHeader.append(
-      el('h2', 'perk-title', '⚡ 词条进化 · 3选1'),
-      el('p', 'perk-subtitle', '点击词条立即装备并进入下一波'),
+    // 5. Starter Core Select Modal
+    this.starterModal = this.buildChoiceModal(
+      'starter-modal',
+      '⚡ 选择初始流派核心',
+      '决定本局起始词条与构筑方向',
+      this.starterSlots,
+      (id) => this.callbacks.onSelectStarter(id as StarterCoreId),
     );
 
-    const perkList = el('div', 'perk-list');
-    for (let i = 0; i < 3; i += 1) {
-      const slot = this.createPerkSlot();
-      this.perkSlots.push(slot);
-      perkList.append(slot.button);
-    }
-    perkWrap.append(perkHeader, perkList);
-    this.perkModal.append(perkWrap);
+    // 6. Perk Select Modal
+    this.perkModal = this.buildChoiceModal(
+      'perk-modal',
+      '⚡ 词条进化 · 3选1',
+      '含普通/稀有/传说及高风险高回报「双刃剑遗物」',
+      this.perkSlots,
+      (id) => this.callbacks.onSelectPerk(id as PerkId),
+    );
 
-    // 6. Game Over Modal
+    // 7. Post-Boss Supply Event Modal
+    this.eventModal = this.buildChoiceModal(
+      'event-modal',
+      '🛸 击败首领 · 战后补给奇遇',
+      '已自动回复 +1 防线护盾，再选一项战术补给',
+      this.eventSlots,
+      (id) => this.callbacks.onSelectBossEvent(id as BossEventId),
+    );
+
+    // 8. Wave 15 Victory Modal
+    this.victoryModal = el('div', 'modal-overlay victory-modal');
+    this.victoryModal.setAttribute('aria-hidden', 'true');
+    const victoryWrap = el('div', 'modal-card');
+    const victoryPanel = el('div', 'gameover-panel is-victory');
+    const vHead = el('div', 'gameover-header');
+    this.victoryTitle = el('h2', 'gameover-title is-victory', '🎉 危机 I 通关成功！');
+    this.victorySubtitle = el('div', 'gameover-mode', '已解锁下一危机阶梯！可携成型神装继续冲榜');
+    vHead.append(this.victoryTitle, this.victorySubtitle);
+    const vScoreBox = el('div', 'summary-cell is-highlight');
+    vScoreBox.style.width = '100%';
+    vScoreBox.style.alignItems = 'center';
+    this.victoryScoreValue = el('strong', 'summary-value', '0');
+    vScoreBox.append(el('span', 'summary-label', '当前得分 (15波征服)'), this.victoryScoreValue);
+    const vActions = el('div', 'gameover-actions');
+    const endlessBtn = el('button', 'action-btn is-primary', '🔥 闯入无尽深渊');
+    endlessBtn.type = 'button';
+    endlessBtn.addEventListener('click', () => {
+      endlessBtn.blur();
+      this.callbacks.onContinueEndless();
+    });
+    const settleBtn = el('button', 'action-btn is-secondary', '🏆 荣耀结算上榜');
+    settleBtn.type = 'button';
+    settleBtn.addEventListener('click', () => {
+      settleBtn.blur();
+      this.callbacks.onSettleVictory();
+    });
+    vActions.append(endlessBtn, settleBtn);
+    victoryPanel.append(vHead, vScoreBox, vActions);
+    victoryWrap.append(victoryPanel);
+    this.victoryModal.append(victoryWrap);
+
+    // 9. Game Over Modal
     this.gameOverModal = el('div', 'modal-overlay gameover-modal');
     this.gameOverModal.setAttribute('aria-hidden', 'true');
     const overWrap = el('div', 'modal-card');
-    const overPanel = el('div', 'gameover-panel');
+    this.gameOverPanel = el('div', 'gameover-panel');
 
     const overHeader = el('div', 'gameover-header');
-    overHeader.append(el('h2', 'gameover-title', '霓虹崩解'));
-    this.gameOverMode = el('div', 'gameover-mode', '霓虹闯关 (Roguelite)');
-    overHeader.append(this.gameOverMode);
+    this.gameOverTitle = el('h2', 'gameover-title', '霓虹崩解');
+    this.gameOverMode = el('div', 'gameover-mode', '霓虹肉鸽 · 危机 I');
+    this.defeatReasonEl = el('div', 'defeat-reason', '🛡️ 核心防线护盾耗尽');
+    overHeader.append(this.gameOverTitle, this.gameOverMode, this.defeatReasonEl);
 
     const overGrid = el('div', 'gameover-grid');
     this.overWaveValue = this.appendSummaryCell(overGrid, '抵达波次', '1', false);
@@ -246,34 +461,204 @@ export class GameHUD {
     this.overBestValue = this.appendSummaryCell(overGrid, '历史最高', '0', true);
     this.overMaxComboValue = this.appendSummaryCell(overGrid, '最高连击', '×0', false);
 
+    const cloudBar = el('div', 'cloud-rank-bar');
+    this.cloudRankText = el('span', undefined, '🌍 登录后可上传战绩冲击全球榜');
+    this.cloudLoginBtn = el('button', 'cloud-rank-btn', '登录上榜');
+    this.cloudLoginBtn.type = 'button';
+    this.cloudLoginBtn.addEventListener('click', () => {
+      this.cloudLoginBtn.blur();
+      this.callbacks.onOpenAuth();
+    });
+    cloudBar.append(this.cloudRankText, this.cloudLoginBtn);
+
     const overActions = el('div', 'gameover-actions');
     const retryBtn = el('button', 'action-btn is-primary', '再来一局');
     retryBtn.type = 'button';
     retryBtn.addEventListener('click', () => {
       retryBtn.blur();
-      this.callbacks.onStartMode(this.currentMode);
+      this.callbacks.onStartMode(this.currentMode, this.selectedCrisisTier);
     });
 
-    const switchBtn = el('button', 'action-btn is-secondary', '切换模式');
+    const rankOverBtn = el('button', 'action-btn is-secondary', '🏆 榜单');
+    rankOverBtn.type = 'button';
+    rankOverBtn.addEventListener('click', () => {
+      rankOverBtn.blur();
+      this.callbacks.onOpenLeaderboard(this.currentMode);
+    });
+
+    const switchBtn = el('button', 'action-btn is-secondary', '主菜单');
     switchBtn.type = 'button';
     switchBtn.addEventListener('click', () => {
       switchBtn.blur();
       this.callbacks.onReturnMenu();
     });
 
-    overActions.append(retryBtn, switchBtn);
-    overPanel.append(overHeader, overGrid, overActions);
-    overWrap.append(overPanel);
+    overActions.append(retryBtn, rankOverBtn, switchBtn);
+    this.gameOverPanel.append(overHeader, overGrid, cloudBar, overActions);
+    overWrap.append(this.gameOverPanel);
     this.gameOverModal.append(overWrap);
+
+    // 10. Account Auth Modal
+    this.authModal = el('div', 'modal-overlay is-top-layer');
+    this.authModal.setAttribute('aria-hidden', 'true');
+    const authPanel = el('div', 'sheet-panel');
+    const authHead = el('div', 'sheet-head');
+    authHead.append(el('h3', 'sheet-title', '👤 霓虹账号通行证'));
+    const authClose = el('button', 'sheet-close', '✕');
+    authClose.type = 'button';
+    authClose.addEventListener('click', () => this.closeOverlay(this.authModal));
+    authHead.append(authClose);
+
+    this.authTabsWrap = el('div', 'tab-row');
+    this.authTabReg = el('button', 'tab-btn is-active', '快速注册');
+    this.authTabReg.type = 'button';
+    this.authTabLogin = el('button', 'tab-btn', '账号登录');
+    this.authTabLogin.type = 'button';
+    this.authTabReg.addEventListener('click', () => this.setAuthTab('register'));
+    this.authTabLogin.addEventListener('click', () => this.setAuthTab('login'));
+    this.authTabsWrap.append(this.authTabReg, this.authTabLogin);
+
+    this.authForm = el('form', 'auth-form');
+    this.authUsernameInput = el('input', 'auth-input');
+    this.authUsernameInput.type = 'text';
+    this.authUsernameInput.placeholder = '昵称（2~16位中英文/数字/下划线）';
+    this.authUsernameInput.maxLength = 16;
+    this.authUsernameInput.autocomplete = 'username';
+
+    this.authPasswordInput = el('input', 'auth-input');
+    this.authPasswordInput.type = 'password';
+    this.authPasswordInput.placeholder = '密码（至少4位，跨端同步凭证）';
+    this.authPasswordInput.maxLength = 64;
+    this.authPasswordInput.autocomplete = 'current-password';
+
+    const authNote = el(
+      'p',
+      'auth-note',
+      '✨ 无需邮箱验证；注册/登录时将自动把当前设备的游客最高分与已解锁危机进度合并同步至云端。',
+    );
+    this.authErrorEl = el('div', 'auth-error', '');
+    this.authSubmitBtn = el('button', 'action-btn is-primary', '立即注册并同步');
+    this.authSubmitBtn.type = 'submit';
+    this.authForm.append(
+      this.authUsernameInput,
+      this.authPasswordInput,
+      authNote,
+      this.authErrorEl,
+      this.authSubmitBtn,
+    );
+    this.authForm.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      void this.submitAuth();
+    });
+
+    this.profileBox = el('div', 'profile-box is-hidden-flex');
+    this.profileNameEl = el('strong', 'stat-value', '');
+    this.profileTierEl = el('span', 'auth-note', '');
+    const logoutBtn = el('button', 'action-btn is-secondary', '退出登录');
+    logoutBtn.type = 'button';
+    logoutBtn.addEventListener('click', () => {
+      this.callbacks.onLogout();
+      this.closeOverlay(this.authModal);
+    });
+    this.profileBox.append(this.profileNameEl, this.profileTierEl, logoutBtn);
+
+    authPanel.append(authHead, this.authTabsWrap, this.authForm, this.profileBox);
+    this.authModal.append(authPanel);
+
+    // 11. Leaderboard Modal
+    this.rankModal = el('div', 'modal-overlay is-top-layer');
+    this.rankModal.setAttribute('aria-hidden', 'true');
+    const rankPanel = el('div', 'sheet-panel');
+    const rankHead = el('div', 'sheet-head');
+    rankHead.append(el('h3', 'sheet-title', '🏆 全球霓虹排行榜'));
+    const rankHeadActions = el('div', 'hud-actions');
+    const rankRefreshBtn = el('button', 'sheet-close', '↻');
+    rankRefreshBtn.type = 'button';
+    rankRefreshBtn.setAttribute('aria-label', '刷新排行榜');
+    rankRefreshBtn.addEventListener('click', () => void this.loadLeaderboard(this.activeRankTab));
+    const rankClose = el('button', 'sheet-close', '✕');
+    rankClose.type = 'button';
+    rankClose.addEventListener('click', () => this.closeOverlay(this.rankModal));
+    rankHeadActions.append(rankRefreshBtn, rankClose);
+    rankHead.append(rankHeadActions);
+
+    const rankTabs = el('div', 'tab-row');
+    this.rankTabRogue = el('button', 'tab-btn is-active', '🔥 肉鸽巅峰榜');
+    this.rankTabRogue.type = 'button';
+    this.rankTabZen = el('button', 'tab-btn', '🫧 禅意解压榜');
+    this.rankTabZen.type = 'button';
+    this.rankTabRogue.addEventListener('click', () => void this.loadLeaderboard('roguelite'));
+    this.rankTabZen.addEventListener('click', () => void this.loadLeaderboard('zen'));
+    rankTabs.append(this.rankTabRogue, this.rankTabZen);
+
+    this.rankListEl = el('div', 'rank-list');
+    this.rankFooterEl = el('div', 'rank-my-footer', '加载中...');
+
+    rankPanel.append(rankHead, rankTabs, this.rankListEl, this.rankFooterEl);
+    this.rankModal.append(rankPanel);
 
     this.root.append(
       this.topBar,
+      this.subBar,
       this.comboPill,
       this.bottomWrap,
       this.menuModal,
+      this.starterModal,
       this.perkModal,
+      this.eventModal,
+      this.victoryModal,
       this.gameOverModal,
+      this.authModal,
+      this.rankModal,
     );
+
+    this.refreshTierButtons();
+  }
+
+  private buildChoiceModal(
+    className: string,
+    title: string,
+    subtitle: string,
+    slots: ChoiceSlotRefs[],
+    onPick: (id: string) => void,
+  ): HTMLDivElement {
+    const modal = el('div', `modal-overlay ${className}`);
+    modal.setAttribute('aria-hidden', 'true');
+    const wrap = el('div', 'modal-card');
+    const header = el('div', 'perk-header');
+    header.append(el('h2', 'perk-title', title), el('p', 'perk-subtitle', subtitle));
+
+    const list = el('div', 'perk-list');
+    for (let i = 0; i < 3; i += 1) {
+      const button = el('button', 'perk-card');
+      button.type = 'button';
+      const icon = el('span', 'perk-icon');
+      const body = el('div', 'perk-body');
+      const row = el('div', 'perk-row');
+      const name = el('span', 'perk-name');
+      const rightBadges = el('div', 'hud-actions');
+      const rarity = el('span', 'perk-rarity-tag');
+      const tag = el('span', 'perk-level');
+      rightBadges.append(rarity, tag);
+      row.append(name, rightBadges);
+      const desc = el('p', 'perk-desc');
+      body.append(row, desc);
+      button.append(icon, body);
+
+      const slot: ChoiceSlotRefs = { button, icon, name, tag, rarity, desc, id: null };
+      button.addEventListener('click', () => {
+        button.blur();
+        if (slot.id) {
+          onPick(slot.id);
+        }
+      });
+      slots.push(slot);
+      list.append(button);
+    }
+
+    wrap.append(header, list);
+    modal.append(wrap);
+    return modal;
   }
 
   private createModeCard(
@@ -292,32 +677,9 @@ export class GameHUD {
     btn.append(head, el('p', 'mode-desc', desc));
     btn.addEventListener('click', () => {
       btn.blur();
-      this.callbacks.onStartMode(mode);
+      this.callbacks.onStartMode(mode, this.selectedCrisisTier);
     });
     return btn;
-  }
-
-  private createPerkSlot(): PerkSlotRefs {
-    const button = el('button', 'perk-card');
-    button.type = 'button';
-    const icon = el('span', 'perk-icon');
-    const body = el('div', 'perk-body');
-    const row = el('div', 'perk-row');
-    const name = el('span', 'perk-name');
-    const level = el('span', 'perk-level');
-    row.append(name, level);
-    const desc = el('p', 'perk-desc');
-    body.append(row, desc);
-    button.append(icon, body);
-
-    const slot: PerkSlotRefs = { button, icon, name, level, desc, perkId: null };
-    button.addEventListener('click', () => {
-      button.blur();
-      if (slot.perkId) {
-        this.callbacks.onSelectPerk(slot.perkId);
-      }
-    });
-    return slot;
   }
 
   private appendSummaryCell(
@@ -333,15 +695,204 @@ export class GameHUD {
     return valueEl;
   }
 
+  private refreshTierButtons(): void {
+    for (let i = 0; i < this.tierButtons.length; i++) {
+      const tier = i + 1;
+      const btn = this.tierButtons[i]!;
+      const unlocked = tier <= this.unlockedTier;
+      const selected = tier === this.selectedCrisisTier;
+      btn.classList.toggle('is-locked', !unlocked);
+      btn.classList.toggle('is-selected', selected && unlocked);
+      const small = btn.querySelector('small');
+      if (small) {
+        const cfg = CRISIS_TIERS[tier]!;
+        small.textContent = unlocked ? `×${cfg.scoreMult}` : '🔒 锁定';
+      }
+    }
+  }
+
+  setAccountUser(user: AccountUser | null): void {
+    if (user) {
+      this.accountBtn.textContent = `🟢 ${user.username}`;
+      this.accountBtn.classList.add('is-online');
+      this.authTabsWrap.classList.add('is-hidden-flex');
+      this.authForm.classList.add('is-hidden-flex');
+      this.profileBox.classList.remove('is-hidden-flex');
+      this.profileNameEl.textContent = `已登录账号：${user.username}`;
+      this.profileTierEl.textContent = `已解锁危机 ${romanTier(user.unlockedTier)} · 肉鸽最高 ${formatNumber(user.bestScores.roguelite)} · 禅意最高 ${formatNumber(user.bestScores.zen)}`;
+      this.cloudLoginBtn.classList.add('is-hidden');
+    } else {
+      this.accountBtn.textContent = '👤 游客 · 登录上榜';
+      this.accountBtn.classList.remove('is-online');
+      this.authTabsWrap.classList.remove('is-hidden-flex');
+      this.authForm.classList.remove('is-hidden-flex');
+      this.profileBox.classList.add('is-hidden-flex');
+      this.cloudLoginBtn.classList.remove('is-hidden');
+      this.cloudRankText.textContent = '🌍 登录后可上传战绩冲击全球榜';
+    }
+  }
+
+  setCloudRankStatus(text: string, showLoginBtn: boolean): void {
+    this.cloudRankText.textContent = text;
+    this.cloudLoginBtn.classList.toggle('is-hidden', !showLoginBtn);
+  }
+
+  openAuthModal(): void {
+    this.authErrorEl.textContent = '';
+    this.authPasswordInput.value = '';
+    this.setModalOpen(this.authModal, true);
+  }
+
+  openLeaderboardModal(mode: GameMode = 'roguelite'): void {
+    this.setModalOpen(this.rankModal, true);
+    void this.loadLeaderboard(mode);
+  }
+
+  private closeOverlay(modal: HTMLElement): void {
+    this.setModalOpen(modal, false);
+  }
+
+  private setAuthTab(mode: 'register' | 'login'): void {
+    this.authMode = mode;
+    this.authErrorEl.textContent = '';
+    this.authTabReg.classList.toggle('is-active', mode === 'register');
+    this.authTabLogin.classList.toggle('is-active', mode === 'login');
+    this.authSubmitBtn.textContent =
+      mode === 'register' ? '立即注册并同步' : '登录并同步进度';
+  }
+
+  private async submitAuth(): Promise<void> {
+    if (this.authPending) return;
+    const username = this.authUsernameInput.value.trim();
+    const password = this.authPasswordInput.value;
+    if (!username || !password) {
+      this.authErrorEl.textContent = '请输入昵称与密码';
+      return;
+    }
+
+    this.authPending = true;
+    this.authSubmitBtn.disabled = true;
+    this.authErrorEl.textContent = '正在连接云端...';
+
+    const err =
+      this.authMode === 'register'
+        ? await this.callbacks.onAuthRegister(username, password)
+        : await this.callbacks.onAuthLogin(username, password);
+
+    this.authPending = false;
+    this.authSubmitBtn.disabled = false;
+
+    if (err) {
+      this.authErrorEl.textContent = err;
+      return;
+    }
+
+    this.authErrorEl.textContent = '';
+    this.authPasswordInput.value = '';
+    this.closeOverlay(this.authModal);
+  }
+
+  private async loadLeaderboard(mode: GameMode): Promise<void> {
+    this.activeRankTab = mode;
+    this.rankTabRogue.classList.toggle('is-active', mode === 'roguelite');
+    this.rankTabZen.classList.toggle('is-active', mode === 'zen');
+    this.rankListEl.innerHTML = '<div class="rank-empty">正在拉取全球实时榜单...</div>';
+    this.rankFooterEl.textContent = '正在同步我的排名...';
+
+    const data = await this.callbacks.onFetchLeaderboard(mode);
+    if (this.activeRankTab !== mode) return;
+
+    this.rankListEl.innerHTML = '';
+    if (data.error && data.entries.length === 0) {
+      const empty = el('div', 'rank-empty', data.error);
+      this.rankListEl.append(empty);
+    } else if (data.entries.length === 0) {
+      const empty = el('div', 'rank-empty', '暂无上榜记录，快来拿下全球第一名！');
+      this.rankListEl.append(empty);
+    } else {
+      for (const entry of data.entries) {
+        const row = el('div', 'rank-row');
+        const isMine = data.myEntry && data.myEntry.username === entry.username;
+        if (isMine) row.classList.add('is-me');
+
+        const left = el('div', 'rank-left');
+        const medal =
+          entry.rank === 1
+            ? '🥇'
+            : entry.rank === 2
+              ? '🥈'
+              : entry.rank === 3
+                ? '🥉'
+                : `#${entry.rank}`;
+        const rankNum = el('span', 'rank-num', medal);
+        const userWrap = el('div', 'rank-user-wrap');
+        const nameEl = el(
+          'span',
+          'rank-name',
+          `${entry.username}${entry.victory ? ' 👑' : ''}`,
+        );
+        const coreIcon =
+          entry.starterCore && STARTER_CORES[entry.starterCore as StarterCoreId]
+            ? STARTER_CORES[entry.starterCore as StarterCoreId].icon
+            : '';
+        const metaParts: string[] = [];
+        if (mode === 'roguelite') {
+          metaParts.push(`危机${romanTier(entry.crisisTier)}`);
+        }
+        if (coreIcon || entry.topPerks) {
+          metaParts.push(`${coreIcon}${entry.topPerks}`);
+        }
+        metaParts.push(`连击×${entry.maxCombo}`);
+        const metaEl = el('span', 'rank-meta', metaParts.join(' · '));
+        userWrap.append(nameEl, metaEl);
+        left.append(rankNum, userWrap);
+
+        const right = el('div', 'rank-right');
+        right.append(
+          el('div', 'rank-score', formatNumber(entry.bestScore)),
+          el('div', 'rank-wave', `第 ${entry.bestWave} 波`),
+        );
+
+        row.append(left, right);
+        this.rankListEl.append(row);
+      }
+    }
+
+    if (data.myEntry) {
+      const gapText =
+        data.myEntry.gapToAbove === null
+          ? '👑 全球榜首'
+          : `距前一名差 ${formatNumber(data.myEntry.gapToAbove)} 分`;
+      this.rankFooterEl.textContent = `我的排名 #${data.myEntry.rank}（${formatNumber(data.myEntry.bestScore)} 分）· ${gapText}`;
+    } else {
+      this.rankFooterEl.textContent = data.offline
+        ? '当前离线，联网后自动刷新全球榜'
+        : '登录并在本模式完成一局即可登上全球排行榜';
+    }
+  }
+
   sync(snapshot: GameSnapshot): void {
     this.currentMode = snapshot.mode;
+
+    if (snapshot.unlockedTier !== this.prevUnlockedTier) {
+      this.prevUnlockedTier = snapshot.unlockedTier;
+      this.unlockedTier = snapshot.unlockedTier;
+      if (this.selectedCrisisTier > this.unlockedTier) {
+        this.selectedCrisisTier = this.unlockedTier;
+      }
+      this.refreshTierButtons();
+    }
 
     if (snapshot.phase !== this.prevPhase) {
       this.prevPhase = snapshot.phase;
       this.root.dataset.phase = snapshot.phase;
 
-      const showTop = snapshot.phase !== 'MENU' && snapshot.phase !== 'GAME_OVER';
+      const showTop =
+        snapshot.phase !== 'MENU' &&
+        snapshot.phase !== 'GAME_OVER' &&
+        snapshot.phase !== 'VICTORY_PROMPT';
       this.topBar.classList.toggle('is-hidden', !showTop);
+      this.subBar.classList.toggle('is-hidden', !showTop);
 
       const showBottom = snapshot.phase === 'AIMING' || snapshot.phase === 'FIRING';
       this.bottomWrap.classList.toggle('is-hidden', !showBottom);
@@ -350,14 +901,66 @@ export class GameHUD {
       this.firingControls.classList.toggle('is-visible', isFiring);
 
       this.setModalOpen(this.menuModal, snapshot.phase === 'MENU');
+      this.setModalOpen(this.starterModal, snapshot.phase === 'STARTER_SELECT');
       this.setModalOpen(this.perkModal, snapshot.phase === 'PERK_SELECT');
+      this.setModalOpen(this.eventModal, snapshot.phase === 'EVENT_SELECT');
+      this.setModalOpen(this.victoryModal, snapshot.phase === 'VICTORY_PROMPT');
       this.setModalOpen(this.gameOverModal, snapshot.phase === 'GAME_OVER');
+
+      if (snapshot.phase === 'STARTER_SELECT') {
+        this.syncStarterChoices(snapshot);
+      }
+      if (snapshot.phase === 'EVENT_SELECT') {
+        this.syncEventChoices();
+      }
+      if (snapshot.phase === 'VICTORY_PROMPT') {
+        this.victoryTitle.textContent = `🎉 危机 ${romanTier(snapshot.crisisTier)} 通关成功！`;
+        this.victorySubtitle.textContent =
+          snapshot.crisisTier < 5
+            ? `已解锁「危机 ${romanTier(snapshot.unlockedTier)}」高阶挑战，可携神装继续冲榜`
+            : '已征服最高危机 V！可继续闯入无尽深渊刷爆全球纪录';
+        this.victoryScoreValue.textContent = formatNumber(snapshot.score);
+      }
     }
 
     if (snapshot.mode !== this.prevMode) {
       this.prevMode = snapshot.mode;
-      this.gameOverMode.textContent =
-        snapshot.mode === 'zen' ? '禅意无尽 (Zen 解压)' : '霓虹闯关 (Roguelite)';
+      this.shieldPill.classList.toggle('is-hidden', snapshot.mode !== 'roguelite');
+    }
+
+    const shieldKey = `${snapshot.coreShield}/${snapshot.maxCoreShield}`;
+    if (shieldKey !== this.prevShieldKey) {
+      this.prevShieldKey = shieldKey;
+      const hearts =
+        '♥'.repeat(Math.max(0, snapshot.coreShield)) +
+        '♡'.repeat(Math.max(0, snapshot.maxCoreShield - snapshot.coreShield));
+      this.shieldValue.textContent = hearts || '0';
+      this.shieldPill.classList.toggle(
+        'is-critical',
+        snapshot.mode === 'roguelite' && snapshot.coreShield <= 1,
+      );
+    }
+
+    const stageKey = `${snapshot.mode}:${snapshot.stageName}:${snapshot.crisisTier}:${snapshot.endlessAbyss}`;
+    if (stageKey !== this.prevStageKey) {
+      this.prevStageKey = stageKey;
+      if (snapshot.mode === 'zen') {
+        this.stageBadge.textContent = '🫧 禅意无尽 · 自由解压';
+      } else {
+        const abyssTag = snapshot.endlessAbyss ? ' · 无尽深渊' : '';
+        this.stageBadge.textContent = `${snapshot.stageName} · 危机${romanTier(snapshot.crisisTier)}${abyssTag}`;
+      }
+    }
+
+    if (snapshot.bossTurnsLeft !== this.prevBossTurns) {
+      this.prevBossTurns = snapshot.bossTurnsLeft;
+      if (snapshot.bossTurnsLeft === null) {
+        this.bossAlert.classList.add('is-hidden');
+      } else {
+        this.bossAlert.classList.remove('is-hidden');
+        this.bossAlert.textContent = `⚠️ 首领狂暴剩余 ${snapshot.bossTurnsLeft} 回合`;
+        this.bossAlert.classList.toggle('is-urgent', snapshot.bossTurnsLeft <= 2);
+      }
     }
 
     if (snapshot.wave !== this.prevWave) {
@@ -379,8 +982,38 @@ export class GameHUD {
       const bestText = formatNumber(snapshot.bestScore);
       this.bestValue.textContent = bestText;
       this.overBestValue.textContent = bestText;
-      this.menuBestBadge.textContent = `🏆 历史最高 ${bestText}`;
-      this.menuBestBadge.classList.toggle('is-hidden', snapshot.bestScore <= 0);
+    }
+
+    const menuBestKey = `${snapshot.bestRogueliteScore}|${snapshot.bestZenScore}`;
+    if (menuBestKey !== this.prevMenuBestKey) {
+      this.prevMenuBestKey = menuBestKey;
+      const top = Math.max(snapshot.bestRogueliteScore, snapshot.bestZenScore);
+      this.menuBestBadge.classList.toggle('is-hidden', top <= 0);
+      if (top > 0) {
+        this.menuBestBadge.textContent = `🏆 肉鸽 ${formatNumber(snapshot.bestRogueliteScore)} · 禅意 ${formatNumber(snapshot.bestZenScore)}`;
+      }
+    }
+
+    if (
+      snapshot.victoryAchieved !== this.prevVictoryFlag ||
+      snapshot.defeatReason !== this.prevDefeatReason ||
+      snapshot.phase === 'GAME_OVER'
+    ) {
+      this.prevVictoryFlag = snapshot.victoryAchieved;
+      this.prevDefeatReason = snapshot.defeatReason;
+
+      const isVictory = snapshot.victoryAchieved && snapshot.defeatReason === null;
+      this.gameOverPanel.classList.toggle('is-victory', isVictory);
+      this.gameOverTitle.classList.toggle('is-victory', isVictory);
+      this.gameOverTitle.textContent = isVictory ? '🏆 凯旋荣耀' : '霓虹崩解';
+      this.gameOverMode.textContent =
+        snapshot.mode === 'zen'
+          ? '禅意无尽 (Zen 解压)'
+          : `霓虹肉鸽 · 危机 ${romanTier(snapshot.crisisTier)} (×${snapshot.scoreMultiplier})`;
+      this.defeatReasonEl.classList.toggle('is-victory', isVictory);
+      this.defeatReasonEl.textContent = isVictory
+        ? `🎉 征服危机 ${romanTier(snapshot.crisisTier)} 第15波`
+        : defeatReasonText(snapshot.defeatReason);
     }
 
     if (snapshot.maxCombo !== this.prevMaxCombo) {
@@ -477,22 +1110,67 @@ export class GameHUD {
     modal.setAttribute('aria-hidden', open ? 'false' : 'true');
   }
 
+  private syncStarterChoices(snapshot: GameSnapshot): void {
+    const choices = snapshot.starterChoices;
+    for (let i = 0; i < this.starterSlots.length; i++) {
+      const slot = this.starterSlots[i]!;
+      const c = choices[i];
+      if (!c) {
+        slot.id = null;
+        slot.button.classList.add('is-hidden');
+        continue;
+      }
+      slot.id = c.id;
+      slot.button.classList.remove('is-hidden', 'is-rare', 'is-epic', 'is-cursed');
+      slot.button.classList.add('is-rare');
+      slot.icon.textContent = c.icon;
+      slot.name.textContent = c.name;
+      slot.rarity.textContent = '初始核心';
+      slot.tag.textContent = c.subtitle;
+      slot.desc.textContent = c.description;
+    }
+  }
+
+  private syncEventChoices(): void {
+    for (let i = 0; i < this.eventSlots.length; i++) {
+      const slot = this.eventSlots[i]!;
+      const ev = BOSS_EVENTS[i];
+      if (!ev) {
+        slot.id = null;
+        slot.button.classList.add('is-hidden');
+        continue;
+      }
+      slot.id = ev.id;
+      slot.button.classList.remove('is-hidden', 'is-rare', 'is-epic', 'is-cursed');
+      slot.button.classList.add(ev.id === 'abyss_bargain' ? 'is-cursed' : 'is-epic');
+      slot.icon.textContent = ev.icon;
+      slot.name.textContent = ev.name;
+      slot.rarity.textContent = ev.id === 'abyss_bargain' ? '高风险交易' : '战后补给';
+      slot.tag.textContent = '立即生效';
+      slot.desc.textContent = ev.description;
+    }
+  }
+
   private syncPerks(choices: PerkDef[], perks: Record<PerkId, number>): void {
     for (let i = 0; i < this.perkSlots.length; i += 1) {
-      const slot = this.perkSlots[i];
+      const slot = this.perkSlots[i]!;
       const choice = choices[i];
       if (!choice) {
-        slot.perkId = null;
+        slot.id = null;
         slot.button.classList.add('is-hidden');
         continue;
       }
       const currentLevel = perks[choice.id] ?? 0;
       const nextLevel = Math.min(currentLevel + 1, choice.maxStacks);
-      slot.perkId = choice.id;
-      slot.button.classList.remove('is-hidden');
+      slot.id = choice.id;
+      slot.button.classList.remove('is-hidden', 'is-rare', 'is-epic', 'is-cursed');
+      if (choice.rarity !== 'common') {
+        slot.button.classList.add(`is-${choice.rarity}`);
+      }
       slot.icon.textContent = choice.icon;
       slot.name.textContent = choice.name;
-      slot.level.textContent =
+      slot.rarity.textContent = rarityLabel(choice.rarity);
+      slot.tag.textContent =
         nextLevel >= choice.maxStacks ? `Lv.${nextLevel} MAX` : `Lv.${nextLevel}`;
       slot.desc.textContent = choice.description;
     }

@@ -79,8 +79,8 @@ describe('ObjectPool', () => {
 });
 
 describe('perks', () => {
-  it('defines all 7 perks and rolls choices without exceeding maxStacks', () => {
-    expect(Object.keys(PERK_DEFS)).toHaveLength(7);
+  it('defines all 13 perks and rolls choices without exceeding maxStacks', () => {
+    expect(Object.keys(PERK_DEFS)).toHaveLength(13);
     const perks = createEmptyPerks();
     perks.twin_volley = PERK_DEFS.twin_volley.maxStacks;
     perks.thunder_crit = 1;
@@ -336,13 +336,13 @@ describe('GameEngine', () => {
     expect(hpAfter).toBeLessThan(hpBefore);
   });
 
-  it('prompts PERK_SELECT after clearing wave 3 in roguelite and selectPerk increments stack and resumes AIMING', () => {
+  it('prompts PERK_SELECT after clearing wave 2 in roguelite and selectPerk increments stack and resumes AIMING', () => {
     const events: GameEvent[] = [];
     const engine = new GameEngine((ev) => events.push(ev));
     engine.startGame('roguelite');
 
-    // Clear waves 1, 2, 3 quickly
-    for (let waveIdx = 0; waveIdx < 3; waveIdx++) {
+    // Clear waves 1 and 2 quickly
+    for (let waveIdx = 0; waveIdx < 2; waveIdx++) {
       engine.board.tiles.length = 0;
       const snap = engine.getSnapshot();
       engine.updateAim(snap.launchX, LAUNCH_Y - 240);
@@ -356,7 +356,7 @@ describe('GameEngine', () => {
     }
 
     const perkSnap = engine.getSnapshot();
-    expect(perkSnap.wave).toBe(4);
+    expect(perkSnap.wave).toBe(3);
     expect(perkSnap.phase).toBe('PERK_SELECT');
     expect(perkSnap.perkChoices).toHaveLength(3);
     expect(events.some((e) => e.type === 'perk_prompt')).toBe(true);
