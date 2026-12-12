@@ -8,13 +8,17 @@ import {
   BossEventId,
   CELL_SIZE,
   DefeatReason,
+  EquipId,
   FloatingText,
   GameEvent,
   GameMode,
   GamePhase,
   GameSnapshot,
+  HeroId,
   LAUNCH_Y,
   LaserBeam,
+  MetaBonuses,
+  MetaState,
   PerkDef,
   PerkId,
   StarterCoreId,
@@ -47,6 +51,16 @@ import {
   summarizeTopPerks,
 } from './perks';
 import { BoardManager, isSolidTile } from './board';
+import {
+  EQUIP_DEFS,
+  HERO_DEFS,
+  calculateRunInkCoins,
+  computeMetaBonuses,
+  getEquipActionCost,
+  getHeroActionCost,
+  loadMetaState,
+  saveMetaState,
+} from './meta';
 
 const BEST_SCORE_STORAGE_KEY = 'neon_burst_best_score';
 const BEST_ROGUELITE_KEY = 'neon_burst_best_roguelite';
@@ -164,6 +178,10 @@ export class GameEngine {
   private blackHoleSwallowedThisTurn = 0;
   private tileScratch: Tile[] = [];
   private suppressingOverdriveCharge = false;
+  private meta: MetaState = loadMetaState();
+  private lastRunCoinsEarned = 0;
+  private runCoinsAwarded = false;
+  private damageRemainder = 0.5;
 
   constructor(onEvent?: (ev: GameEvent) => void) {
     this.onEvent = onEvent;
@@ -247,6 +265,82 @@ export class GameEngine {
     return this.textPool.items;
   }
 
+  private getMetaBonuses(): MetaBonuses {
+    return computeMetaBonuses(this.meta);
+  }
+
+  getMetaState(): MetaState {
+    return {
+      ...this.meta,
+      heroLevels: { ...this.meta.heroLevels },
+      equipLevels: { ...this.meta.equipLevels },
+    };
+  }
+
+  selectHero(id: HeroId): boolean {
+    if (!(id in HERO_DEFS)) {
+      return false;
+    }
+    if ((this.meta.heroLevels[id] ?? 0) <= 0) {
+      return false;
+    }
+    this.meta.selectedHero = id;
+    saveMetaState(this.meta);
+    return true;
+  }
+
+  unlockOrUpgradeHero(id: HeroId): boolean {
+    if (!(id in HERO_DEFS)) {
+      return false;
+    }
+    const cost = getHeroActionCost(this.meta, id);
+    if (cost === null || this.meta.inkCoins < cost) {
+      return false;
+    }
+    this.meta.inkCoins -= cost;
+    this.meta.heroLevels[id] = (this.meta.heroLevels[id] ?? 0) + 1;
+    this.meta.selectedHero = id;
+    saveMetaState(this.meta);
+    return true;
+  }
+
+  equipItem(id: EquipId): boolean {
+    const def = EQUIP_DEFS[id];
+    if (!def) {
+      return false;
+    }
+    if ((this.meta.equipLevels[id] ?? 0) <= 0) {
+      return false;
+    }
+    if (def.slot === 'weapon') {
+      this.meta.equippedWeapon = id;
+    } else {
+      this.meta.equippedCharm = id;
+    }
+    saveMetaState(this.meta);
+    return true;
+  }
+
+  unlockOrUpgradeEquip(id: EquipId): boolean {
+    const def = EQUIP_DEFS[id];
+    if (!def) {
+      return false;
+    }
+    const cost = getEquipActionCost(this.meta, id);
+    if (cost === null || this.meta.inkCoins < cost) {
+      return false;
+    }
+    this.meta.inkCoins -= cost;
+    this.meta.equipLevels[id] = (this.meta.equipLevels[id] ?? 0) + 1;
+    if (def.slot === 'weapon') {
+      this.meta.equippedWeapon = id;
+    } else {
+      this.meta.equippedCharm = id;
+    }
+    saveMetaState(this.meta);
+    return true;
+  }
+
   setUnlockedTier(tier: number): void {
     const clamped = Math.max(1, Math.min(5, Math.floor(tier || 1)));
     if (clamped > this.unlockedTier) {
@@ -269,15 +363,19 @@ export class GameEngine {
   }
 
   startGame(mode: GameMode, options?: StartGameOptions): void {
+    const metaBonuses = this.getMetaBonuses();
     this.mode = mode;
     this.wave = 1;
     this.score = 0;
-    this.totalBalls = mode === 'zen' ? 30 : 6;
+    this.lastRunCoinsEarned = 0;
+    this.runCoinsAwarded = false;
+    this.damageRemainder = 0.5;
+    this.totalBalls = (mode === 'zen' ? 30 : 6) + metaBonuses.bonusBalls;
     this.pendingBallsGained = 0;
     this.combo = 0;
     this.maxCombo = 0;
     this.lastComboLaserMark = 0;
-    this.overdriveCharge = 0;
+    this.overdriveCharge = Math.min(100, metaBonuses.startOverdriveCharge);
     this.overdriveArmed = false;
     this.overdriveCritBonusThisTurn = 0;
     this.overdrivePhantomSplitThisTurn = false;
@@ -293,7 +391,7 @@ export class GameEngine {
     this.victoryAchieved = false;
     this.endlessAbyss = false;
     this.runDurationSec = 0;
-    this.rerollsLeft = 3;
+    this.rerollsLeft = 3 + metaBonuses.bonusRerolls;
     this.knownSynergies.clear();
     this.bossTurnsLeft = null;
     this.launchQueue = [];
@@ -308,15 +406,15 @@ export class GameEngine {
       const requestedTier = options?.crisisTier ?? this.crisisTier;
       this.crisisTier = Math.max(1, Math.min(this.unlockedTier, Math.floor(requestedTier)));
       const tierCfg = getCrisisTierConfig(this.crisisTier);
-      this.baseMaxShield = tierCfg.startShield;
-      this.coreShield = tierCfg.startShield;
-      this.scoreMultiplier = tierCfg.scoreMult;
+      this.baseMaxShield = tierCfg.startShield + metaBonuses.bonusShield;
+      this.coreShield = tierCfg.startShield + metaBonuses.bonusShield;
+      this.scoreMultiplier = tierCfg.scoreMult * metaBonuses.scoreBonusMult;
       this.phase = options?.promptStarter ? 'STARTER_SELECT' : 'AIMING';
     } else {
       this.crisisTier = 1;
       this.baseMaxShield = 3;
       this.coreShield = 3;
-      this.scoreMultiplier = 1.0;
+      this.scoreMultiplier = metaBonuses.scoreBonusMult;
       this.phase = 'AIMING';
     }
 
@@ -343,8 +441,9 @@ export class GameEngine {
       return;
     }
 
+    const metaBonuses = this.getMetaBonuses();
     this.starterCore = coreId;
-    this.totalBalls = 6 + def.bonusBalls;
+    this.totalBalls = 6 + def.bonusBalls + metaBonuses.bonusBalls;
     this.perks = createEmptyPerks();
     for (const [perkId, stacks] of Object.entries(def.startingPerks)) {
       if (stacks && stacks > 0) {
@@ -412,6 +511,7 @@ export class GameEngine {
       return;
     }
     this.endlessAbyss = true;
+    this.lastRunCoinsEarned = 0;
     this.phase = 'AIMING';
     this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
   }
@@ -465,17 +565,22 @@ export class GameEngine {
     }
 
     const stats = computePerkStats(this.perks);
+    const metaBonuses = this.getMetaBonuses();
     const isOd = this.overdriveArmed;
     this.overdriveArmed = false;
 
     this.overdriveCritBonusThisTurn = isOd && this.starterCore === 'thunder_core' ? 0.35 : 0;
     this.overdrivePhantomSplitThisTurn = isOd && this.starterCore === 'phantom_core';
 
-    const baseDamage = Math.max(1, Math.round((1 + stats.baseDamageBonus) * stats.damageMultiplier));
+    const baseDamage = Math.max(
+      1,
+      (1 + stats.baseDamageBonus) * stats.damageMultiplier * metaBonuses.damageMult,
+    );
     const primaryDamage = isOd
-      ? Math.max(baseDamage + 1, Math.round(baseDamage * stats.overdriveDamageMult))
+      ? Math.max(baseDamage + 1, baseDamage * stats.overdriveDamageMult)
       : baseDamage;
-    const primaryHue = isOd ? 45 : 185;
+    const primaryHue = isOd ? 45 : metaBonuses.heroHue;
+    const sideHue = isOd ? 45 : metaBonuses.heroHue === 338 ? 185 : 320;
     const baseAngle = this.aimPreview.angle;
     const ballSpeed = BASE_BALL_SPEED * stats.speedMultiplier;
     const extraOdPierce = isOd && this.starterCore === 'phantom_core' ? 2 : 0;
@@ -510,7 +615,7 @@ export class GameEngine {
         isOverdrive: isOd,
         damage: primaryDamage,
         speed: ballSpeed,
-        hue: isOd ? 45 : 320,
+        hue: sideHue,
         pierceLeft: stats.pierceCount + extraOdPierce,
       });
     }
@@ -667,15 +772,17 @@ export class GameEngine {
     }
 
     const stats = computePerkStats(this.perks);
+    const metaBonuses = this.getMetaBonuses();
     this.overdriveCharge = 0;
 
-    // Rebalanced Overdrive scales meaningfully with wave + ball count + perks
+    // Rebalanced Overdrive scales meaningfully with wave + ball count + perks + meta
     const baseWaveDmg = Math.max(
       10,
       Math.round(
         (10 + this.wave * 3.0 + this.totalBalls * 0.85) *
           stats.overdriveDamageMult *
-          stats.damageMultiplier,
+          stats.damageMultiplier *
+          metaBonuses.damageMult,
       ),
     );
     const isFusionUlt = this.starterCore === 'fusion_core';
@@ -729,7 +836,7 @@ export class GameEngine {
           ball.isOverdrive = true;
           ball.damage = Math.max(
             ball.damage + 1,
-            Math.round(ball.damage * stats.overdriveDamageMult),
+            ball.damage * stats.overdriveDamageMult,
           );
           if (isPhantomUlt) ball.pierceLeft += 2;
           ball.hue = 45;
@@ -741,7 +848,7 @@ export class GameEngine {
           queued.isOverdrive = true;
           queued.damage = Math.max(
             queued.damage + 1,
-            Math.round(queued.damage * stats.overdriveDamageMult),
+            queued.damage * stats.overdriveDamageMult,
           );
           if (isPhantomUlt) queued.pierceLeft += 2;
           queued.hue = 45;
@@ -804,6 +911,7 @@ export class GameEngine {
 
   getSnapshot(): GameSnapshot {
     const stage = getStageInfo(this.wave);
+    const metaBonuses = this.getMetaBonuses();
     const activeModeBest =
       this.mode === 'roguelite' ? this.bestRogueliteScore : this.bestZenScore;
 
@@ -853,6 +961,10 @@ export class GameEngine {
       endlessAbyss: this.endlessAbyss,
       runDurationSec: Math.round(this.runDurationSec),
       topPerksSummary: summarizeTopPerks(this.perks, 3),
+      heroId: this.meta.selectedHero,
+      heroInkHue: metaBonuses.heroHue,
+      inkCoins: this.meta.inkCoins,
+      lastRunCoinsEarned: this.lastRunCoinsEarned,
     };
   }
 
@@ -1321,9 +1433,13 @@ export class GameEngine {
       }
     }
 
-    const totalCritChance = Math.min(0.95, stats.critChance + this.overdriveCritBonusThisTurn);
+    const metaBonuses = this.getMetaBonuses();
+    const totalCritChance = Math.min(
+      0.95,
+      stats.critChance + metaBonuses.bonusCritChance + this.overdriveCritBonusThisTurn,
+    );
     const isCrit = totalCritChance > 0 && Math.random() < totalCritChance;
-    const damage = ball.damage * (isCrit ? 2 : 1);
+    const damage = this.computeDamage(ball.damage, isCrit, metaBonuses.bonusCritMult);
     const center = tileCenter(tile);
 
     const destroyed = this.board.damageTile(
@@ -1369,8 +1485,8 @@ export class GameEngine {
           applyCryo: stats.hasCryoLock,
           tacticalBreacher: stats.hasTacticalBreacher,
         });
-        if (stats.hasStormMatrix && !this.suppressingOverdriveCharge) {
-          this.overdriveCharge = Math.min(100, this.overdriveCharge + 2.5);
+        if (stats.hasStormMatrix) {
+          this.chargeOverdrive(2.5);
         }
         this.emit({
           type: 'lightning_arc',
@@ -1458,7 +1574,7 @@ export class GameEngine {
       }
       this.board.damageTile(
         nearest,
-        Math.max(1, ball.damage),
+        this.computeDamage(ball.damage, false),
         this.handleBoardEvent,
         false,
         {
@@ -1573,10 +1689,52 @@ export class GameEngine {
     }
   }
 
+  private computeDamage(baseAmount: number, isCrit: boolean, bonusCritMult = 0): number {
+    const critMult = isCrit ? 2 + bonusCritMult : 1;
+    const exact = baseAmount * critMult + this.damageRemainder;
+    const applied = Math.max(1, Math.floor(exact));
+    this.damageRemainder = exact - applied;
+    return applied;
+  }
+
+  private chargeOverdrive(
+    baseAmount: number,
+    stats?: ReturnType<typeof computePerkStats>,
+  ): void {
+    if (this.suppressingOverdriveCharge || baseAmount <= 0) {
+      return;
+    }
+    const metaBonuses = this.getMetaBonuses();
+    const gainMult = stats ? stats.overdriveGainMult : 1;
+    this.overdriveCharge = Math.min(
+      100,
+      this.overdriveCharge + baseAmount * gainMult * metaBonuses.overdriveChargeMult,
+    );
+  }
+
+  private awardRunInkCoins(): void {
+    if (this.runCoinsAwarded) {
+      return;
+    }
+    const metaBonuses = this.getMetaBonuses();
+    const earned = calculateRunInkCoins(
+      this.wave,
+      this.score,
+      this.crisisTier,
+      this.victoryAchieved,
+      metaBonuses.coinMult,
+    );
+    this.lastRunCoinsEarned = earned;
+    this.meta.inkCoins += earned;
+    this.runCoinsAwarded = true;
+    saveMetaState(this.meta);
+  }
+
   private triggerGameOver(): void {
     this.phase = 'GAME_OVER';
     this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
     this.saveBestScore();
+    this.awardRunInkCoins();
     this.emit({
       type: 'game_over',
       score: this.score,
@@ -1697,7 +1855,7 @@ export class GameEngine {
     }
 
     if (stats.autoOverdrivePerTurn > 0) {
-      this.overdriveCharge = Math.min(100, this.overdriveCharge + stats.autoOverdrivePerTurn);
+      this.chargeOverdrive(stats.autoOverdrivePerTurn);
     }
 
     // While Boss is still alive on its Boss wave, stay on that Boss encounter turn
@@ -1725,6 +1883,14 @@ export class GameEngine {
 
     if (wasBossTurn && !bossStillAlive && clearedWave === 15 && !this.endlessAbyss) {
       this.victoryAchieved = true;
+      const metaBonuses = this.getMetaBonuses();
+      this.lastRunCoinsEarned = calculateRunInkCoins(
+        this.wave,
+        this.score,
+        this.crisisTier,
+        true,
+        metaBonuses.coinMult,
+      );
       const nextTier = Math.min(5, this.crisisTier + 1);
       if (nextTier > this.unlockedTier) {
         this.unlockedTier = nextTier;
@@ -1761,12 +1927,7 @@ export class GameEngine {
 
     if (ev.type === 'brick_hit') {
       this.addScore(ev.damage);
-      if (!this.suppressingOverdriveCharge) {
-        this.overdriveCharge = Math.min(
-          100,
-          this.overdriveCharge + 1.45 * stats.overdriveGainMult,
-        );
-      }
+      this.chargeOverdrive(1.45, stats);
       if (ev.crit || ev.damage >= 2 || this.combo % 3 === 1) {
         const label = ev.crit ? `⚡-${ev.damage}` : `-${ev.damage}`;
         this.spawnFloatingText(
@@ -1779,15 +1940,10 @@ export class GameEngine {
       }
     } else if (ev.type === 'brick_destroy') {
       this.addScore(10 + this.wave * 5);
-      if (!this.suppressingOverdriveCharge) {
-        this.overdriveCharge = Math.min(
-          100,
-          this.overdriveCharge + 3.8 * stats.overdriveGainMult,
-        );
-      }
+      this.chargeOverdrive(3.8, stats);
     } else if (ev.type === 'shield_break') {
-      if (stats.hasTacticalBreacher && ev.fullBreak && !this.suppressingOverdriveCharge) {
-        this.overdriveCharge = Math.min(100, this.overdriveCharge + 15);
+      if (stats.hasTacticalBreacher && ev.fullBreak) {
+        this.chargeOverdrive(15);
       }
       this.spawnFloatingText(
         ev.x,
@@ -1802,12 +1958,7 @@ export class GameEngine {
     } else if (ev.type === 'boss_phase') {
       this.spawnFloatingText(ev.x, ev.y - 26, `⚠️ ${ev.name} 狂化!`, 350, 1.35);
     } else if (ev.type === 'bomb_explode') {
-      if (!this.suppressingOverdriveCharge) {
-        this.overdriveCharge = Math.min(
-          100,
-          this.overdriveCharge + 5 * stats.overdriveGainMult,
-        );
-      }
+      this.chargeOverdrive(5, stats);
     } else if (ev.type === 'zen_shield') {
       this.spawnFloatingText(
         BOARD_WIDTH / 2,

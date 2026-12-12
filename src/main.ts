@@ -2,9 +2,11 @@ import './ui/styles.css';
 import {
   LAUNCH_Y,
   type BossEventId,
+  type EquipId,
   type GameEvent,
   type GameMode,
   type GameSnapshot,
+  type HeroId,
   type PerkId,
   type StarterCoreId,
 } from './game/types';
@@ -227,6 +229,47 @@ const hud = new GameHUD(hudRoot, {
     lastTutorialCheckKey = '';
   },
   hasSeenTutorial: (id) => tutorialTracker.hasSeen(id),
+  getMetaState: () => engine.getMetaState(),
+  onSelectHero: (id: HeroId) => {
+    activeSynth.unlock();
+    const ok = engine.selectHero(id);
+    if (ok) {
+      activeSynth.playUiClick();
+      hud.sync(engine.getSnapshot());
+      hud.refreshMetaIfOpen();
+    }
+    return ok;
+  },
+  onUpgradeHero: (id: HeroId) => {
+    activeSynth.unlock();
+    const ok = engine.unlockOrUpgradeHero(id);
+    if (ok) {
+      activeSynth.playUiClick();
+      hud.sync(engine.getSnapshot());
+      hud.refreshMetaIfOpen();
+    }
+    return ok;
+  },
+  onEquipItem: (id: EquipId) => {
+    activeSynth.unlock();
+    const ok = engine.equipItem(id);
+    if (ok) {
+      activeSynth.playUiClick();
+      hud.sync(engine.getSnapshot());
+      hud.refreshMetaIfOpen();
+    }
+    return ok;
+  },
+  onUpgradeEquip: (id: EquipId) => {
+    activeSynth.unlock();
+    const ok = engine.unlockOrUpgradeEquip(id);
+    if (ok) {
+      activeSynth.playUiClick();
+      hud.sync(engine.getSnapshot());
+      hud.refreshMetaIfOpen();
+    }
+    return ok;
+  },
 });
 
 hudRef = hud;
@@ -344,6 +387,11 @@ window.addEventListener('keydown', (ev: KeyboardEvent) => {
   const phase = snap.phase;
 
   if (ev.code === 'Escape') {
+    if (hud.isOverlayOpen() && (phase === 'MENU' || phase === 'GAME_OVER')) {
+      ev.preventDefault();
+      hud.closeTopOverlay();
+      return;
+    }
     if (phase === 'AIMING' || phase === 'FIRING') {
       ev.preventDefault();
       activePointerId = null;

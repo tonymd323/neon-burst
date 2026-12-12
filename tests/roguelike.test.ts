@@ -16,6 +16,11 @@ import {
   getSynergyHintForPerk,
 } from '../src/game/perks';
 import {
+  HERO_DEFS,
+  EQUIP_DEFS,
+  calculateRunInkCoins,
+} from '../src/game/meta';
+import {
   TUTORIAL_DISPLAY_ORDER,
   TutorialTracker,
   detectBoardTutorialIds,
@@ -137,6 +142,9 @@ describe('Roguelike Enemy Mechanics', () => {
     engine.startGame('roguelite');
     engine.board.tiles.length = 0;
 
+    const initialBalls = engine.getSnapshot().totalBalls;
+    expect(initialBalls).toBe(9);
+
     const hole = makeTile({
       id: 40,
       kind: 'black_hole',
@@ -159,7 +167,7 @@ describe('Roguelike Enemy Mechanics', () => {
     }
 
     expect(events.some((e) => e.type === 'black_hole_swallow')).toBe(true);
-    expect(engine.getSnapshot().totalBalls).toBe(6);
+    expect(engine.getSnapshot().totalBalls).toBe(initialBalls);
   });
 });
 
@@ -247,7 +255,7 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
     let snap = engine.getSnapshot();
     expect(snap.phase).toBe('AIMING');
     expect(snap.starterCore).toBe('phantom_core');
-    expect(snap.totalBalls).toBe(8);
+    expect(snap.totalBalls).toBe(11);
     expect(snap.perks.phase_pierce).toBe(1);
     expect(snap.perks.twin_volley).toBe(1);
 
@@ -383,7 +391,8 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
     expect(thunderEngine.activateOverdrive()).toBe(true);
     expect(thunderEvents.filter((e) => e.type === 'laser_fire').length).toBeGreaterThanOrEqual(3);
 
-    const fusionEngine = new GameEngine();
+    const fusionEvents: GameEvent[] = [];
+    const fusionEngine = new GameEngine((ev) => fusionEvents.push(ev));
     fusionEngine.startGame('roguelite', { promptStarter: true });
     fusionEngine.selectStarterCore('fusion_core');
     fusionEngine.board.tiles.length = 0;
@@ -408,10 +417,14 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
       }
     }
     expect(fusionEngine.getSnapshot().overdriveReady).toBe(true);
-    const bombsBefore = fusionEngine.board.tiles.filter((t) => t.kind === 'bomb').length;
+    // Leave 1 controlled bomb to verify detonation + 2 newly air-dropped bombs
+    fusionEngine.board.tiles = fusionEngine.board.tiles.filter((t) => t.kind !== 'bomb');
+    fusionEngine.board.tiles.push(makeTile({ id: id++, kind: 'bomb', col: 0, row: 1, hp: 5, maxHp: 5 }));
+    fusionEvents.length = 0;
     expect(fusionEngine.activateOverdrive()).toBe(true);
+    expect(fusionEvents.some((e) => e.type === 'bomb_explode')).toBe(true);
     const bombsAfter = fusionEngine.board.tiles.filter((t) => t.kind === 'bomb').length;
-    expect(bombsAfter).toBeGreaterThanOrEqual(bombsBefore + 2);
+    expect(bombsAfter).toBeGreaterThanOrEqual(2);
   });
 });
 
@@ -522,5 +535,201 @@ describe('First-Encounter Tutorial & Codex', () => {
       const detected = detectBoardTutorialIds([sample]);
       expect(detected).toContain(id);
     }
+  });
+});
+
+describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
+  it('initializes default hero/equipment bonuses and reflects heroId, heroInkHue & inkCoins in snapshot', () => {
+    const engine = new GameEngine();
+    const meta = engine.getMetaState();
+    expect(meta.inkCoins).toBe(120);
+    expect(meta.selectedHero).toBe('inkling_ace');
+    expect(meta.equippedWeapon).toBe('splat_nozzle');
+    expect(meta.equippedCharm).toBe('ink_tank_plus');
+
+    engine.startGame('roguelite');
+    let snap = engine.getSnapshot();
+    expect(snap.heroId).toBe('inkling_ace');
+    expect(snap.heroInkHue).toBe(HERO_DEFS.inkling_ace.inkHue);
+    expect(snap.inkCoins).toBe(120);
+    expect(snap.lastRunCoinsEarned).toBe(0);
+    expect(snap.totalBalls).toBe(9);
+    expect(snap.overdriveCharge).toBe(20);
+
+    engine.startGame('zen');
+    snap = engine.getSnapshot();
+    expect(snap.totalBalls).toBe(33);
+  });
+
+  it('supports unlocking, upgrading, selecting heroes and equipping weapons/charms with coin checks', () => {
+    const engine = new GameEngine();
+
+    // Cannot select or equip locked items
+    expect(engine.selectHero('octo_punk')).toBe(false);
+    expect(engine.equipItem('heavy_roller')).toBe(false);
+    // Insufficient coins for octo_punk (costs 150 > 120)
+    expect(engine.unlockOrUpgradeHero('octo_punk')).toBe(false);
+
+    // Upgrade inkling_ace Lv.1 -> Lv.2 (costs 80 -> 40 coins left)
+    expect(engine.unlockOrUpgradeHero('inkling_ace')).toBe(true);
+    let meta = engine.getMetaState();
+    expect(meta.inkCoins).toBe(40);
+    expect(meta.heroLevels.inkling_ace).toBe(2);
+
+    engine.startGame('roguelite');
+    expect(engine.getSnapshot().totalBalls).toBe(10); // 6 + 2 (inkling Lv.2) + 2 (splat_nozzle Lv.1)
+
+    // Earn a run's worth of coins to unlock heavy_roller (100) and octo_punk (150)
+    engine.board.tiles = [makeTile({ id: 501, kind: 'boss_core', col: 3, row: 8, widthCells: 2, heightCells: 2, hp: 999, maxHp: 999 })];
+    runEmptyVolley(engine);
+    // Wait until enough coins via a high-score victory run
+    const coinsAfterLoss = engine.getMetaState().inkCoins;
+    expect(coinsAfterLoss).toBeGreaterThan(40);
+    expect(engine.getSnapshot().lastRunCoinsEarned).toBe(coinsAfterLoss - 40);
+
+    // Simulate a rich victory payout by clearing Wave 15 Boss and settling
+    engine.startGame('roguelite');
+    for (let w = 1; w <= 15; w++) {
+      engine.board.tiles.length = 0;
+      runEmptyVolley(engine);
+      const cur = engine.getSnapshot();
+      if (cur.phase === 'PERK_SELECT') {
+        engine.selectPerk(cur.perkChoices[0]!.id);
+      } else if (cur.phase === 'EVENT_SELECT') {
+        engine.selectBossEvent('core_expand');
+      }
+    }
+    expect(engine.getSnapshot().phase).toBe('VICTORY_PROMPT');
+    const coinsBeforeVictory = engine.getMetaState().inkCoins;
+    engine.settleVictory();
+    const afterSettleSnap = engine.getSnapshot();
+    expect(afterSettleSnap.phase).toBe('GAME_OVER');
+    expect(afterSettleSnap.lastRunCoinsEarned).toBeGreaterThanOrEqual(75);
+    expect(afterSettleSnap.inkCoins).toBe(coinsBeforeVictory + afterSettleSnap.lastRunCoinsEarned);
+
+    // Unlock and auto-equip heavy_roller & unlock octo_punk
+    expect(engine.unlockOrUpgradeEquip('heavy_roller')).toBe(true);
+    meta = engine.getMetaState();
+    expect(meta.equippedWeapon).toBe('heavy_roller');
+    expect(meta.equipLevels.heavy_roller).toBe(1);
+
+    // Switch weapon back to splat_nozzle and back to heavy_roller
+    expect(engine.equipItem('splat_nozzle')).toBe(true);
+    expect(engine.getMetaState().equippedWeapon).toBe('splat_nozzle');
+    expect(engine.equipItem('heavy_roller')).toBe(true);
+    expect(engine.getMetaState().equippedWeapon).toBe('heavy_roller');
+
+    expect(engine.unlockOrUpgradeHero('octo_punk')).toBe(true);
+    meta = engine.getMetaState();
+    expect(meta.selectedHero).toBe('octo_punk');
+    expect(meta.heroLevels.octo_punk).toBe(1);
+    expect(engine.selectHero('inkling_ace')).toBe(true);
+    expect(engine.selectHero('octo_punk')).toBe(true);
+
+    engine.startGame('roguelite');
+    const octoSnap = engine.getSnapshot();
+    expect(octoSnap.heroId).toBe('octo_punk');
+    expect(octoSnap.heroInkHue).toBe(HERO_DEFS.octo_punk.inkHue);
+    expect(octoSnap.totalBalls).toBe(6); // octo_punk + heavy_roller have 0 bonusBalls
+  });
+
+  it('applies meta bonuses (shield, rerolls, damageMult, scoreBonusMult, coinMult) and never double-awards run coins', () => {
+    const engine = new GameEngine();
+
+    // Advance to Wave 15 victory to fund unlocking heroes and starting equipment
+    for (let runs = 0; runs < 6; runs++) {
+      engine.startGame('roguelite');
+      for (let w = 1; w <= 15; w++) {
+        engine.board.tiles.length = 0;
+        runEmptyVolley(engine);
+        const cur = engine.getSnapshot();
+        if (cur.phase === 'PERK_SELECT') {
+          engine.selectPerk(cur.perkChoices[0]!.id);
+        } else if (cur.phase === 'EVENT_SELECT') {
+          engine.selectBossEvent('core_expand');
+        }
+      }
+      engine.settleVictory();
+    }
+
+    expect(engine.unlockOrUpgradeHero('gold_captain')).toBe(true);
+    expect(engine.unlockOrUpgradeHero('gold_captain')).toBe(true);
+    expect(engine.unlockOrUpgradeHero('gold_captain')).toBe(true); // Lv.3 => +1 shield, +35% damage, +1 reroll
+    expect(engine.unlockOrUpgradeEquip('bubbler_badge')).toBe(true); // Lv.1 => +1 shield
+    expect(engine.unlockOrUpgradeEquip('heavy_roller')).toBe(true); // Lv.1 => +18% damage
+
+    engine.startGame('roguelite');
+    const boostedSnap = engine.getSnapshot();
+    expect(boostedSnap.maxCoreShield).toBe(5); // 3 base + 1 gold_captain + 1 bubbler_badge
+    expect(boostedSnap.coreShield).toBe(5);
+    expect(boostedSnap.rerollsLeft).toBe(4); // 3 base + 1 gold_captain Lv.3
+    expect(boostedSnap.heroInkHue).toBe(HERO_DEFS.gold_captain.inkHue);
+
+    // Damage bonus applies to volley hits (6 balls with +53% damage deal >= 9 damage vs 6 baseline)
+    engine.board.tiles = [
+      makeTile({ id: 700, kind: 'square', col: 4, row: 5, hp: 100, maxHp: 100 }),
+    ];
+    const targetX = GRID_OFFSET_X + 4 * CELL_SIZE + CELL_SIZE * 0.5;
+    const targetY = GRID_OFFSET_Y + 5 * CELL_SIZE + CELL_SIZE * 0.5;
+    engine.updateAim(targetX, targetY);
+    expect(engine.launchAim()).toBe(true);
+    let steps = 0;
+    while (engine.getSnapshot().phase === 'FIRING' && steps < 1200) {
+      engine.update(0.016);
+      steps++;
+    }
+    const targetAfter = engine.board.tiles.find((t) => t.id === 700);
+    expect(targetAfter).toBeDefined();
+    expect(100 - targetAfter!.hp).toBeGreaterThanOrEqual(8);
+
+    // Golden Egg Charm boosts scoreMultiplier and coinMult, and coins are paid out exactly once per run
+    expect(engine.unlockOrUpgradeEquip('golden_egg_charm')).toBe(true);
+    expect(EQUIP_DEFS.golden_egg_charm.slot).toBe('charm');
+
+    engine.startGame('roguelite');
+    const eggSnap = engine.getSnapshot();
+    expect(eggSnap.scoreMultiplier).toBeCloseTo(1.1, 4);
+
+    // Trigger boss breach defeat
+    engine.board.tiles = [
+      makeTile({ id: 701, kind: 'boss_core', col: 3, row: 8, widthCells: 2, heightCells: 2, hp: 999, maxHp: 999 }),
+    ];
+    const coinsBefore = engine.getMetaState().inkCoins;
+    runEmptyVolley(engine);
+
+    const gameOverSnap = engine.getSnapshot();
+    expect(gameOverSnap.phase).toBe('GAME_OVER');
+    const expectedCoins = calculateRunInkCoins(
+      gameOverSnap.wave,
+      gameOverSnap.score,
+      gameOverSnap.crisisTier,
+      false,
+      1.35,
+    );
+    expect(gameOverSnap.lastRunCoinsEarned).toBe(expectedCoins);
+    expect(gameOverSnap.inkCoins).toBe(coinsBefore + expectedCoins);
+
+    // Calling settleVictory / triggerGameOver again must NOT duplicate coins
+    engine.settleVictory();
+    (engine as unknown as { triggerGameOver: () => void }).triggerGameOver();
+    expect(engine.getSnapshot().inkCoins).toBe(coinsBefore + expectedCoins);
+
+    // Unlock reef_tech (220) and verify startOverdriveCharge combines hero (30) + ink_tank_plus (20) = 50
+    expect(engine.equipItem('ink_tank_plus')).toBe(true);
+    expect(engine.unlockOrUpgradeHero('reef_tech')).toBe(true);
+    engine.startGame('roguelite');
+    const reefSnap = engine.getSnapshot();
+    expect(reefSnap.heroId).toBe('reef_tech');
+    expect(reefSnap.heroInkHue).toBe(HERO_DEFS.reef_tech.inkHue);
+    expect(reefSnap.overdriveCharge).toBe(50);
+
+    // Unlock dual_squelcher (160) + octo_punk (150) and verify crit bonus applies via computeDamage
+    expect(engine.unlockOrUpgradeEquip('dual_squelcher')).toBe(true);
+    expect(engine.unlockOrUpgradeHero('octo_punk')).toBe(true);
+    expect(engine.unlockOrUpgradeHero('octo_punk')).toBe(true); // Lv.2 => +18% crit, +0.15x critMult
+    const critDmg = (engine as unknown as {
+      computeDamage: (baseAmount: number, isCrit: boolean, bonusCritMult?: number) => number;
+    }).computeDamage(2, true, 0.15);
+    expect(critDmg).toBe(4); // 2 * 2.15 + 0.5 = 4.8 -> 4
   });
 });

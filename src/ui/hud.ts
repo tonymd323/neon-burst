@@ -7,12 +7,27 @@ import {
   SYNERGY_LIST,
   getSynergyHintForPerk,
 } from '../game/perks';
+import {
+  EQUIP_DEFS,
+  EQUIP_LIST,
+  EQUIP_MAX_LEVEL,
+  HERO_DEFS,
+  HERO_LIST,
+  HERO_MAX_LEVEL,
+  calculateRunInkCoins,
+  computeMetaBonuses,
+  getEquipActionCost,
+  getHeroActionCost,
+} from '../game/meta';
 import type {
   BossEventId,
   DefeatReason,
+  EquipId,
   GameMode,
   GamePhase,
   GameSnapshot,
+  HeroId,
+  MetaState,
   PerkDef,
   PerkId,
   PerkRarity,
@@ -24,7 +39,7 @@ import {
   type TutorialItemDef,
   type TutorialItemId,
 } from '../game/tutorial';
-import { renderTutorialThumbnail } from '../render/tileArt';
+import { renderHeroPortrait, renderTutorialThumbnail } from '../render/tileArt';
 import type { AccountUser, LeaderboardResponse } from '../net/api';
 
 export interface HudCallbacks {
@@ -49,6 +64,11 @@ export interface HudCallbacks {
   onDismissTutorial: (ids: TutorialItemId[]) => void;
   onResetTutorials: () => void;
   hasSeenTutorial: (id: TutorialItemId) => boolean;
+  getMetaState: () => MetaState;
+  onSelectHero: (id: HeroId) => boolean;
+  onUpgradeHero: (id: HeroId) => boolean;
+  onEquipItem: (id: EquipId) => boolean;
+  onUpgradeEquip: (id: EquipId) => boolean;
 }
 
 interface ChoiceSlotRefs {
@@ -144,12 +164,29 @@ export class GameHUD {
   // Menu
   private readonly menuModal: HTMLDivElement;
   private readonly accountBtn: HTMLButtonElement;
+  private readonly menuCoinBadge: HTMLButtonElement;
   private readonly openRankBtn: HTMLButtonElement;
   private readonly menuBestBadge: HTMLDivElement;
+  private readonly stageCard: HTMLDivElement;
+  private readonly stageHeroCanvas: HTMLCanvasElement;
+  private readonly stageHeroName: HTMLSpanElement;
+  private readonly stageHeroLvl: HTMLSpanElement;
+  private readonly stageGearRow: HTMLDivElement;
+  private readonly stageBonusEl: HTMLDivElement;
   private readonly tierButtons: HTMLButtonElement[] = [];
   private readonly tierFeedback: HTMLDivElement;
   private selectedCrisisTier = 1;
   private unlockedTier = 1;
+
+  // Meta Progression Armory Modal
+  private readonly metaModal: HTMLDivElement;
+  private readonly metaCoinValue: HTMLSpanElement;
+  private readonly metaTabHeroes: HTMLButtonElement;
+  private readonly metaTabEquip: HTMLButtonElement;
+  private readonly metaBody: HTMLDivElement;
+  private readonly metaBonusBar: HTMLDivElement;
+  private activeMetaTab: 'heroes' | 'equip' = 'heroes';
+  private metaHeroCanvases: Array<{ canvas: HTMLCanvasElement; id: HeroId; locked: boolean }> = [];
 
   // Starter, Perk, Event, Victory, Game Over Modals
   private readonly starterModal: HTMLDivElement;
@@ -188,6 +225,7 @@ export class GameHUD {
   private readonly victoryTitle: HTMLElement;
   private readonly victorySubtitle: HTMLElement;
   private readonly victoryScoreValue: HTMLElement;
+  private readonly victoryCoinBadge: HTMLDivElement;
 
   private readonly gameOverModal: HTMLDivElement;
   private readonly gameOverPanel: HTMLDivElement;
@@ -198,6 +236,7 @@ export class GameHUD {
   private readonly overScoreValue: HTMLElement;
   private readonly overBestValue: HTMLElement;
   private readonly overMaxComboValue: HTMLElement;
+  private readonly overCoinBadge: HTMLDivElement;
   private readonly cloudRankText: HTMLSpanElement;
   private readonly cloudLoginBtn: HTMLButtonElement;
 
@@ -251,6 +290,8 @@ export class GameHUD {
   private prevVictoryFlag: boolean | null = null;
   private prevDefeatReason: DefeatReason | undefined = undefined;
   private prevMenuBestKey = '';
+  private prevMenuMetaKey = '';
+  private prevRunCoins = -1;
   private prevSynergyKey = '';
   private prevRerollsLeft = -1;
   private prevStarterCore: StarterCoreId | null | undefined = undefined;
@@ -357,10 +398,20 @@ export class GameHUD {
 
     this.bottomWrap.append(this.firingControls, this.overdriveBtn);
 
-    // 4. Start Menu Modal
+    // 4. Start Menu Modal (Splatoon Graffiti Hero Stage)
     this.menuModal = el('div', 'modal-overlay menu-modal');
     this.menuModal.setAttribute('aria-hidden', 'true');
-    const menuCard = el('div', 'modal-card');
+
+    const inkBg = el('div', 'menu-ink-bg');
+    inkBg.append(
+      el('span', 'ink-splat is-lime'),
+      el('span', 'ink-splat is-magenta'),
+      el('span', 'ink-splat is-cyan'),
+      el('span', 'ink-splat is-gold'),
+    );
+    this.menuModal.append(inkBg);
+
+    const menuCard = el('div', 'modal-card menu-stage-wrap');
 
     const menuTopBar = el('div', 'menu-top-bar');
     this.accountBtn = el('button', 'menu-top-btn', '👤 游客 · 登录上榜');
@@ -370,22 +421,59 @@ export class GameHUD {
       this.callbacks.onOpenAuth();
     });
 
-    this.openRankBtn = el('button', 'menu-top-btn is-rank', '🏆 全球排行榜');
+    this.menuCoinBadge = el('button', 'menu-top-btn is-coins', '🪙 120');
+    this.menuCoinBadge.type = 'button';
+    this.menuCoinBadge.setAttribute('aria-label', '打开英雄与装备养成');
+    this.menuCoinBadge.addEventListener('click', () => {
+      this.menuCoinBadge.blur();
+      this.openMetaModal('heroes');
+    });
+
+    this.openRankBtn = el('button', 'menu-top-btn is-rank', '🏆 排行榜');
     this.openRankBtn.type = 'button';
     this.openRankBtn.addEventListener('click', () => {
       this.openRankBtn.blur();
       this.callbacks.onOpenLeaderboard('roguelite');
     });
-    menuTopBar.append(this.accountBtn, this.openRankBtn);
+    menuTopBar.append(this.accountBtn, this.menuCoinBadge, this.openRankBtn);
 
     const menuHeader = el('div', 'menu-header');
     menuHeader.append(
-      el('div', 'menu-kicker', 'NEON BURST · 百球狂潮'),
       el('h1', 'menu-title', '《霓虹爆裂》'),
-      el('p', 'menu-subtitle', '百球连锁粉碎 · 肉鸽构筑解压'),
+      el('div', 'menu-graffiti-banner', '百球连锁粉碎 · 涂地肉鸽狂潮'),
     );
     this.menuBestBadge = el('div', 'menu-best-badge is-hidden', '🏆 历史最高 0');
     menuHeader.append(this.menuBestBadge);
+
+    // Hero Stage Card
+    this.stageCard = el('div', 'hero-stage-card');
+    const stagePortraitWrap = el('div', 'hero-stage-portrait-wrap');
+    this.stageHeroCanvas = document.createElement('canvas');
+    this.stageHeroCanvas.className = 'hero-stage-canvas';
+    this.stageHeroCanvas.width = 72;
+    this.stageHeroCanvas.height = 72;
+    stagePortraitWrap.append(this.stageHeroCanvas);
+
+    const stageInfo = el('div', 'hero-stage-info');
+    const stageTopRow = el('div', 'hero-stage-top');
+    this.stageHeroName = el('span', 'hero-stage-name', '小鱿阿墨 · 涂地新星');
+    this.stageHeroLvl = el('span', 'hero-stage-lvl', 'Lv.1');
+    stageTopRow.append(this.stageHeroName, this.stageHeroLvl);
+
+    this.stageGearRow = el('div', 'hero-gear-stickers');
+
+    const stageFootRow = el('div', 'hero-stage-foot');
+    this.stageBonusEl = el('div', 'hero-stage-bonus', '初始球 +3 · 充能 +18%');
+    const armoryBtn = el('button', 'hero-armory-btn', '🧬 英雄与装备');
+    armoryBtn.type = 'button';
+    armoryBtn.addEventListener('click', () => {
+      armoryBtn.blur();
+      this.openMetaModal('heroes');
+    });
+    stageFootRow.append(this.stageBonusEl, armoryBtn);
+
+    stageInfo.append(stageTopRow, this.stageGearRow, stageFootRow);
+    this.stageCard.append(stagePortraitWrap, stageInfo);
 
     // Crisis Tier selector strip
     const tierStrip = el('div', 'tier-strip');
@@ -421,21 +509,21 @@ export class GameHUD {
     const rogueliteCard = this.createModeCard(
       'roguelite',
       'is-roguelite',
-      '🔥 霓虹肉鸽 (Roguelite)',
-      '阶梯挑战',
-      '初始核心3选1 · 3点防线护盾 · 15波首领冲关',
+      '🔥 涂地肉鸽挑战',
+      '阶梯闯关',
+      '初始流派3选1 · 护盾防线 · 15波首领激战',
     );
     const zenCard = this.createModeCard(
       'zen',
       'is-zen',
-      '🫧 禅意无尽 (Zen 解压)',
-      '纯享放松',
-      '开局30球爽快扫荡 · 触底免费脉冲护盾清屏',
+      '🫧 禅意泼墨解压',
+      '爽快涂地',
+      '开局30+球狂暴清屏 · 触底免费脉冲护盾救援',
     );
     modeList.append(rogueliteCard, zenCard);
 
     const menuHint = el('div', 'menu-hint', '按住拖动瞄准，松手百球倾泻');
-    menuCard.append(menuTopBar, menuHeader, tierStrip, modeList, menuHint);
+    menuCard.append(menuTopBar, menuHeader, this.stageCard, tierStrip, modeList, menuHint);
     this.menuModal.append(menuCard);
 
     // 5. Starter Core Select Modal
@@ -614,6 +702,7 @@ export class GameHUD {
     vScoreBox.style.alignItems = 'center';
     this.victoryScoreValue = el('strong', 'summary-value', '0');
     vScoreBox.append(el('span', 'summary-label', '当前得分 (15波征服)'), this.victoryScoreValue);
+    this.victoryCoinBadge = el('div', 'coin-reward-badge', '🪙 结算预计可得 +0 喷墨币');
     const vActions = el('div', 'gameover-actions');
     const endlessBtn = el('button', 'action-btn is-primary', '🔥 闯入无尽深渊');
     endlessBtn.type = 'button';
@@ -628,7 +717,7 @@ export class GameHUD {
       this.callbacks.onSettleVictory();
     });
     vActions.append(endlessBtn, settleBtn);
-    victoryPanel.append(vHead, vScoreBox, vActions);
+    victoryPanel.append(vHead, vScoreBox, this.victoryCoinBadge, vActions);
     victoryWrap.append(victoryPanel);
     this.victoryModal.append(victoryWrap);
 
@@ -650,6 +739,8 @@ export class GameHUD {
     this.overBestValue = this.appendSummaryCell(overGrid, '历史最高', '0', true);
     this.overMaxComboValue = this.appendSummaryCell(overGrid, '最高连击', '×0', false);
 
+    this.overCoinBadge = el('div', 'coin-reward-badge', '🪙 本局获得 +0 喷墨币');
+
     const cloudBar = el('div', 'cloud-rank-bar');
     this.cloudRankText = el('span', undefined, '🌍 登录后可上传战绩冲击全球榜');
     this.cloudLoginBtn = el('button', 'cloud-rank-btn', '登录上榜');
@@ -660,30 +751,38 @@ export class GameHUD {
     });
     cloudBar.append(this.cloudRankText, this.cloudLoginBtn);
 
-    const overActions = el('div', 'gameover-actions');
-    const retryBtn = el('button', 'action-btn is-primary', '再来一局');
+    const overActions = el('div', 'gameover-actions-grid');
+    const retryBtn = el('button', 'action-btn is-primary', '🔥 再来一局');
     retryBtn.type = 'button';
     retryBtn.addEventListener('click', () => {
       retryBtn.blur();
       this.callbacks.onStartMode(this.currentMode, this.selectedCrisisTier);
     });
 
-    const rankOverBtn = el('button', 'action-btn is-secondary', '🏆 榜单');
+    const upgradeHeroBtn = el('button', 'action-btn is-accent', '🧬 强化英雄');
+    upgradeHeroBtn.type = 'button';
+    upgradeHeroBtn.addEventListener('click', () => {
+      upgradeHeroBtn.blur();
+      this.callbacks.onReturnMenu();
+      this.openMetaModal('heroes');
+    });
+
+    const rankOverBtn = el('button', 'action-btn is-secondary', '🏆 全球榜单');
     rankOverBtn.type = 'button';
     rankOverBtn.addEventListener('click', () => {
       rankOverBtn.blur();
       this.callbacks.onOpenLeaderboard(this.currentMode);
     });
 
-    const switchBtn = el('button', 'action-btn is-secondary', '主菜单');
+    const switchBtn = el('button', 'action-btn is-secondary', '🏠 返回主菜单');
     switchBtn.type = 'button';
     switchBtn.addEventListener('click', () => {
       switchBtn.blur();
       this.callbacks.onReturnMenu();
     });
 
-    overActions.append(retryBtn, rankOverBtn, switchBtn);
-    this.gameOverPanel.append(overHeader, overGrid, cloudBar, overActions);
+    overActions.append(retryBtn, upgradeHeroBtn, rankOverBtn, switchBtn);
+    this.gameOverPanel.append(overHeader, overGrid, this.overCoinBadge, cloudBar, overActions);
     overWrap.append(this.gameOverPanel);
     this.gameOverModal.append(overWrap);
 
@@ -786,6 +885,35 @@ export class GameHUD {
     rankPanel.append(rankHead, rankTabs, this.rankListEl, this.rankFooterEl);
     this.rankModal.append(rankPanel);
 
+    // 12. Meta Progression Armory Modal (Heroes & Starting Equipment)
+    this.metaModal = el('div', 'modal-overlay is-top-layer meta-modal');
+    this.metaModal.setAttribute('aria-hidden', 'true');
+    const metaPanel = el('div', 'sheet-panel meta-sheet-panel');
+    const metaHead = el('div', 'sheet-head');
+    metaHead.append(el('h3', 'sheet-title', '🧬 英雄与装备'));
+    const metaHeadRight = el('div', 'hud-actions');
+    this.metaCoinValue = el('span', 'meta-wallet-pill', '🪙 120 喷墨币');
+    const metaClose = el('button', 'sheet-close', '✕');
+    metaClose.type = 'button';
+    metaClose.setAttribute('aria-label', '关闭英雄与装备');
+    metaClose.addEventListener('click', () => this.closeOverlay(this.metaModal));
+    metaHeadRight.append(this.metaCoinValue, metaClose);
+    metaHead.append(metaHeadRight);
+
+    const metaTabs = el('div', 'tab-row');
+    this.metaTabHeroes = el('button', 'tab-btn is-active', '🦸 英雄角色');
+    this.metaTabHeroes.type = 'button';
+    this.metaTabEquip = el('button', 'tab-btn', '🎒 初始装备');
+    this.metaTabEquip.type = 'button';
+    this.metaTabHeroes.addEventListener('click', () => this.setMetaTab('heroes'));
+    this.metaTabEquip.addEventListener('click', () => this.setMetaTab('equip'));
+    metaTabs.append(this.metaTabHeroes, this.metaTabEquip);
+
+    this.metaBonusBar = el('div', 'meta-bonus-bar', '');
+    this.metaBody = el('div', 'meta-scroll');
+    metaPanel.append(metaHead, metaTabs, this.metaBonusBar, this.metaBody);
+    this.metaModal.append(metaPanel);
+
     this.root.append(
       this.topBar,
       this.subBar,
@@ -803,9 +931,11 @@ export class GameHUD {
       this.tutorialModal,
       this.authModal,
       this.rankModal,
+      this.metaModal,
     );
 
     this.refreshTierButtons();
+    this.refreshMenuStage();
   }
 
   private buildChoiceModal(
@@ -948,8 +1078,27 @@ export class GameHUD {
       this.tutorialModal.classList.contains('is-open') ||
       this.buildModal.classList.contains('is-open') ||
       this.authModal.classList.contains('is-open') ||
-      this.rankModal.classList.contains('is-open')
+      this.rankModal.classList.contains('is-open') ||
+      this.metaModal.classList.contains('is-open')
     );
+  }
+
+  closeTopOverlay(): boolean {
+    const modals = [
+      this.metaModal,
+      this.authModal,
+      this.rankModal,
+      this.buildModal,
+      this.tutorialModal,
+      this.pauseModal,
+    ];
+    for (const m of modals) {
+      if (m.classList.contains('is-open')) {
+        this.setModalOpen(m, false);
+        return true;
+      }
+    }
+    return false;
   }
 
   isGamePaused(): boolean {
@@ -989,8 +1138,22 @@ export class GameHUD {
     }
   }
 
-  /** Animates live 1:1 Retina canvas previews whenever Tutorial or Codex sheet is visible. */
+  /** Animates live 1:1 Retina canvas previews whenever Menu, Meta Armory, Tutorial, or Codex sheet is visible. */
   tickPreviews(timeSeconds: number): void {
+    if (this.menuModal.classList.contains('is-open')) {
+      const meta = this.callbacks.getMetaState();
+      renderHeroPortrait(this.stageHeroCanvas, meta.selectedHero, timeSeconds, false);
+    }
+    if (
+      this.metaModal.classList.contains('is-open') &&
+      this.activeMetaTab === 'heroes' &&
+      this.metaHeroCanvases.length > 0
+    ) {
+      for (let i = 0; i < this.metaHeroCanvases.length; i++) {
+        const entry = this.metaHeroCanvases[i]!;
+        renderHeroPortrait(entry.canvas, entry.id, timeSeconds, entry.locked);
+      }
+    }
     if (this.tutorialModal.classList.contains('is-open')) {
       for (let i = 0; i < this.tutorialThumbs.length; i++) {
         const t = this.tutorialThumbs[i]!;
@@ -1001,6 +1164,279 @@ export class GameHUD {
       for (let i = 0; i < this.codexThumbs.length; i++) {
         const t = this.codexThumbs[i]!;
         renderTutorialThumbnail(t.canvas, t.id, timeSeconds, t.locked);
+      }
+    }
+  }
+
+  openMetaModal(initialTab: 'heroes' | 'equip' = 'heroes'): void {
+    this.setMetaTab(initialTab);
+    this.setModalOpen(this.metaModal, true);
+  }
+
+  refreshMetaIfOpen(): void {
+    this.refreshMenuStage();
+    if (this.metaModal.classList.contains('is-open')) {
+      this.renderMetaContents();
+    }
+  }
+
+  private setMetaTab(tab: 'heroes' | 'equip'): void {
+    this.activeMetaTab = tab;
+    this.metaTabHeroes.classList.toggle('is-active', tab === 'heroes');
+    this.metaTabEquip.classList.toggle('is-active', tab === 'equip');
+    this.renderMetaContents();
+  }
+
+  private refreshMenuStage(): void {
+    const meta = this.callbacks.getMetaState();
+    const hero = HERO_DEFS[meta.selectedHero] ?? HERO_DEFS.inkling_ace;
+    const hLvl = Math.max(1, meta.heroLevels[hero.id] ?? 1);
+    const weapon = EQUIP_DEFS[meta.equippedWeapon] ?? EQUIP_DEFS.splat_nozzle;
+    const wLvl = Math.max(1, meta.equipLevels[weapon.id] ?? 1);
+    const charm = EQUIP_DEFS[meta.equippedCharm] ?? EQUIP_DEFS.ink_tank_plus;
+    const cLvl = Math.max(1, meta.equipLevels[charm.id] ?? 1);
+    const bonuses = computeMetaBonuses(meta);
+
+    const key = `${hero.id}:${hLvl}:${weapon.id}:${wLvl}:${charm.id}:${cLvl}:${meta.inkCoins}`;
+    if (key === this.prevMenuMetaKey) {
+      return;
+    }
+    this.prevMenuMetaKey = key;
+
+    this.menuCoinBadge.textContent = `🪙 ${formatNumber(meta.inkCoins)}`;
+    this.stageCard.style.setProperty('--hero-accent', hero.accentHex);
+    this.stageHeroName.textContent = `${hero.name} · ${hero.title}`;
+    this.stageHeroLvl.textContent =
+      hLvl >= HERO_MAX_LEVEL ? `Lv.${hLvl} MAX` : `Lv.${hLvl}`;
+
+    this.stageGearRow.innerHTML = '';
+    this.stageGearRow.append(
+      el('span', 'gear-sticker', `${weapon.icon} ${weapon.name} Lv.${wLvl}`),
+      el('span', 'gear-sticker', `${charm.icon} ${charm.name} Lv.${cLvl}`),
+    );
+
+    const bonusParts: string[] = [];
+    if (bonuses.bonusBalls > 0) bonusParts.push(`开局球 +${bonuses.bonusBalls}`);
+    if (bonuses.damageMult > 1) bonusParts.push(`伤害 +${Math.round((bonuses.damageMult - 1) * 100)}%`);
+    if (bonuses.bonusCritChance > 0) bonusParts.push(`暴击 +${Math.round(bonuses.bonusCritChance * 100)}%`);
+    if (bonuses.overdriveChargeMult > 1) bonusParts.push(`充能 +${Math.round((bonuses.overdriveChargeMult - 1) * 100)}%`);
+    if (bonuses.bonusShield > 0) bonusParts.push(`护盾 +${bonuses.bonusShield}`);
+    if (bonuses.coinMult > 1) bonusParts.push(`金币 +${Math.round((bonuses.coinMult - 1) * 100)}%`);
+    this.stageBonusEl.textContent = bonusParts.slice(0, 3).join(' · ') || '整装待发';
+
+    const nowSec = typeof performance !== 'undefined' ? performance.now() * 0.001 : 0;
+    renderHeroPortrait(this.stageHeroCanvas, hero.id, nowSec, false);
+  }
+
+  private renderMetaContents(): void {
+    const meta = this.callbacks.getMetaState();
+    const bonuses = computeMetaBonuses(meta);
+    this.metaCoinValue.textContent = `🪙 ${formatNumber(meta.inkCoins)} 喷墨币`;
+
+    const summaryParts = [
+      `开局球 +${bonuses.bonusBalls}`,
+      `伤害 ${Math.round(bonuses.damageMult * 100)}%`,
+      `暴击 +${Math.round(bonuses.bonusCritChance * 100)}%`,
+      `充能 ${Math.round(bonuses.overdriveChargeMult * 100)}%`,
+      `护盾 +${bonuses.bonusShield}`,
+    ];
+    if (bonuses.coinMult > 1) {
+      summaryParts.push(`金币 ${Math.round(bonuses.coinMult * 100)}%`);
+    }
+    this.metaBonusBar.textContent = `当前出战总加成：${summaryParts.join(' · ')}`;
+
+    this.metaBody.innerHTML = '';
+    this.metaHeroCanvases = [];
+    if (this.activeMetaTab === 'heroes') {
+      this.renderHeroesTab(meta);
+    } else {
+      this.renderEquipTab(meta);
+    }
+  }
+
+  private renderHeroesTab(meta: MetaState): void {
+    const nowSec = typeof performance !== 'undefined' ? performance.now() * 0.001 : 0;
+    for (const hero of HERO_LIST) {
+      const lvl = meta.heroLevels[hero.id] ?? 0;
+      const unlocked = lvl > 0;
+      const selected = meta.selectedHero === hero.id;
+      const cost = getHeroActionCost(meta, hero.id);
+
+      const card = el(
+        'div',
+        `meta-card ${selected ? 'is-selected' : ''} ${!unlocked ? 'is-locked' : ''}`,
+      );
+      card.style.setProperty('--hero-accent', hero.accentHex);
+
+      const portraitWrap = el('div', 'meta-portrait-wrap');
+      const portraitCanvas = document.createElement('canvas');
+      portraitCanvas.className = 'meta-hero-canvas';
+      portraitCanvas.width = 64;
+      portraitCanvas.height = 64;
+      renderHeroPortrait(portraitCanvas, hero.id, nowSec, !unlocked);
+      this.metaHeroCanvases.push({ canvas: portraitCanvas, id: hero.id, locked: !unlocked });
+      const inkDot = el('span', 'meta-ink-dot');
+      inkDot.style.background = hero.accentHex;
+      portraitWrap.append(portraitCanvas, inkDot);
+
+      const info = el('div', 'meta-card-info');
+      const head = el('div', 'meta-card-head');
+      const nameWrap = el('div', 'meta-name-group');
+      nameWrap.append(
+        el('span', 'meta-card-name', hero.name),
+        el('span', 'meta-card-title', hero.title),
+      );
+      const lvlText = !unlocked
+        ? '🔒 未解锁'
+        : lvl >= HERO_MAX_LEVEL
+          ? `👑 Lv.${lvl} MAX`
+          : `Lv.${lvl}/${HERO_MAX_LEVEL}`;
+      const lvlBadge = el('span', `meta-lvl-badge ${!unlocked ? 'is-locked' : ''}`, lvlText);
+      head.append(nameWrap, lvlBadge);
+
+      const passive = el('div', 'meta-card-desc', `${hero.passiveTitle}：${hero.passiveDesc}`);
+
+      const actions = el('div', 'meta-card-actions');
+      const upgradeBtn = el('button', 'meta-action-btn is-upgrade');
+      upgradeBtn.type = 'button';
+      if (cost === null) {
+        upgradeBtn.textContent = '✨ 已满级';
+        upgradeBtn.disabled = true;
+      } else {
+        const canAfford = meta.inkCoins >= cost;
+        upgradeBtn.textContent = !unlocked
+          ? `🔓 解锁 🪙${cost}`
+          : `⬆️ 升级 🪙${cost}`;
+        if (!canAfford) {
+          upgradeBtn.disabled = true;
+          upgradeBtn.classList.add('is-insufficient');
+          upgradeBtn.title = '喷墨币不足';
+        }
+        upgradeBtn.addEventListener('click', () => {
+          upgradeBtn.blur();
+          if (this.callbacks.onUpgradeHero(hero.id)) {
+            this.renderMetaContents();
+            this.refreshMenuStage();
+          }
+        });
+      }
+
+      const selectBtn = el('button', 'meta-action-btn is-select');
+      selectBtn.type = 'button';
+      if (selected) {
+        selectBtn.textContent = '✅ 已出战';
+        selectBtn.classList.add('is-active');
+        selectBtn.disabled = true;
+      } else if (unlocked) {
+        selectBtn.textContent = '出战';
+        selectBtn.addEventListener('click', () => {
+          selectBtn.blur();
+          if (this.callbacks.onSelectHero(hero.id)) {
+            this.renderMetaContents();
+            this.refreshMenuStage();
+          }
+        });
+      } else {
+        selectBtn.textContent = '需先解锁';
+        selectBtn.disabled = true;
+      }
+
+      actions.append(upgradeBtn, selectBtn);
+      info.append(head, passive, actions);
+      card.append(portraitWrap, info);
+      this.metaBody.append(card);
+    }
+  }
+
+  private renderEquipTab(meta: MetaState): void {
+    const groups: Array<{ title: string; items: typeof EQUIP_LIST }> = [
+      {
+        title: '🔫 武器涂装槽（同时装备 1 件）',
+        items: EQUIP_LIST.filter((e) => e.slot === 'weapon'),
+      },
+      {
+        title: '🧪 战术挂件槽（同时装备 1 件）',
+        items: EQUIP_LIST.filter((e) => e.slot === 'charm'),
+      },
+    ];
+
+    for (const group of groups) {
+      const secTitle = el('div', 'meta-group-title', group.title);
+      this.metaBody.append(secTitle);
+
+      for (const eq of group.items) {
+        const lvl = meta.equipLevels[eq.id] ?? 0;
+        const unlocked = lvl > 0;
+        const equipped = meta.equippedWeapon === eq.id || meta.equippedCharm === eq.id;
+        const cost = getEquipActionCost(meta, eq.id);
+
+        const card = el(
+          'div',
+          `meta-card is-equip ${equipped ? 'is-selected' : ''} ${!unlocked ? 'is-locked' : ''}`,
+        );
+        const iconBox = el('div', 'meta-equip-icon', eq.icon);
+        const info = el('div', 'meta-card-info');
+        const head = el('div', 'meta-card-head');
+        const lvlText = !unlocked
+          ? '🔒 未解锁'
+          : lvl >= EQUIP_MAX_LEVEL
+            ? `👑 Lv.${lvl} MAX`
+            : `Lv.${lvl}/${EQUIP_MAX_LEVEL}`;
+        head.append(
+          el('span', 'meta-card-name', eq.name),
+          el('span', `meta-lvl-badge ${!unlocked ? 'is-locked' : ''}`, lvlText),
+        );
+        const desc = el('div', 'meta-card-desc', eq.desc);
+
+        const actions = el('div', 'meta-card-actions');
+        const upgradeBtn = el('button', 'meta-action-btn is-upgrade');
+        upgradeBtn.type = 'button';
+        if (cost === null) {
+          upgradeBtn.textContent = '✨ 已满级';
+          upgradeBtn.disabled = true;
+        } else {
+          const canAfford = meta.inkCoins >= cost;
+          upgradeBtn.textContent = !unlocked
+            ? `🔓 解锁 🪙${cost}`
+            : `⬆️ 升级 🪙${cost}`;
+          if (!canAfford) {
+            upgradeBtn.disabled = true;
+            upgradeBtn.classList.add('is-insufficient');
+            upgradeBtn.title = '喷墨币不足';
+          }
+          upgradeBtn.addEventListener('click', () => {
+            upgradeBtn.blur();
+            if (this.callbacks.onUpgradeEquip(eq.id)) {
+              this.renderMetaContents();
+              this.refreshMenuStage();
+            }
+          });
+        }
+
+        const equipBtn = el('button', 'meta-action-btn is-select');
+        equipBtn.type = 'button';
+        if (equipped) {
+          equipBtn.textContent = '✅ 已装备';
+          equipBtn.classList.add('is-active');
+          equipBtn.disabled = true;
+        } else if (unlocked) {
+          equipBtn.textContent = '穿戴';
+          equipBtn.addEventListener('click', () => {
+            equipBtn.blur();
+            if (this.callbacks.onEquipItem(eq.id)) {
+              this.renderMetaContents();
+              this.refreshMenuStage();
+            }
+          });
+        } else {
+          equipBtn.textContent = '需先解锁';
+          equipBtn.disabled = true;
+        }
+
+        actions.append(upgradeBtn, equipBtn);
+        info.append(head, desc, actions);
+        card.append(iconBox, info);
+        this.metaBody.append(card);
       }
     }
   }
@@ -1386,7 +1822,24 @@ export class GameHUD {
             ? `已解锁「危机 ${romanTier(snapshot.unlockedTier)}」高阶挑战，可携神装继续冲榜`
             : '已征服最高危机 V！可继续闯入无尽深渊刷爆全球纪录';
         this.victoryScoreValue.textContent = formatNumber(snapshot.score);
+        const estCoins = calculateRunInkCoins(
+          snapshot.wave,
+          snapshot.score,
+          snapshot.crisisTier,
+          true,
+          computeMetaBonuses(this.callbacks.getMetaState()).coinMult,
+        );
+        this.victoryCoinBadge.textContent = `🪙 立即结算可得 +${formatNumber(estCoins)} 喷墨币`;
       }
+    }
+
+    if (snapshot.phase === 'MENU') {
+      this.refreshMenuStage();
+    }
+
+    if (snapshot.lastRunCoinsEarned !== this.prevRunCoins || snapshot.phase === 'GAME_OVER') {
+      this.prevRunCoins = snapshot.lastRunCoinsEarned;
+      this.overCoinBadge.textContent = `🪙 本局获得 +${formatNumber(snapshot.lastRunCoinsEarned)} 喷墨币`;
     }
 
     if (snapshot.mode !== this.prevMode) {

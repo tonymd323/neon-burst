@@ -82,6 +82,17 @@ function hash01(seed: number): number {
   return s - Math.floor(s);
 }
 
+function getHeroHue(snapshot: GameSnapshot): number {
+  return Number.isFinite(snapshot.heroInkHue) ? snapshot.heroInkHue : 84;
+}
+
+function getPhantomInkHue(heroHue: number): number {
+  const h = ((heroHue % 360) + 360) % 360;
+  if (h >= 295 || h <= 25) return 174; // Hot pink/red hero -> Turquoise phantoms
+  if (h > 25 && h <= 65) return 272;  // Gold hero -> Violet phantoms
+  return 338;                          // Lime/Turquoise hero -> Hot Squid Pink phantoms
+}
+
 /** Maps any game event hue into vivid high-contrast Splatoon ink colors. */
 function toSplatoonInkHue(rawHue: number, seed: number): number {
   if (!Number.isFinite(rawHue)) {
@@ -126,6 +137,7 @@ export class NeonRenderer {
   private arcSeedCounter = 1;
   private lastWaveSeen = 0;
   private lastScoreSeen = 0;
+  private lastHeroHueSeen = 84;
 
   // Zero-GC pools
   private readonly particles: InkParticle[];
@@ -316,7 +328,7 @@ export class NeonRenderer {
   }
 
   /** Clears the persistent floor ink canvas and seeds fresh opening street-art splats. */
-  resetInkCanvas(): void {
+  resetInkCanvas(heroHue = 84): void {
     const ictx = this.inkCtx;
     if (!ictx) return;
     ictx.save();
@@ -324,9 +336,10 @@ export class NeonRenderer {
     ictx.clearRect(0, 0, BOARD_WIDTH * INK_CANVAS_SCALE, BOARD_HEIGHT * INK_CANVAS_SCALE);
     ictx.restore();
 
-    // Playful opening corner turf splats so Frame 1 already feels 100% Splatoon!
-    drawInkSplat(ictx, 42, LAUNCH_Y - 22, 26, 84, 11, 0.42);
-    drawInkSplat(ictx, BOARD_WIDTH - 46, LAUNCH_Y - 26, 28, 338, 23, 0.42);
+    const phantomHue = getPhantomInkHue(heroHue);
+    // Playful opening corner turf splats showcasing the active hero's ink palette!
+    drawInkSplat(ictx, 42, LAUNCH_Y - 22, 26, heroHue, 11, 0.44);
+    drawInkSplat(ictx, BOARD_WIDTH - 46, LAUNCH_Y - 26, 28, phantomHue, 23, 0.42);
     drawInkSplat(ictx, 34, GRID_OFFSET_Y + 38, 20, 174, 37, 0.32);
     drawInkSplat(ictx, BOARD_WIDTH - 36, GRID_OFFSET_Y + 52, 22, 28, 49, 0.32);
   }
@@ -594,16 +607,18 @@ export class NeonRenderer {
     this.updateVfx(dt);
 
     const snapshot = engine.getSnapshot();
+    const heroHue = getHeroHue(snapshot);
 
-    // Detect fresh run restart to wash the concrete turf court clean!
+    // Detect fresh run restart or hero swap on menu to refresh the turf court!
     if (
       (snapshot.wave === 1 && snapshot.score === 0 && (this.lastWaveSeen > 1 || this.lastScoreSeen > 0)) ||
-      (snapshot.phase === 'MENU' && this.lastScoreSeen > 0)
+      (snapshot.phase === 'MENU' && (this.lastScoreSeen > 0 || heroHue !== this.lastHeroHueSeen))
     ) {
-      this.resetInkCanvas();
+      this.resetInkCanvas(heroHue);
     }
     this.lastWaveSeen = snapshot.wave;
     this.lastScoreSeen = snapshot.score;
+    this.lastHeroHueSeen = heroHue;
 
     // Clear full backing store
     ctx.setTransform(1, 0, 0, 1, 0, 0);
@@ -631,7 +646,7 @@ export class NeonRenderer {
     this.drawTiles(ctx, engine.board.tiles, snapshot);
     this.drawAimPreview(ctx, engine, snapshot);
     this.drawLauncher(ctx, engine, snapshot);
-    this.drawBallsAndEffects(ctx, engine);
+    this.drawBallsAndEffects(ctx, engine, snapshot);
     this.drawFloatingTexts(ctx, engine);
     this.drawCourtFrame(ctx, snapshot);
     this.drawScreenFlash(ctx);
@@ -883,7 +898,8 @@ export class NeonRenderer {
     ctx.fillStyle = '#111422';
     ctx.fillRect(0, LAUNCH_Y, BOARD_WIDTH, BOARD_HEIGHT - LAUNCH_Y);
 
-    ctx.fillStyle = snapshot.overdriveArmed ? '#ffea28' : '#c4ff17';
+    const heroHue = getHeroHue(snapshot);
+    ctx.fillStyle = snapshot.overdriveArmed ? '#ffea28' : `hsl(${heroHue}, 100%, 54%)`;
     ctx.fillRect(0, LAUNCH_Y - 2, BOARD_WIDTH, 4.5);
     ctx.fillStyle = INK_OUTLINE;
     ctx.fillRect(0, LAUNCH_Y + 2.5, BOARD_WIDTH, 2);
@@ -919,7 +935,8 @@ export class NeonRenderer {
     const pts = engine.aimPreview.points;
     if (pts.length < 2) return;
 
-    const inkColor = snapshot.overdriveArmed ? '#ffea28' : '#c4ff17';
+    const heroHue = getHeroHue(snapshot);
+    const inkColor = snapshot.overdriveArmed ? '#ffea28' : `hsl(${heroHue}, 100%, 56%)`;
 
     ctx.save();
     ctx.lineCap = 'round';
@@ -999,8 +1016,10 @@ export class NeonRenderer {
   ): void {
     const lx = snapshot.launchX;
     const ly = LAUNCH_Y;
-    const inkHue = snapshot.overdriveArmed ? 50 : 84;
+    const heroHue = getHeroHue(snapshot);
+    const inkHue = snapshot.overdriveArmed ? 50 : heroHue;
     const inkColor = `hsl(${inkHue}, 100%, 55%)`;
+    const nozzleAccent = getPhantomInkHue(inkHue);
     const turretAngle =
       snapshot.phase === 'AIMING' && engine.aimPreview.valid
         ? engine.aimPreview.angle
@@ -1040,7 +1059,7 @@ export class NeonRenderer {
 
     // Chunky flared ink nozzle tip
     traceRoundedRect(ctx, -8, -24, 16, 6, 3);
-    ctx.fillStyle = '#ff2474';
+    ctx.fillStyle = `hsl(${nozzleAccent}, 100%, 54%)`;
     ctx.fill();
     ctx.strokeStyle = INK_OUTLINE;
     ctx.lineWidth = 2.4;
@@ -1095,7 +1114,8 @@ export class NeonRenderer {
       ctx.lineWidth = 2.2;
       ctx.stroke();
 
-      ctx.fillStyle = INK_OUTLINE;
+      const isBrightBg = inkHue >= 35 && inkHue <= 205;
+      ctx.fillStyle = isBrightBg ? INK_OUTLINE : '#ffffff';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
       ctx.fillText(text, 0, 1);
@@ -1105,7 +1125,13 @@ export class NeonRenderer {
     ctx.restore();
   }
 
-  private drawBallsAndEffects(ctx: CanvasRenderingContext2D, engine: GameEngine): void {
+  private drawBallsAndEffects(
+    ctx: CanvasRenderingContext2D,
+    engine: GameEngine,
+    snapshot: GameSnapshot,
+  ): void {
+    const heroHue = getHeroHue(snapshot);
+    const phantomHue = getPhantomInkHue(heroHue);
     // 1. Thick glossy Splatoon paint-roller sweep bars
     for (let i = 0; i < this.sweepBarCount; i++) {
       const b = this.sweepBars[i]!;
@@ -1219,7 +1245,7 @@ export class NeonRenderer {
       const ball = balls[i]!;
       if (!ball.active) continue;
 
-      const inkHue = ball.isOverdrive ? 50 : ball.isPhantom ? 338 : 84;
+      const inkHue = ball.isOverdrive ? 50 : ball.isPhantom ? phantomHue : heroHue;
       const n = Math.min(ball.trailCount, ball.trailX.length, ball.trailY.length);
 
       if (n >= 2) {
@@ -1252,6 +1278,12 @@ export class NeonRenderer {
 
       // Chunky velocity-aligned glossy ink droplet!
       const r = ball.isOverdrive ? ball.radius * 1.25 : ball.radius * 1.08;
+      if (ball.isOverdrive) {
+        ctx.beginPath();
+        ctx.arc(ball.x, ball.y, r * 1.48, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(255, 244, 120, 0.36)';
+        ctx.fill();
+      }
       ctx.beginPath();
       ctx.arc(ball.x, ball.y, r, 0, Math.PI * 2);
       ctx.fillStyle = `hsl(${inkHue}, 100%, 56%)`;
@@ -1296,13 +1328,14 @@ export class NeonRenderer {
 
   private drawCourtFrame(ctx: CanvasRenderingContext2D, snapshot: GameSnapshot): void {
     const isBoss = snapshot.bossTurnsLeft !== null;
+    const heroHue = getHeroHue(snapshot);
     const fever = clamp((snapshot.combo - 10) / 30, 0, 1);
     const railColor =
       snapshot.combo >= 25
         ? '#ffea28'
         : isBoss
           ? '#ff2474'
-          : '#c4ff17';
+          : `hsl(${heroHue}, 100%, 54%)`;
 
     // Chunky bold Splatoon street-arena side rails
     ctx.strokeStyle = railColor;

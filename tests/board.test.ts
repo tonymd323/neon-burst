@@ -232,21 +232,21 @@ describe('BoardManager', () => {
 });
 
 describe('GameEngine', () => {
-  it('initializes zen with 30 balls and roguelite with 6 balls in AIMING phase', () => {
+  it('initializes zen with 30 + meta bonus balls and roguelite with 6 + meta bonus balls in AIMING phase', () => {
     const engine = new GameEngine();
 
     engine.startGame('zen');
     let snap = engine.getSnapshot();
     expect(snap.mode).toBe('zen');
     expect(snap.phase).toBe('AIMING');
-    expect(snap.totalBalls).toBe(30);
+    expect(snap.totalBalls).toBe(33);
     expect(engine.board.tiles.length).toBeGreaterThan(0);
 
     engine.startGame('roguelite');
     snap = engine.getSnapshot();
     expect(snap.mode).toBe('roguelite');
     expect(snap.phase).toBe('AIMING');
-    expect(snap.totalBalls).toBe(6);
+    expect(snap.totalBalls).toBe(9);
     expect(engine.board.tiles.length).toBeGreaterThan(0);
   });
 

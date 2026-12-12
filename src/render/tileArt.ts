@@ -1,4 +1,5 @@
-import { CELL_SIZE, type Tile, type TileKind } from '../game/types';
+import { CELL_SIZE, type HeroId, type Tile, type TileKind } from '../game/types';
+import { HERO_DEFS } from '../game/meta';
 import type { TutorialItemId } from '../game/tutorial';
 import type { SpriteAtlas } from './sprites';
 
@@ -158,7 +159,6 @@ export function drawInkSplat(
   const baseColor = `hsl(${hue}, 96%, 54%)`;
   const deepColor = `hsl(${hue}, 92%, 38%)`;
 
-  // 1. Main organic blob + radiating paint fingers
   ctx.fillStyle = baseColor;
   ctx.beginPath();
   const lobes = 9;
@@ -189,12 +189,10 @@ export function drawInkSplat(
   ctx.closePath();
   ctx.fill();
 
-  // Soft darker inner pool depth for thick liquid paint feel
   ctx.strokeStyle = deepColor;
   ctx.lineWidth = Math.max(1.2, radius * 0.08);
   ctx.stroke();
 
-  // 2. Satellite paint droplets flung outward
   const drops = 5 + Math.floor(hash01(seed * 13.7) * 4);
   ctx.fillStyle = baseColor;
   for (let d = 0; d < drops; d++) {
@@ -206,7 +204,6 @@ export function drawInkSplat(
     ctx.fill();
   }
 
-  // 3. Juicy curved wet-paint specular gleam (the signature Splatoon glossy ink look!)
   ctx.fillStyle = 'rgba(255, 255, 255, 0.48)';
   ctx.beginPath();
   ctx.ellipse(-radius * 0.26, -radius * 0.28, radius * 0.28, radius * 0.12, -0.55, 0, Math.PI * 2);
@@ -228,27 +225,178 @@ function drawSplatoonHp(
   fontSize: number,
 ): void {
   const label = formatHp(hp);
-  const adjustedSize = label.length >= 4 ? Math.max(9.5, fontSize - 2) : fontSize;
+  const adjustedSize = label.length >= 4 ? Math.max(9.2, fontSize - 2) : fontSize;
   ctx.save();
   ctx.translate(x, y);
-  ctx.transform(1, 0, -0.1, 1, 0, 0); // subtle playful Splatoon italic slant
+  ctx.transform(1, 0, -0.1, 1, 0, 0);
   ctx.font = `900 ${adjustedSize}px "Arial Black", system-ui, -apple-system, sans-serif`;
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineJoin = 'round';
 
-  // Hard comic drop shadow
   ctx.fillStyle = INK_OUTLINE;
-  ctx.fillText(label, 1.5, 2.2);
+  ctx.fillText(label, 1.4, 2.0);
 
-  // Thick black comic ink outline
   ctx.lineWidth = 3.6;
   ctx.strokeStyle = INK_OUTLINE;
   ctx.strokeText(label, 0, 0);
 
-  // Crisp bright white fill
   ctx.fillStyle = '#ffffff';
   ctx.fillText(label, 0, 0);
+  ctx.restore();
+}
+
+function drawCartoonEye(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  rx: number,
+  ry: number,
+  pupilDx: number,
+  pupilDy: number,
+  irisColor = '#0c0e18',
+): void {
+  ctx.beginPath();
+  ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.strokeStyle = INK_OUTLINE;
+  ctx.lineWidth = 1.9;
+  ctx.stroke();
+
+  ctx.beginPath();
+  ctx.arc(x + pupilDx, y + pupilDy, Math.min(rx, ry) * 0.56, 0, Math.PI * 2);
+  ctx.fillStyle = irisColor;
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.arc(x + pupilDx - rx * 0.2, y + pupilDy - ry * 0.24, Math.max(1, rx * 0.24), 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+}
+
+function drawDizzyChevronEyes(
+  ctx: CanvasRenderingContext2D,
+  leftX: number,
+  rightX: number,
+  y: number,
+  size: number,
+): void {
+  ctx.save();
+  ctx.strokeStyle = INK_OUTLINE;
+  ctx.lineWidth = 2.3;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  // Left ">"
+  ctx.beginPath();
+  ctx.moveTo(leftX - size, y - size * 0.8);
+  ctx.lineTo(leftX + size * 0.65, y);
+  ctx.lineTo(leftX - size, y + size * 0.8);
+  ctx.stroke();
+
+  // Right "<"
+  ctx.beginPath();
+  ctx.moveTo(rightX + size, y - size * 0.8);
+  ctx.lineTo(rightX - size * 0.65, y);
+  ctx.lineTo(rightX + size, y + size * 0.8);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawSweatDrop(ctx: CanvasRenderingContext2D, x: number, y: number, scale = 1): void {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(scale, scale);
+  ctx.beginPath();
+  ctx.moveTo(0, -4.5);
+  ctx.quadraticCurveTo(3.5, 0.5, 2.8, 3);
+  ctx.arc(0, 2.2, 2.8, 0.2, Math.PI - 0.2);
+  ctx.quadraticCurveTo(-3.5, 0.5, 0, -4.5);
+  ctx.closePath();
+  ctx.fillStyle = '#5ef7ff';
+  ctx.fill();
+  ctx.strokeStyle = INK_OUTLINE;
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.arc(-0.9, 1.5, 0.9, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+function drawMonsterTopCrest(
+  ctx: CanvasRenderingContext2D,
+  maxHp: number,
+  hw: number,
+  hh: number,
+  hue: number,
+  time: number,
+  id: number,
+): void {
+  const wiggle = Math.sin(time * 5.2 + id * 1.1) * 0.8;
+  ctx.save();
+  ctx.fillStyle = `hsl(${hue}, 96%, 56%)`;
+  ctx.strokeStyle = INK_OUTLINE;
+  ctx.lineWidth = 2.2;
+  ctx.lineJoin = 'round';
+
+  if (maxHp <= 8) {
+    // Cute round Inkling tentacle nubs
+    for (const sx of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(sx * 9, -hh + 1 + wiggle * sx * 0.5, 4.2, Math.PI * 0.9, Math.PI * 2.1);
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else if (maxHp <= 32) {
+    // Cheeky curly squid antennae
+    for (const sx of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(sx * 7, -hh + 2);
+      ctx.quadraticCurveTo(sx * 12, -hh - 5 + wiggle * sx, sx * 15, -hh - 2 + wiggle * sx);
+      ctx.quadraticCurveTo(sx * 12, -hh + 2, sx * 11, -hh + 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+  } else if (maxHp <= 100) {
+    // Punk spiky ink mohawk
+    ctx.fillStyle = `hsl(${(hue + 28) % 360}, 100%, 60%)`;
+    ctx.beginPath();
+    ctx.moveTo(-9, -hh + 1);
+    ctx.lineTo(-6, -hh - 4.2);
+    ctx.lineTo(-2, -hh + 0.5);
+    ctx.lineTo(0, -hh - 5.2);
+    ctx.lineTo(2, -hh + 0.5);
+    ctx.lineTo(6, -hh - 4.2);
+    ctx.lineTo(9, -hh + 1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  } else {
+    // Fierce twin Kraken horns + center spike
+    ctx.fillStyle = '#ffea28';
+    for (const sx of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(sx * 8, -hh + 2);
+      ctx.quadraticCurveTo(sx * 15, -hh - 5, sx * (hw - 2), -hh - 4);
+      ctx.quadraticCurveTo(sx * 14, -hh + 1, sx * 13, -hh + 2);
+      ctx.closePath();
+      ctx.fill();
+      ctx.stroke();
+    }
+    ctx.fillStyle = `hsl(${hue}, 100%, 60%)`;
+    ctx.beginPath();
+    ctx.moveTo(-4, -hh + 1);
+    ctx.lineTo(0, -hh - 4.5);
+    ctx.lineTo(4, -hh + 1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
   ctx.restore();
 }
 
@@ -261,101 +409,147 @@ function drawSquareTile(
   h: number,
   hue: number,
   flash: number,
-  _time: number,
+  time: number,
 ): void {
   const hpRatio = clamp(tile.hp / Math.max(1, tile.maxHp), 0, 1);
+  const distressed = (hpRatio < 0.5 && tile.maxHp > 2) || flash > 0.14;
 
   // 1. Chunky offset comic drop shadow
   traceRoundedRect(ctx, -hw + 1, -hh + 3, w, h, 9);
   ctx.fillStyle = 'rgba(7, 9, 18, 0.62)';
   ctx.fill();
 
-  // 2. Vibrant glossy Splatoon vinyl-ink body
+  // Top monster antennae / mohawk / horns by HP tier
+  drawMonsterTopCrest(ctx, tile.maxHp, hw, hh, hue, time, tile.id);
+
+  // 2. Vibrant glossy Splatoon vinyl-ink monster body
   const bodyGrad = ctx.createLinearGradient(0, -hh, 0, hh);
   bodyGrad.addColorStop(0, `hsl(${hue}, 100%, 62%)`);
-  bodyGrad.addColorStop(0.55, `hsl(${hue}, 96%, 50%)`);
+  bodyGrad.addColorStop(0.58, `hsl(${hue}, 96%, 50%)`);
   bodyGrad.addColorStop(1, `hsl(${hue}, 92%, 34%)`);
 
   traceRoundedRect(ctx, -hw, -hh, w, h, 9);
   ctx.fillStyle = bodyGrad;
   ctx.fill();
 
-  // 3. Clipped inner glossy paint highlights, halftone corner dots & damage chips
+  // 3. Inner glossy paint highlights, cracks & micro gauge
   ctx.save();
   ctx.clip();
 
-  // Bottom 3D bevel lip (gives thick tactile block feel)
-  ctx.fillStyle = 'rgba(10, 12, 24, 0.28)';
+  ctx.fillStyle = 'rgba(10, 12, 24, 0.24)';
   ctx.fillRect(-hw, hh - 5, w, 6);
 
-  // Halftone street-art dots in bottom-right corner
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.22)';
-  for (let r = 0; r < 2; r++) {
-    for (let c = 0; c < 3; c++) {
-      ctx.beginPath();
-      ctx.arc(hw - 6 - c * 5, hh - 7 - r * 5, 1.3, 0, Math.PI * 2);
-      ctx.fill();
-    }
-  }
-
-  // Big juicy Splatoon wet-paint top specular highlight!
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.42)';
-  traceRoundedRect(ctx, -hw + 4, -hh + 3, w - 10, Math.max(6, h * 0.24), 4);
+  // Big wet-paint top specular highlight
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
+  traceRoundedRect(ctx, -hw + 4, -hh + 2.5, w - 10, Math.max(5, h * 0.2), 4);
   ctx.fill();
 
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.68)';
   ctx.beginPath();
-  ctx.ellipse(-hw + 9, -hh + 6.5, 4.5, 2, -0.25, 0, Math.PI * 2);
+  ctx.ellipse(-hw + 8.5, -hh + 5.5, 4, 1.7, -0.25, 0, Math.PI * 2);
   ctx.fill();
 
-  // Chunky dark comic crack lines when damaged
   if (hpRatio < 0.68 && tile.maxHp > 2) {
     ctx.strokeStyle = INK_OUTLINE;
-    ctx.lineWidth = 2.0;
+    ctx.lineWidth = 1.9;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(-hw + 2, -hh + 8);
-    ctx.lineTo(-5, -1);
-    ctx.lineTo(3, 4);
+    ctx.moveTo(-hw + 2, hh - 9);
+    ctx.lineTo(-9, hh - 4);
     if (hpRatio < 0.35) {
-      ctx.moveTo(hw - 2, -hh + 9);
-      ctx.lineTo(5, -2);
-      ctx.lineTo(-6, hh - 5);
+      ctx.moveTo(hw - 2, hh - 10);
+      ctx.lineTo(10, hh - 4);
     }
-    ctx.stroke();
-
-    // White chipped highlight next to crack
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
-    ctx.lineWidth = 1;
-    ctx.beginPath();
-    ctx.moveTo(-hw + 3, -hh + 9.5);
-    ctx.lineTo(-4, 0.5);
     ctx.stroke();
   }
 
-  // Micro HP gauge along bottom edge
   if (hpRatio < 0.99 && tile.maxHp > 1) {
     const barW = (w - 10) * hpRatio;
     ctx.fillStyle = 'rgba(10, 12, 22, 0.62)';
-    ctx.fillRect(-hw + 5, hh - 4.5, w - 10, 3);
+    ctx.fillRect(-hw + 5, hh - 4.2, w - 10, 2.8);
     ctx.fillStyle = '#ffffff';
-    ctx.fillRect(-hw + 5, hh - 4.5, Math.max(2, barW), 3);
+    ctx.fillRect(-hw + 5, hh - 4.2, Math.max(2, barW), 2.8);
   }
   ctx.restore();
 
-  // 4. Bold comic-ink black outline (signature Splatoon silhouette!)
+  // 4. Bold comic-ink black outline
   traceRoundedRect(ctx, -hw, -hh, w, h, 9);
   ctx.strokeStyle = INK_OUTLINE;
   ctx.lineWidth = 2.6;
   ctx.stroke();
 
-  if (flash > 0.01) {
-    traceRoundedRect(ctx, -hw, -hh, w, h, 9);
-    ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.85).toFixed(3)})`;
+  // 5. Inkling Blob Monster Face in upper half (y = -7 .. 0)
+  const eyeY = -7.2;
+  const eyeSep = 7.4;
+  if (distressed) {
+    drawDizzyChevronEyes(ctx, -eyeSep, eyeSep, eyeY, 3.2);
+    // Panicked wavy O mouth
+    ctx.beginPath();
+    ctx.ellipse(0, -1, 2.8, 2.1, 0, 0, Math.PI * 2);
+    ctx.fillStyle = INK_OUTLINE;
+    ctx.fill();
+    ctx.fillStyle = '#ff6b9d';
+    ctx.beginPath();
+    ctx.arc(0, -0.4, 1.3, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Anime panic sweat drop
+    drawSweatDrop(ctx, hw - 5.5, -hh + 10, 0.85);
+  } else {
+    const blinkCycle = (time * 0.85 + tile.id * 1.37) % 3.6;
+    const isBlinking = blinkCycle > 3.44;
+    if (isBlinking) {
+      ctx.strokeStyle = INK_OUTLINE;
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      for (const sx of [-1, 1]) {
+        ctx.beginPath();
+        ctx.arc(sx * eyeSep, eyeY + 1, 3.6, Math.PI * 1.1, Math.PI * 1.9);
+        ctx.stroke();
+      }
+    } else {
+      const lookX = Math.sin(time * 1.7 + tile.id) * 0.9;
+      drawCartoonEye(ctx, -eyeSep, eyeY, 4.0, 4.5, lookX, 0.8);
+      drawCartoonEye(ctx, eyeSep, eyeY, 4.0, 4.5, lookX, 0.8);
+
+      // Cocky angled brows
+      ctx.strokeStyle = INK_OUTLINE;
+      ctx.lineWidth = 1.8;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-eyeSep - 3.6, eyeY - 5.6);
+      ctx.lineTo(-eyeSep + 2.8, eyeY - 4.0);
+      ctx.moveTo(eyeSep + 3.6, eyeY - 5.6);
+      ctx.lineTo(eyeSep - 2.8, eyeY - 4.0);
+      ctx.stroke();
+    }
+
+    // Cheeky grin with tiny cute white fang
+    ctx.strokeStyle = INK_OUTLINE;
+    ctx.lineWidth = 1.9;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-4.5, -1.6);
+    ctx.quadraticCurveTo(0, 1.4, 4.5, -1.6);
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.moveTo(1.2, -0.4);
+    ctx.lineTo(3.4, -0.8);
+    ctx.lineTo(2.4, 1.6);
+    ctx.closePath();
     ctx.fill();
   }
 
-  drawSplatoonHp(ctx, tile.hp, 0, 1, w >= 60 ? 16 : 13.5);
+  if (flash > 0.01) {
+    traceRoundedRect(ctx, -hw, -hh, w, h, 9);
+    ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.78).toFixed(3)})`;
+    ctx.fill();
+  }
+
+  // Lower-half bold comic HP number stays 100% legible
+  drawSplatoonHp(ctx, tile.hp, 0, 9.8, w >= 60 ? 15 : 12.5);
 }
 
 function drawTriangleTile(
@@ -368,9 +562,12 @@ function drawTriangleTile(
   h: number,
   hue: number,
   flash: number,
+  time: number,
 ): void {
-  const cxOff = kind === 'tri_tl' || kind === 'tri_bl' ? -w / 6 : w / 6;
-  const cyOff = kind === 'tri_tl' || kind === 'tri_tr' ? -h / 6 : h / 6;
+  const sx = kind === 'tri_tl' || kind === 'tri_bl' ? -1 : 1;
+  const sy = kind === 'tri_tl' || kind === 'tri_tr' ? -1 : 1;
+  const hpRatio = clamp(tile.hp / Math.max(1, tile.maxHp), 0, 1);
+  const distressed = (hpRatio < 0.5 && tile.maxHp > 2) || flash > 0.14;
 
   ctx.lineJoin = 'round';
 
@@ -382,7 +579,7 @@ function drawTriangleTile(
   ctx.fill();
   ctx.restore();
 
-  // Chunky Splatoon sponge-ramp wedge body
+  // Jagged Saw-Tooth Shark Monster Wedge Body
   const bodyGrad = ctx.createLinearGradient(-hw, -hh, hw, hh);
   bodyGrad.addColorStop(0, `hsl(${hue}, 100%, 62%)`);
   bodyGrad.addColorStop(0.6, `hsl(${hue}, 96%, 48%)`);
@@ -392,13 +589,45 @@ function drawTriangleTile(
   ctx.fillStyle = bodyGrad;
   ctx.fill();
 
-  // Glossy specular strip inside
+  // Clipped inner wet gleam + white cartoon shark saw-teeth along the hypotenuse!
   ctx.save();
   ctx.clip();
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
   ctx.beginPath();
-  ctx.arc(cxOff, cyOff - 6, w * 0.28, 0, Math.PI * 2);
+  ctx.arc(sx * 9, sy * 9, w * 0.24, 0, Math.PI * 2);
   ctx.fill();
+
+  // Hypotenuse goes from A = (-sx * hw, sy * hh) to B = (sx * hw, -sy * hh)
+  const ax = -sx * hw;
+  const ay = sy * hh;
+  const bx = sx * hw;
+  const by = -sy * hh;
+  const inX = sx * Math.SQRT1_2;
+  const inY = sy * Math.SQRT1_2;
+  const teethCount = 5;
+  for (let i = 0; i < teethCount; i++) {
+    const t0 = 0.12 + (i / teethCount) * 0.76;
+    const t1 = 0.12 + ((i + 1) / teethCount) * 0.76;
+    const tm = (t0 + t1) * 0.5;
+    const x0 = ax + (bx - ax) * t0;
+    const y0 = ay + (by - ay) * t0;
+    const x1 = ax + (bx - ax) * t1;
+    const y1 = ay + (by - ay) * t1;
+    const tx = ax + (bx - ax) * tm + inX * 6.4;
+    const ty = ay + (by - ay) * tm + inY * 6.4;
+
+    ctx.beginPath();
+    ctx.moveTo(x0, y0);
+    ctx.lineTo(tx, ty);
+    ctx.lineTo(x1, y1);
+    ctx.closePath();
+    ctx.fillStyle = '#ffffff';
+    ctx.fill();
+    ctx.strokeStyle = INK_OUTLINE;
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+  }
   ctx.restore();
 
   // Thick black outline
@@ -407,43 +636,62 @@ function drawTriangleTile(
   ctx.lineWidth = 2.6;
   ctx.stroke();
 
-  // High-visibility white/yellow bouncy bumper stripe along the 45° hypotenuse!
+  // High-bounce yellow/white jaw stripe along hypotenuse
   ctx.save();
   ctx.lineCap = 'round';
   ctx.beginPath();
-  if (kind === 'tri_tl') {
-    ctx.moveTo(hw - 2, -hh + 2);
-    ctx.lineTo(-hw + 2, hh - 2);
-  } else if (kind === 'tri_tr') {
-    ctx.moveTo(-hw + 2, -hh + 2);
-    ctx.lineTo(hw - 2, hh - 2);
-  } else if (kind === 'tri_bl') {
-    ctx.moveTo(-hw + 2, -hh + 2);
-    ctx.lineTo(hw - 2, hh - 2);
-  } else {
-    ctx.moveTo(-hw + 2, hh - 2);
-    ctx.lineTo(hw - 2, -hh + 2);
-  }
+  ctx.moveTo(ax + sx * 2, ay - sy * 2);
+  ctx.lineTo(bx - sx * 2, by + sy * 2);
   ctx.strokeStyle = INK_OUTLINE;
-  ctx.lineWidth = 5.4;
+  ctx.lineWidth = 4.8;
   ctx.stroke();
   ctx.strokeStyle = '#ffea28';
-  ctx.lineWidth = 3.0;
+  ctx.lineWidth = 2.6;
   ctx.stroke();
-  ctx.setLineDash([5, 5]);
+  ctx.setLineDash([4.5, 4.5]);
   ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 2.2;
+  ctx.lineWidth = 1.8;
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.restore();
 
+  // Big side-glaring shark eye tucked neatly in the corner
+  const eyeX = sx * 12.6;
+  const eyeY = sy * 12.6;
+  if (distressed) {
+    ctx.save();
+    ctx.strokeStyle = INK_OUTLINE;
+    ctx.lineWidth = 2.1;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(eyeX - 2.6, eyeY - 2.6);
+    ctx.lineTo(eyeX + 2.6, eyeY + 2.6);
+    ctx.moveTo(eyeX + 2.6, eyeY - 2.6);
+    ctx.lineTo(eyeX - 2.6, eyeY + 2.6);
+    ctx.stroke();
+    ctx.restore();
+  } else {
+    const glareDx = -sx * (0.9 + Math.sin(time * 2.1 + tile.id) * 0.4);
+    const glareDy = -sy * 0.8;
+    drawCartoonEye(ctx, eyeX, eyeY, 4.1, 4.1, glareDx, glareDy);
+
+    // Fierce shark brow lid
+    ctx.strokeStyle = INK_OUTLINE;
+    ctx.lineWidth = 2.0;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(eyeX - sx * 4, eyeY - sy * 1.5);
+    ctx.lineTo(eyeX + sx * 2.5, eyeY - sy * 4.5);
+    ctx.stroke();
+  }
+
   if (flash > 0.01) {
     traceTriangleLocal(ctx, kind, -hw, -hh, hw, hh);
-    ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.85).toFixed(3)})`;
+    ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.78).toFixed(3)})`;
     ctx.fill();
   }
 
-  drawSplatoonHp(ctx, tile.hp, cxOff, cyOff + 1, 11.5);
+  drawSplatoonHp(ctx, tile.hp, sx * 4.6, sy * 5.2 + 0.5, 10.8);
 }
 
 function drawAddBallTile(
@@ -453,63 +701,99 @@ function drawAddBallTile(
   flash: number,
   time: number,
 ): void {
-  const pulse = 1 + 0.09 * Math.sin(time * 5.6 + tile.id);
+  const pulse = 1 + 0.07 * Math.sin(time * 5.4 + tile.id);
+  const flap = Math.sin(time * 18 + tile.id) * 0.34;
 
-  // Mini Splatoon Ink-Tank Capsule!
+  // Little Ink Fairy with fluttering wings & bright shiny eyes!
   ctx.save();
   ctx.scale(pulse, pulse);
 
   // Drop shadow
   ctx.beginPath();
   ctx.arc(1, 2.5, 13.5, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(7, 9, 18, 0.55)';
+  ctx.fillStyle = 'rgba(7, 9, 18, 0.52)';
   ctx.fill();
 
-  // Outer paint-splash halo ring
-  ctx.beginPath();
-  ctx.arc(0, 0, 15.5, 0, Math.PI * 2);
-  ctx.strokeStyle = `hsla(${hue}, 100%, 62%, 0.55)`;
-  ctx.lineWidth = 2;
-  ctx.setLineDash([6, 4]);
-  ctx.stroke();
-  ctx.setLineDash([]);
+  // Pair of flapping translucent fairy wings
+  for (const sx of [-1, 1]) {
+    ctx.save();
+    ctx.translate(sx * 10, -2);
+    ctx.rotate(sx * flap);
 
-  // Chunky glowing lime ink sphere
-  const sphereGrad = ctx.createRadialGradient(-4, -4, 1.5, 0, 0, 13);
+    // Upper wing lobe
+    ctx.beginPath();
+    ctx.ellipse(sx * 5.8, -3.5, 6.2, 3.6, sx * -0.45, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(232, 255, 190, 0.85)';
+    ctx.fill();
+    ctx.strokeStyle = INK_OUTLINE;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+
+    // Lower smaller wing lobe
+    ctx.beginPath();
+    ctx.ellipse(sx * 4.5, 2.8, 4.4, 2.5, sx * 0.35, 0, Math.PI * 2);
+    ctx.fillStyle = 'rgba(210, 255, 220, 0.75)';
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  // Plump glowing acid-lime fairy orb body
+  const sphereGrad = ctx.createRadialGradient(-4, -5, 1.5, 0, 0, 13.5);
   sphereGrad.addColorStop(0, '#f4ffaa');
-  sphereGrad.addColorStop(0.38, `hsl(${hue}, 100%, 56%)`);
+  sphereGrad.addColorStop(0.42, `hsl(${hue}, 100%, 56%)`);
   sphereGrad.addColorStop(1, `hsl(${hue}, 96%, 32%)`);
 
   ctx.beginPath();
-  ctx.arc(0, 0, 13, 0, Math.PI * 2);
+  ctx.arc(0, 0, 13.2, 0, Math.PI * 2);
   ctx.fillStyle = sphereGrad;
   ctx.fill();
   ctx.strokeStyle = INK_OUTLINE;
-  ctx.lineWidth = 2.6;
+  ctx.lineWidth = 2.5;
   ctx.stroke();
 
-  // Glossy bubble highlight
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.78)';
-  ctx.beginPath();
-  ctx.ellipse(-4.5, -5.5, 4, 2.1, -0.5, 0, Math.PI * 2);
-  ctx.fill();
-
-  if (flash > 0.01) {
+  // Sparkly big anime eyes in upper half
+  for (const sx of [-1, 1]) {
+    const ex = sx * 4.4;
+    const ey = -4.0;
     ctx.beginPath();
-    ctx.arc(0, 0, 13, 0, Math.PI * 2);
-    ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.85).toFixed(3)})`;
+    ctx.ellipse(ex, ey, 2.7, 3.4, 0, 0, Math.PI * 2);
+    ctx.fillStyle = INK_OUTLINE;
+    ctx.fill();
+
+    // Big sparkling white anime catchlights
+    ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(ex - 0.8, ey - 1.1, 1.15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.beginPath();
+    ctx.arc(ex + 0.9, ey + 1.0, 0.65, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Cute rosy blush dots
+    ctx.fillStyle = 'rgba(255, 92, 165, 0.65)';
+    ctx.beginPath();
+    ctx.ellipse(sx * 7.8, -0.8, 2.0, 1.2, 0, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  ctx.font = '900 12.5px "Arial Black", system-ui, sans-serif';
+  if (flash > 0.01) {
+    ctx.beginPath();
+    ctx.arc(0, 0, 13.2, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.82).toFixed(3)})`;
+    ctx.fill();
+  }
+
+  // Clear +N label on chest/lower half
+  ctx.font = '900 12px "Arial Black", system-ui, sans-serif';
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.lineWidth = 3.2;
   ctx.strokeStyle = INK_OUTLINE;
   const txt = `+${Math.max(1, tile.value || 1)}`;
-  ctx.strokeText(txt, 0, 1);
+  ctx.strokeText(txt, 0, 5.8);
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(txt, 0, 1);
+  ctx.fillText(txt, 0, 5.8);
   ctx.restore();
 }
 
@@ -519,67 +803,83 @@ function drawSplitterTile(
   flash: number,
   time: number,
 ): void {
-  const rot = time * 2.8;
+  const sway = time * 4.2;
+  const bob = Math.sin(time * 5.2) * 1.1;
 
-  // Splatoon Ink Sprinkler Spinner!
-  // Base shadow
+  // Four-Tentacle Inkling Octopus Sprite!
   ctx.beginPath();
-  ctx.arc(1, 2.5, 15.5, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(7, 9, 18, 0.55)';
+  ctx.arc(1, 3, 14, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(7, 9, 18, 0.5)';
   ctx.fill();
 
-  // Outer dashed spray ring
-  ctx.save();
-  ctx.rotate(-rot * 0.6);
-  ctx.beginPath();
-  ctx.setLineDash([5, 5]);
-  ctx.arc(0, 0, 17, 0, Math.PI * 2);
-  ctx.strokeStyle = `hsl(${hue}, 100%, 62%)`;
-  ctx.lineWidth = 2.2;
-  ctx.stroke();
-  ctx.setLineDash([]);
-  ctx.restore();
-
-  // Spinning 4-nozzle sprinkler arms
-  ctx.save();
-  ctx.rotate(rot);
+  // 4 dancing octopus tentacles at diagonal angles
   for (let i = 0; i < 4; i++) {
-    ctx.rotate(Math.PI * 0.5);
-    traceRoundedRect(ctx, -3.5, -16, 7, 13, 3);
-    ctx.fillStyle = i % 2 === 0 ? `hsl(${hue}, 100%, 56%)` : '#ff2474';
-    ctx.fill();
+    const baseAngle = Math.PI * 0.25 + i * Math.PI * 0.5;
+    const wave = Math.sin(sway + i * 1.5) * 0.28;
+    const tipAngle = baseAngle + wave;
+    const midAngle = baseAngle - wave * 0.6;
+
+    const sx = Math.cos(baseAngle) * 7;
+    const sy = Math.sin(baseAngle) * 7;
+    const mx = Math.cos(midAngle) * 13.5;
+    const my = Math.sin(midAngle) * 13.5;
+    const tx = Math.cos(tipAngle) * 18.5;
+    const ty = Math.sin(tipAngle) * 18.5;
+
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(sx, sy);
+    ctx.quadraticCurveTo(mx, my, tx, ty);
     ctx.strokeStyle = INK_OUTLINE;
-    ctx.lineWidth = 2.2;
+    ctx.lineWidth = 7.6;
     ctx.stroke();
 
-    // Spraying ink drop at nozzle tip
-    ctx.beginPath();
-    ctx.arc(0, -17.5, 2.4, 0, Math.PI * 2);
+    ctx.strokeStyle = i % 2 === 0 ? `hsl(${hue}, 100%, 56%)` : '#ff4fa3';
+    ctx.lineWidth = 4.2;
+    ctx.stroke();
+
+    // Cute suction cup dot & glowing ink droplet tip
     ctx.fillStyle = '#ffffff';
+    ctx.beginPath();
+    ctx.arc(mx * 0.92, my * 0.92, 1.3, 0, Math.PI * 2);
     ctx.fill();
   }
 
-  // Center sprinkler cap with glossy dot
-  ctx.beginPath();
-  ctx.arc(0, 0, 7, 0, Math.PI * 2);
-  ctx.fillStyle = '#ffea28';
-  ctx.fill();
-  ctx.strokeStyle = INK_OUTLINE;
-  ctx.lineWidth = 2.4;
-  ctx.stroke();
+  // Plump Octopus Sprite Dome Head
+  ctx.save();
+  ctx.translate(0, bob);
+  const headGrad = ctx.createRadialGradient(-3, -4, 1.5, 0, 0, 12.5);
+  headGrad.addColorStop(0, '#9efffa');
+  headGrad.addColorStop(0.45, `hsl(${hue}, 100%, 52%)`);
+  headGrad.addColorStop(1, `hsl(${hue}, 94%, 34%)`);
 
   ctx.beginPath();
-  ctx.arc(-2, -2, 2.2, 0, Math.PI * 2);
-  ctx.fillStyle = '#ffffff';
+  ctx.arc(0, 0, 11.8, 0, Math.PI * 2);
+  ctx.fillStyle = headGrad;
   ctx.fill();
-  ctx.restore();
+  ctx.strokeStyle = INK_OUTLINE;
+  ctx.lineWidth = 2.5;
+  ctx.stroke();
+
+  // Happy glowing big eyes
+  drawCartoonEye(ctx, -4.3, -1.2, 3.3, 3.8, 0, 0.4);
+  drawCartoonEye(ctx, 4.3, -1.2, 3.3, 3.8, 0, 0.4);
+
+  // Happy little smile
+  ctx.strokeStyle = INK_OUTLINE;
+  ctx.lineWidth = 1.8;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.arc(0, 3.2, 2.5, 0.15 * Math.PI, 0.85 * Math.PI);
+  ctx.stroke();
 
   if (flash > 0.01) {
     ctx.beginPath();
-    ctx.arc(0, 0, 16, 0, Math.PI * 2);
-    ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.85).toFixed(3)})`;
+    ctx.arc(0, 0, 12, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.84).toFixed(3)})`;
     ctx.fill();
   }
+  ctx.restore();
 }
 
 function drawLaserTile(
@@ -590,76 +890,113 @@ function drawLaserTile(
   time: number,
 ): void {
   const pulse = 0.78 + 0.22 * Math.sin(time * 9);
+  const scanAngle = Math.sin(time * 2.6) * 0.5;
 
-  // Splatoon Killer Wail / Inkjet Nozzle Pod!
-  traceRoundedRect(ctx, -14, -12, 28, 28, 8);
+  // Cyclops Laser Monster with big directional nozzle ears!
+  const drawNozzleHorn = (horizontal: boolean) => {
+    ctx.save();
+    if (!horizontal) ctx.rotate(Math.PI * 0.5);
+    for (const dir of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(dir * 11, -4.2);
+      ctx.lineTo(dir * 19.5, -6.5);
+      ctx.lineTo(dir * 19.5, 6.5);
+      ctx.lineTo(dir * 11, 4.2);
+      ctx.closePath();
+      ctx.fillStyle = '#ffea28';
+      ctx.fill();
+      ctx.strokeStyle = INK_OUTLINE;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      // Glowing muzzle dot
+      ctx.fillStyle = `rgba(0, 240, 255, ${pulse.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(dir * 18.2, 0, 2.3, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  };
+
+  if (kind === 'laser_h' || kind === 'laser_cross') drawNozzleHorn(true);
+  if (kind === 'laser_v' || kind === 'laser_cross') drawNozzleHorn(false);
+
+  // Drop shadow
+  ctx.beginPath();
+  ctx.arc(1, 2.5, 14, 0, Math.PI * 2);
   ctx.fillStyle = 'rgba(7, 9, 18, 0.58)';
   ctx.fill();
 
-  traceRoundedRect(ctx, -15, -15, 30, 30, 9);
-  const bg = ctx.createLinearGradient(-15, -15, 15, 15);
-  bg.addColorStop(0, `hsl(${hue}, 96%, 60%)`);
-  bg.addColorStop(1, `hsl(${hue}, 90%, 38%)`);
-  ctx.fillStyle = bg;
+  // Monster Violet Head Shell
+  const bodyGrad = ctx.createRadialGradient(-4, -5, 2, 0, 0, 14.5);
+  bodyGrad.addColorStop(0, `hsl(${hue}, 100%, 66%)`);
+  bodyGrad.addColorStop(0.65, `hsl(${hue}, 90%, 44%)`);
+  bodyGrad.addColorStop(1, `hsl(${hue}, 85%, 28%)`);
+
+  ctx.beginPath();
+  ctx.arc(0, 0, 14.2, 0, Math.PI * 2);
+  ctx.fillStyle = bodyGrad;
   ctx.fill();
   ctx.strokeStyle = INK_OUTLINE;
   ctx.lineWidth = 2.6;
   ctx.stroke();
 
-  const drawNozzleAxis = (horizontal: boolean) => {
-    ctx.save();
-    if (!horizontal) ctx.rotate(Math.PI * 0.5);
-
-    ctx.lineCap = 'round';
-    ctx.strokeStyle = INK_OUTLINE;
-    ctx.lineWidth = 8;
-    ctx.beginPath();
-    ctx.moveTo(-15, 0);
-    ctx.lineTo(15, 0);
-    ctx.stroke();
-
-    ctx.strokeStyle = `hsla(52, 100%, 64%, ${pulse.toFixed(3)})`;
-    ctx.lineWidth = 4.2;
-    ctx.beginPath();
-    ctx.moveTo(-14, 0);
-    ctx.lineTo(14, 0);
-    ctx.stroke();
-
-    // Chunky directional arrowheads
-    for (const dir of [-1, 1]) {
-      ctx.beginPath();
-      ctx.moveTo(dir * 19.5, 0);
-      ctx.lineTo(dir * 12, -5);
-      ctx.lineTo(dir * 12, 5);
-      ctx.closePath();
-      ctx.fillStyle = '#ffea28';
-      ctx.fill();
-      ctx.strokeStyle = INK_OUTLINE;
-      ctx.lineWidth = 1.8;
-      ctx.stroke();
-    }
-    ctx.restore();
-  };
-
-  if (kind === 'laser_h' || kind === 'laser_cross') drawNozzleAxis(true);
-  if (kind === 'laser_v' || kind === 'laser_cross') drawNozzleAxis(false);
-
-  // Glossy white/cyan core eye
+  // Giant Focusing Mechanical Cyclops Eye in Center
   ctx.beginPath();
-  ctx.arc(0, 0, 6.2, 0, Math.PI * 2);
-  ctx.fillStyle = '#00f0ff';
+  ctx.arc(0, 0, 9.2, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
   ctx.fill();
   ctx.strokeStyle = INK_OUTLINE;
   ctx.lineWidth = 2.2;
   ctx.stroke();
 
+  // Rotating focusing iris ring
+  ctx.save();
+  ctx.rotate(time * 2.4);
+  const irisX = Math.sin(scanAngle) * 1.4;
+  ctx.translate(irisX, 0);
+
   ctx.beginPath();
-  ctx.arc(-1.6, -1.6, 2.2, 0, Math.PI * 2);
-  ctx.fillStyle = '#ffffff';
+  ctx.arc(0, 0, 5.8, 0, Math.PI * 2);
+  ctx.fillStyle = '#00f0ff';
+  ctx.fill();
+  ctx.strokeStyle = INK_OUTLINE;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+
+  // Mechanical reticle ticks on iris
+  ctx.strokeStyle = '#ffea28';
+  ctx.lineWidth = 1.4;
+  for (let k = 0; k < 4; k++) {
+    ctx.rotate(Math.PI * 0.5);
+    ctx.beginPath();
+    ctx.moveTo(3.8, 0);
+    ctx.lineTo(6.2, 0);
+    ctx.stroke();
+  }
+
+  ctx.beginPath();
+  ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
+  ctx.fillStyle = INK_OUTLINE;
   ctx.fill();
 
+  ctx.beginPath();
+  ctx.arc(-1.8, -1.8, 1.5, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffffff';
+  ctx.fill();
+  ctx.restore();
+
+  // Stern mechanical brow ridge over the cyclops eye
+  ctx.beginPath();
+  ctx.arc(0, -1, 10.8, Math.PI * 1.15, Math.PI * 1.85);
+  ctx.strokeStyle = INK_OUTLINE;
+  ctx.lineWidth = 2.8;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+
   if (flash > 0.01) {
-    traceRoundedRect(ctx, -15, -15, 30, 30, 9);
+    ctx.beginPath();
+    ctx.arc(0, 0, 14.5, 0, Math.PI * 2);
     ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.85).toFixed(3)})`;
     ctx.fill();
   }
@@ -676,14 +1013,50 @@ function drawBombTile(
   flash: number,
   time: number,
 ): void {
-  const pulse = 0.5 + 0.5 * Math.sin(time * 9.5 + tile.id);
+  const pulse = 0.5 + 0.5 * Math.sin(time * 10 + tile.id);
+  const distressed = flash > 0.14;
 
-  // Splatoon Splat Bomb Canister!
+  // Sizzling top fuse & flickering comic spark star
+  ctx.save();
+  ctx.beginPath();
+  ctx.moveTo(0, -hh + 1);
+  ctx.quadraticCurveTo(3.5, -hh - 5, 8.5, -hh - 3.5);
+  ctx.strokeStyle = INK_OUTLINE;
+  ctx.lineWidth = 4.2;
+  ctx.lineCap = 'round';
+  ctx.stroke();
+  ctx.strokeStyle = '#ffcf70';
+  ctx.lineWidth = 2.0;
+  ctx.stroke();
+
+  // Animated spark burst at fuse tip
+  const sx = 9.2;
+  const sy = -hh - 3.5;
+  ctx.translate(sx, sy);
+  ctx.rotate(time * 9 + tile.id);
+  const sparkR = 4.2 + pulse * 1.8;
+  ctx.beginPath();
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI) / 4;
+    const r = i % 2 === 0 ? sparkR : sparkR * 0.38;
+    const px = Math.cos(a) * r;
+    const py = Math.sin(a) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = pulse > 0.5 ? '#ffea28' : '#ff6a00';
+  ctx.fill();
+  ctx.strokeStyle = INK_OUTLINE;
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+  ctx.restore();
+
+  // Grumpy Bomb Monster Body
   traceChamferRect(ctx, -hw + 1, -hh + 3, w, h, 9);
   ctx.fillStyle = 'rgba(7, 9, 18, 0.65)';
   ctx.fill();
 
-  // Chunky vivid orange-red ink canister
   const bg = ctx.createLinearGradient(0, -hh, 0, hh);
   bg.addColorStop(0, `hsl(${hue + 14}, 100%, 60%)`);
   bg.addColorStop(0.55, `hsl(${hue}, 100%, 50%)`);
@@ -693,61 +1066,74 @@ function drawBombTile(
   ctx.fillStyle = bg;
   ctx.fill();
 
-  // Bold Splatoon yellow/black hazard caution tape across top & bottom!
+  // Clipped bottom hazard caution tape & specular sheen
   ctx.save();
   ctx.clip();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.28)';
+  traceRoundedRect(ctx, -hw + 5, -hh + 2.5, w - 12, 6, 3);
+  ctx.fill();
+
   ctx.fillStyle = '#ffea28';
-  ctx.fillRect(-hw, -hh, w, 7.5);
   ctx.fillRect(-hw, hh - 7.5, w, 7.5);
-
   ctx.fillStyle = INK_OUTLINE;
-  for (let sx = -w; sx < w; sx += 10) {
+  for (let cx = -w; cx < w; cx += 10) {
     ctx.beginPath();
-    ctx.moveTo(sx, -hh);
-    ctx.lineTo(sx + 5, -hh);
-    ctx.lineTo(sx + 1, -hh + 7.5);
-    ctx.lineTo(sx - 4, -hh + 7.5);
-    ctx.closePath();
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.moveTo(sx, hh - 7.5);
-    ctx.lineTo(sx + 5, hh - 7.5);
-    ctx.lineTo(sx + 1, hh);
-    ctx.lineTo(sx - 4, hh);
+    ctx.moveTo(cx, hh - 7.5);
+    ctx.lineTo(cx + 5, hh - 7.5);
+    ctx.lineTo(cx + 1, hh);
+    ctx.lineTo(cx - 4, hh);
     ctx.closePath();
     ctx.fill();
   }
-
-  // Glossy pressurized ink chamber pulse
-  ctx.beginPath();
-  ctx.arc(0, 0, 11 + pulse * 3, 0, Math.PI * 2);
-  ctx.fillStyle = `rgba(255, 245, 150, ${(0.28 + pulse * 0.25).toFixed(3)})`;
-  ctx.fill();
   ctx.restore();
 
-  // Bold comic ink outline
   traceChamferRect(ctx, -hw, -hh, w, h, 9);
   ctx.strokeStyle = INK_OUTLINE;
   ctx.lineWidth = 2.8;
   ctx.stroke();
 
-  // Blinking fuse LED dot on right
-  ctx.beginPath();
-  ctx.arc(hw - 6.5, 0, 3.2, 0, Math.PI * 2);
-  ctx.fillStyle = pulse > 0.5 ? '#ffffff' : '#ffea28';
-  ctx.fill();
-  ctx.strokeStyle = INK_OUTLINE;
-  ctx.lineWidth = 1.4;
-  ctx.stroke();
+  // Angry inverted-V brows + puffed-cheek glaring eyes!
+  const eyeY = -6.5;
+  const eyeSep = 7.4;
+  if (distressed) {
+    drawDizzyChevronEyes(ctx, -eyeSep, eyeSep, eyeY, 3.2);
+  } else {
+    drawCartoonEye(ctx, -eyeSep, eyeY, 4.1, 4.2, 0.6, 0.4);
+    drawCartoonEye(ctx, eyeSep, eyeY, 4.1, 4.2, -0.6, 0.4);
+
+    // Fierce angry inverted-V eyebrows
+    ctx.strokeStyle = INK_OUTLINE;
+    ctx.lineWidth = 2.5;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-eyeSep - 4.5, eyeY - 6.2);
+    ctx.lineTo(-1.8, eyeY - 3.0);
+    ctx.moveTo(eyeSep + 4.5, eyeY - 6.2);
+    ctx.lineTo(1.8, eyeY - 3.0);
+    ctx.stroke();
+
+    // Puffed-cheek rosy blushes & grumpy scowl
+    ctx.fillStyle = 'rgba(255, 234, 40, 0.45)';
+    ctx.beginPath();
+    ctx.arc(-13, -1.5, 3.2, 0, Math.PI * 2);
+    ctx.arc(13, -1.5, 3.2, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.strokeStyle = INK_OUTLINE;
+    ctx.lineWidth = 2.0;
+    ctx.beginPath();
+    ctx.moveTo(-5, 0.5);
+    ctx.quadraticCurveTo(0, -2.0, 5, 0.5);
+    ctx.stroke();
+  }
 
   if (flash > 0.01) {
     traceChamferRect(ctx, -hw, -hh, w, h, 9);
-    ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.88).toFixed(3)})`;
+    ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.84).toFixed(3)})`;
     ctx.fill();
   }
 
-  drawSplatoonHp(ctx, tile.hp, 0, 1, 13.5);
+  drawSplatoonHp(ctx, tile.hp, 0, 9.8, 12.5);
 }
 
 function drawBumperTile(
@@ -757,65 +1143,114 @@ function drawBumperTile(
   flash: number,
   time: number,
 ): void {
-  const r = CELL_SIZE * 0.36;
-  const pulse = 1 + 0.08 * Math.sin(time * 6.8 + tile.id);
+  const r = CELL_SIZE * 0.34;
+  const pulse = 1 + 0.08 * Math.sin(time * 7 + tile.id);
+  const dizzy = flash > 0.1 || tile.squash > 0.07;
 
-  // Splatoon Inflatable Vinyl Bumper!
+  // Bouncy Pufferfish Monster!
   ctx.beginPath();
   ctx.arc(1.5, 3, r, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(7, 9, 18, 0.58)';
+  ctx.fillStyle = 'rgba(7, 9, 18, 0.55)';
   ctx.fill();
 
-  // Bouncy outer yellow shock ring
-  ctx.beginPath();
-  ctx.arc(0, 0, r * 1.15 * pulse, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(255, 234, 40, 0.72)';
-  ctx.lineWidth = 2.2;
-  ctx.stroke();
+  // 8 cute short cartoon puffer spikes around perimeter
+  ctx.save();
+  ctx.scale(pulse, pulse);
+  ctx.fillStyle = '#ffea28';
+  ctx.strokeStyle = INK_OUTLINE;
+  ctx.lineWidth = 2.0;
+  ctx.lineJoin = 'round';
+  for (let i = 0; i < 8; i++) {
+    const a = (i * Math.PI * 2) / 8 + Math.sin(time * 4 + tile.id) * 0.04;
+    ctx.save();
+    ctx.rotate(a);
+    ctx.beginPath();
+    ctx.moveTo(r - 2.5, -3.2);
+    ctx.lineTo(r + 4.4, 0);
+    ctx.lineTo(r - 2.5, 3.2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.restore();
+  }
 
-  // Main glossy magenta vinyl dome
+  // Round plump pufferfish body (hot pink upper + bright turquoise belly)
   const domeGrad = ctx.createRadialGradient(-r * 0.3, -r * 0.35, 1.5, 0, 0, r);
-  domeGrad.addColorStop(0, '#ff9bd2');
-  domeGrad.addColorStop(0.42, `hsl(${hue}, 100%, 56%)`);
-  domeGrad.addColorStop(1, `hsl(${hue}, 94%, 34%)`);
+  domeGrad.addColorStop(0, '#ffa4d8');
+  domeGrad.addColorStop(0.45, `hsl(${hue}, 100%, 56%)`);
+  domeGrad.addColorStop(1, `hsl(${hue}, 94%, 36%)`);
 
   ctx.beginPath();
   ctx.arc(0, 0, r, 0, Math.PI * 2);
   ctx.fillStyle = domeGrad;
   ctx.fill();
-  ctx.strokeStyle = INK_OUTLINE;
-  ctx.lineWidth = 2.8;
-  ctx.stroke();
 
-  // Chunky turquoise inner ring + bright yellow cap
+  // Turquoise puffer belly patch
+  ctx.save();
+  ctx.clip();
   ctx.beginPath();
-  ctx.arc(0, 0, r * 0.62, 0, Math.PI * 2);
-  ctx.fillStyle = '#00e8d4';
+  ctx.ellipse(0, r * 0.62, r * 0.9, r * 0.58, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#7cf9ea';
   ctx.fill();
-  ctx.strokeStyle = INK_OUTLINE;
-  ctx.lineWidth = 2.2;
-  ctx.stroke();
+  ctx.restore();
 
   ctx.beginPath();
-  ctx.arc(0, 0, r * 0.3, 0, Math.PI * 2);
-  ctx.fillStyle = '#ffea28';
-  ctx.fill();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
   ctx.strokeStyle = INK_OUTLINE;
-  ctx.lineWidth = 1.8;
+  ctx.lineWidth = 2.6;
   ctx.stroke();
 
-  // Big cartoon jelly specular gleam
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.76)';
+  // Puffed rosy cheeks
+  ctx.fillStyle = 'rgba(255, 224, 92, 0.78)';
   ctx.beginPath();
-  ctx.ellipse(-r * 0.32, -r * 0.36, r * 0.28, r * 0.14, -0.6, 0, Math.PI * 2);
+  ctx.arc(-8.8, 2.2, 3.0, 0, Math.PI * 2);
+  ctx.arc(8.8, 2.2, 3.0, 0, Math.PI * 2);
   ctx.fill();
+
+  // Big goofy eyes (turn into dizzy spiral/ring eyes ◎ ◎ on hit!)
+  for (const sx of [-1, 1]) {
+    const ex = sx * 5.2;
+    const ey = -3.4;
+    if (dizzy) {
+      ctx.beginPath();
+      ctx.arc(ex, ey, 4.1, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.strokeStyle = INK_OUTLINE;
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(ex, ey, 2.2, 0, Math.PI * 2);
+      ctx.strokeStyle = INK_OUTLINE;
+      ctx.lineWidth = 1.3;
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(ex, ey, 0.9, 0, Math.PI * 2);
+      ctx.fillStyle = INK_OUTLINE;
+      ctx.fill();
+    } else {
+      drawCartoonEye(ctx, ex, ey, 3.9, 4.1, sx * 0.5, -0.3);
+    }
+  }
+
+  // Tiny puckered "o" puffer mouth
+  ctx.beginPath();
+  ctx.arc(0, 4.2, 2.3, 0, Math.PI * 2);
+  ctx.fillStyle = '#ff2474';
+  ctx.fill();
+  ctx.strokeStyle = INK_OUTLINE;
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
 
   if (flash > 0.01) {
     ctx.beginPath();
-    ctx.arc(0, 0, r * 1.04, 0, Math.PI * 2);
-    ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.88).toFixed(3)})`;
+    ctx.arc(0, 0, r, 0, Math.PI * 2);
+    ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.8).toFixed(3)})`;
     ctx.fill();
   }
+  ctx.restore();
 }
 
 function drawBlackHoleTile(
@@ -827,15 +1262,15 @@ function drawBlackHoleTile(
   const r = CELL_SIZE * 0.37;
   const rot = time * 3.4 + tile.id;
 
-  // Splatoon Fuzzy Ooze / Void Ink Vortex!
-  // Bubbling outer toxic ooze lobes
+  // Abyssal Gluttonous Vortex Monster!
+  // 1. Swirling purple-pink tentacles & ooze lobes
   ctx.save();
-  ctx.rotate(-rot * 0.45);
-  ctx.fillStyle = '#6c1fff';
+  ctx.rotate(-rot * 0.5);
+  ctx.fillStyle = '#7822ff';
   ctx.beginPath();
-  for (let i = 0; i < 10; i++) {
-    const a = (i * Math.PI * 2) / 10;
-    const br = r * (0.94 + 0.18 * Math.sin(time * 6 + i * 1.9));
+  for (let i = 0; i < 12; i++) {
+    const a = (i * Math.PI * 2) / 12;
+    const br = r * (i % 2 === 0 ? 1.12 + 0.12 * Math.sin(time * 7 + i) : 0.84);
     const px = Math.cos(a) * br;
     const py = Math.sin(a) * br;
     if (i === 0) ctx.moveTo(px, py);
@@ -848,34 +1283,79 @@ function drawBlackHoleTile(
   ctx.stroke();
   ctx.restore();
 
-  // Spinning hot-magenta/cyan whirlpool arms
+  // Spinning pink-violet whirlpool arms
   ctx.save();
   ctx.rotate(rot);
   for (let k = 0; k < 3; k++) {
     const a0 = (k * Math.PI * 2) / 3;
     ctx.beginPath();
-    ctx.arc(0, 0, r * 0.8, a0, a0 + Math.PI * 0.48);
+    ctx.arc(0, 0, r * 0.85, a0, a0 + Math.PI * 0.45);
     ctx.strokeStyle = k === 0 ? '#ff3ca6' : '#c06bff';
-    ctx.lineWidth = 3.2;
+    ctx.lineWidth = 3.0;
     ctx.lineCap = 'round';
     ctx.stroke();
   }
   ctx.restore();
 
-  // Deep pitch-black ink void center
+  // Pitch-black abyssal head sphere
   ctx.beginPath();
-  ctx.arc(0, 0, r * 0.56, 0, Math.PI * 2);
+  ctx.arc(0, 0, r * 0.72, 0, Math.PI * 2);
   ctx.fillStyle = '#090314';
   ctx.fill();
-  ctx.strokeStyle = '#ff66d4';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#ff54cb';
+  ctx.lineWidth = 2.0;
   ctx.stroke();
 
-  // Comic glossy shine dot
-  ctx.fillStyle = '#ffffff';
+  // Gaping toothed maw in lower half
+  const chew = Math.sin(time * 7 + tile.id) * 1.1;
+  const mawRy = 5.4 + chew;
+  ctx.save();
   ctx.beginPath();
-  ctx.arc(-r * 0.24, -r * 0.24, 2.2, 0, Math.PI * 2);
+  ctx.ellipse(0, 4.2, 8.8, mawRy, 0, 0, Math.PI * 2);
+  ctx.fillStyle = '#24042e';
   ctx.fill();
+  ctx.clip();
+
+  // Jagged white cartoon abyss teeth along top & bottom of maw
+  ctx.fillStyle = '#ffffff';
+  for (let t = -7.5; t <= 5; t += 4.2) {
+    ctx.beginPath();
+    ctx.moveTo(t, 4.2 - mawRy);
+    ctx.lineTo(t + 2.1, 4.2 - mawRy + 3.6);
+    ctx.lineTo(t + 4.2, 4.2 - mawRy);
+    ctx.closePath();
+    ctx.fill();
+
+    ctx.beginPath();
+    ctx.moveTo(t, 4.2 + mawRy);
+    ctx.lineTo(t + 2.1, 4.2 + mawRy - 3.6);
+    ctx.lineTo(t + 4.2, 4.2 + mawRy);
+    ctx.closePath();
+    ctx.fill();
+  }
+  ctx.restore();
+
+  ctx.beginPath();
+  ctx.ellipse(0, 4.2, 8.8, mawRy, 0, 0, Math.PI * 2);
+  ctx.strokeStyle = '#ff54cb';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  // Evil glowing squinted half-moon eyes above the maw
+  for (const sx of [-1, 1]) {
+    ctx.save();
+    ctx.translate(sx * 4.8, -4.5);
+    ctx.rotate(sx * 0.38);
+    ctx.beginPath();
+    ctx.arc(0, 0, 3.6, 0, Math.PI);
+    ctx.closePath();
+    ctx.fillStyle = '#ffea28';
+    ctx.fill();
+    ctx.strokeStyle = INK_OUTLINE;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+    ctx.restore();
+  }
 
   if (flash > 0.01) {
     ctx.beginPath();
@@ -902,25 +1382,57 @@ function drawBossCoreTile(
   const enraged = !!tile.bossPhaseTriggered;
   const activeHue = urgent || enraged ? 348 : hue;
 
-  // Splatoon Octarian Boss Street-Mech!
-  // 1. Rotating yellow/magenta danger caution ring behind boss
+  // Octarian Boss Mecha Monster!
+  // 1. Waving mechanical octopus tentacles on left & right flanks
+  for (const sx of [-1, 1]) {
+    for (let t = 0; t < 2; t++) {
+      const yBase = -8 + t * 22;
+      const wave = Math.sin(time * (enraged ? 8.5 : 4.5) + t * 1.8 + sx) * 5.5;
+      const tipX = sx * (hw + 8.5);
+      const tipY = yBase - 8 + wave;
+      const midX = sx * (hw + 4.5);
+      const midY = yBase + wave * 0.35;
+
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(sx * (hw - 4), yBase);
+      ctx.quadraticCurveTo(midX, midY, tipX, tipY);
+      ctx.strokeStyle = INK_OUTLINE;
+      ctx.lineWidth = 9;
+      ctx.stroke();
+
+      ctx.strokeStyle = enraged ? '#ff2455' : `hsl(${activeHue}, 96%, 54%)`;
+      ctx.lineWidth = 5;
+      ctx.stroke();
+
+      // Mechanical joint ring + glowing tip
+      ctx.beginPath();
+      ctx.arc(tipX, tipY, 3.2, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffea28';
+      ctx.fill();
+      ctx.strokeStyle = INK_OUTLINE;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+  }
+
+  // 2. Rotating danger caution ring behind boss
   ctx.save();
-  ctx.rotate(time * (urgent ? 2.1 : 0.9));
+  ctx.rotate(time * (urgent || enraged ? 2.2 : 0.9));
   ctx.setLineDash([12, 8]);
   ctx.beginPath();
-  ctx.arc(0, 0, hw * 1.12, 0, Math.PI * 2);
-  ctx.strokeStyle = urgent ? '#ff2455' : '#ffea28';
-  ctx.lineWidth = 3.4;
+  ctx.arc(0, 0, hw * 1.08, 0, Math.PI * 2);
+  ctx.strokeStyle = urgent || enraged ? '#ff2455' : '#ffea28';
+  ctx.lineWidth = 3.2;
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.restore();
 
-  // 2. Heavy comic drop shadow
+  // 3. Heavy comic drop shadow & armored chassis
   traceChamferRect(ctx, -hw + 2, -hh + 5, w, h, 14);
   ctx.fillStyle = 'rgba(7, 9, 18, 0.72)';
   ctx.fill();
 
-  // 3. Armored dark-chrome & vivid boss ink hull
   const bodyGrad = ctx.createLinearGradient(0, -hh, 0, hh);
   bodyGrad.addColorStop(0, `hsl(${activeHue}, 96%, 54%)`);
   bodyGrad.addColorStop(0.5, `hsl(${activeHue}, 90%, 36%)`);
@@ -930,14 +1442,13 @@ function drawBossCoreTile(
   ctx.fillStyle = bodyGrad;
   ctx.fill();
 
-  // Clipped inner graffiti details & sloshing ink level
   ctx.save();
   ctx.clip();
   ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
   traceRoundedRect(ctx, -hw + 6, -hh + 5, w - 12, 16, 6);
   ctx.fill();
 
-  // Caution stripe belt at bottom of boss chassis
+  // Caution stripe belt at bottom
   ctx.fillStyle = '#ffea28';
   ctx.fillRect(-hw, hh - 16, w, 16);
   ctx.fillStyle = INK_OUTLINE;
@@ -952,14 +1463,13 @@ function drawBossCoreTile(
   }
   ctx.restore();
 
-  // Thick black comic border + bright accent inner frame
   traceChamferRect(ctx, -hw, -hh, w, h, 14);
   ctx.strokeStyle = INK_OUTLINE;
   ctx.lineWidth = 3.6;
   ctx.stroke();
 
   traceChamferRect(ctx, -hw + 4, -hh + 4, w - 8, h - 8, 10);
-  ctx.strokeStyle = urgent ? '#ffea28' : 'rgba(255, 255, 255, 0.55)';
+  ctx.strokeStyle = urgent || enraged ? '#ffea28' : 'rgba(255, 255, 255, 0.55)';
   ctx.lineWidth = 1.6;
   ctx.stroke();
 
@@ -977,7 +1487,7 @@ function drawBossCoreTile(
     ctx.restore();
   }
 
-  // Skewed Splatoon HP Bar with white damage drain + 50% phase tick
+  // Skewed Splatoon HP Bar with white drain + 50% phase tick
   const barW = w - 20;
   const barH = 8;
   const barX = -barW * 0.5;
@@ -1003,70 +1513,101 @@ function drawBossCoreTile(
   ctx.fillStyle = INK_OUTLINE;
   ctx.fillRect(-1, barY, 2, barH);
 
-  // Expressive Octarian / Splatoon Boss Visor & Emblem
+  // Expressive Octarian Mecha Monster Face (angry brows + glowing eyes + enraged fanged maw!)
   const arch = tile.bossArchetype ?? 'aegis';
   ctx.save();
-  ctx.translate(0, -1);
-  if (arch === 'overmind') {
-    const scanX = Math.sin(time * 3.8) * 3;
-    // Angry Splatoon Inkling/Octoling goggles!
-    traceRoundedRect(ctx, -20, -10, 40, 14, 7);
-    ctx.fillStyle = INK_OUTLINE;
-    ctx.fill();
-    ctx.fillStyle = '#00f0ff';
+  if (arch === 'sovereign') {
+    // Royal crown sitting above eyes
     ctx.beginPath();
-    ctx.arc(-8 + scanX * 0.4, -3, 4.5, 0, Math.PI * 2);
-    ctx.arc(8 + scanX * 0.4, -3, 4.5, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.fillStyle = '#ffffff';
-    ctx.beginPath();
-    ctx.arc(-9.5 + scanX * 0.4, -4.5, 1.8, 0, Math.PI * 2);
-    ctx.arc(6.5 + scanX * 0.4, -4.5, 1.8, 0, Math.PI * 2);
-    ctx.fill();
-  } else if (arch === 'sovereign') {
-    ctx.beginPath();
-    ctx.moveTo(-17, 2);
-    ctx.lineTo(-20, -13);
-    ctx.lineTo(-9, -6);
-    ctx.lineTo(0, -17);
-    ctx.lineTo(9, -6);
-    ctx.lineTo(20, -13);
-    ctx.lineTo(17, 2);
+    ctx.moveTo(-14, -14);
+    ctx.lineTo(-16, -21);
+    ctx.lineTo(-7, -17);
+    ctx.lineTo(0, -23);
+    ctx.lineTo(7, -17);
+    ctx.lineTo(16, -21);
+    ctx.lineTo(14, -14);
     ctx.closePath();
     ctx.fillStyle = '#ffea28';
     ctx.fill();
     ctx.strokeStyle = INK_OUTLINE;
-    ctx.lineWidth = 2.4;
+    ctx.lineWidth = 2.0;
     ctx.stroke();
-  } else {
-    // Chunky Octarian Mech Eye
-    ctx.beginPath();
-    ctx.arc(0, -3, 12.5, 0, Math.PI * 2);
-    ctx.fillStyle = '#ffea28';
-    ctx.fill();
-    ctx.strokeStyle = INK_OUTLINE;
-    ctx.lineWidth = 2.6;
-    ctx.stroke();
+  }
 
+  const eyeColor = enraged ? '#ff1f4c' : arch === 'overmind' ? '#00f0ff' : '#ffea28';
+  const scanX = arch === 'overmind' ? Math.sin(time * 4) * 2.5 : 0;
+
+  // Big mecha boss eye visor band
+  traceRoundedRect(ctx, -24, -14, 48, 14, 7);
+  ctx.fillStyle = INK_OUTLINE;
+  ctx.fill();
+
+  for (const sx of [-1, 1]) {
+    const ex = sx * 11 + scanX * 0.5;
+    const ey = -7;
     ctx.beginPath();
-    ctx.arc(0, -3, 5.5 + pulse * 1.4, 0, Math.PI * 2);
+    ctx.ellipse(ex, ey, 6.0, 4.8 + (enraged ? pulse * 0.8 : 0), 0, 0, Math.PI * 2);
+    ctx.fillStyle = eyeColor;
+    ctx.fill();
+
+    // Fierce glowing pupil slit
+    ctx.beginPath();
+    ctx.ellipse(ex, ey, enraged ? 2.1 : 2.7, 3.6, 0, 0, Math.PI * 2);
     ctx.fillStyle = INK_OUTLINE;
     ctx.fill();
 
     ctx.beginPath();
-    ctx.arc(-3.5, -6.5, 2.5, 0, Math.PI * 2);
+    ctx.arc(ex - 1.8, ey - 1.6, 1.5, 0, Math.PI * 2);
     ctx.fillStyle = '#ffffff';
     ctx.fill();
+  }
+
+  // Exaggerated angry eyebrows
+  ctx.strokeStyle = enraged ? '#ffea28' : '#ffffff';
+  ctx.lineWidth = 2.6;
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-22, -15);
+  ctx.lineTo(-4, -10.5);
+  ctx.moveTo(22, -15);
+  ctx.lineTo(4, -10.5);
+  ctx.stroke();
+
+  // Enraged gaping roaring mouth with jagged white fangs when < 50% HP!
+  if (enraged) {
+    traceRoundedRect(ctx, -18, 0.5, 36, 10, 4.5);
+    ctx.fillStyle = '#180410';
+    ctx.fill();
+    ctx.strokeStyle = INK_OUTLINE;
+    ctx.lineWidth = 2.0;
+    ctx.stroke();
+
+    ctx.fillStyle = '#ffffff';
+    for (let tx = -14; tx <= 10; tx += 7) {
+      ctx.beginPath();
+      ctx.moveTo(tx, 1);
+      ctx.lineTo(tx + 3.2, 5.2);
+      ctx.lineTo(tx + 6.4, 1);
+      ctx.closePath();
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.moveTo(tx + 1, 10);
+      ctx.lineTo(tx + 4, 5.8);
+      ctx.lineTo(tx + 7, 10);
+      ctx.closePath();
+      ctx.fill();
+    }
   }
   ctx.restore();
 
   if (flash > 0.01) {
     traceChamferRect(ctx, -hw, -hh, w, h, 14);
-    ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.85).toFixed(3)})`;
+    ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.82).toFixed(3)})`;
     ctx.fill();
   }
 
-  drawSplatoonHp(ctx, tile.hp, 0, 14, 17);
+  drawSplatoonHp(ctx, tile.hp, 0, enraged ? 19 : 16, 16);
 
   if (bossTurnsLeft !== null) {
     ctx.save();
@@ -1091,34 +1632,44 @@ function drawTileStatusOverlays(
   h: number,
   time: number,
 ): void {
-  // 1. Splatoon Big Bubbler glossy soap-bubble forcefield shield!
+  // 1. Shield Elite -> Transparent Bubble Space-Helmet Visor!
   if ((tile.shieldHp ?? 0) > 0) {
-    const wobble = 1 + 0.025 * Math.sin(time * 7 + tile.id);
+    const wobble = 1 + 0.022 * Math.sin(time * 7 + tile.id);
     ctx.save();
     ctx.scale(wobble, wobble);
-    traceRoundedRect(ctx, -hw - 3, -hh - 3, w + 6, h + 6, 11);
-    ctx.fillStyle = 'rgba(0, 238, 255, 0.22)';
+
+    // Bubble glass helmet shell
+    traceRoundedRect(ctx, -hw - 3, -hh - 3.5, w + 6, h + 6.5, 13);
+    ctx.fillStyle = 'rgba(0, 238, 255, 0.2)';
     ctx.fill();
     ctx.strokeStyle = INK_OUTLINE;
-    ctx.lineWidth = 4.4;
+    ctx.lineWidth = 4.2;
     ctx.stroke();
-    ctx.strokeStyle = '#5ef7ff';
+    ctx.strokeStyle = '#6cf8ff';
     ctx.lineWidth = 2.4;
     ctx.stroke();
 
-    // Big glossy cartoon bubble highlight arc
-    ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+    // Helmet neck/visor collar rim along lower edge
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.72)';
     ctx.lineWidth = 2.0;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(-hw + 3, -hh - 0.5);
-    ctx.lineTo(-hw + 14, -hh - 0.5);
+    ctx.moveTo(-hw + 4, -hh - 0.5);
+    ctx.quadraticCurveTo(0, -hh - 2.5, -hw + 16, -hh - 0.5);
     ctx.stroke();
 
+    // Curved glass glare crescent on helmet visor
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(-hw + 9, -hh + 9, 6.5, Math.PI * 1.05, Math.PI * 1.48);
+    ctx.stroke();
+
+    // Top helmet bubble pips for shield count
     const pips = Math.min(3, tile.shieldHp ?? 1);
     for (let i = 0; i < pips; i++) {
       const px = hw - 5 - i * 8;
-      const py = -hh + 5;
+      const py = -hh + 4;
       ctx.beginPath();
       ctx.arc(px, py, 3.6, 0, Math.PI * 2);
       ctx.fillStyle = '#00f0ff';
@@ -1130,32 +1681,53 @@ function drawTileStatusOverlays(
     ctx.restore();
   }
 
-  // 2. Regen Crystal juicy lime sticker badge (+)
+  // 2. Regen Elite -> Green-Cross Nurse Cap + Cute Band-Aid Sticker!
   if ((tile.regenRate ?? 0) > 0) {
-    const gx = -hw + 8.5;
-    const gy = -hh + 8.5;
-    const bg = tile.corroded ? '#b56bff' : '#b8ff1a';
-
+    // Crisp white Nurse Cap perched on top-left
+    const nx = -hw + 12;
+    const ny = -hh - 0.5;
+    ctx.save();
     ctx.beginPath();
-    ctx.arc(gx, gy, 6.8, 0, Math.PI * 2);
-    ctx.fillStyle = bg;
+    ctx.moveTo(nx - 8.5, ny + 3.5);
+    ctx.lineTo(nx - 6.5, ny - 5.2);
+    ctx.lineTo(nx + 6.5, ny - 5.2);
+    ctx.lineTo(nx + 8.5, ny + 3.5);
+    ctx.closePath();
+    ctx.fillStyle = '#ffffff';
     ctx.fill();
     ctx.strokeStyle = INK_OUTLINE;
-    ctx.lineWidth = 2;
+    ctx.lineWidth = 2.0;
+    ctx.lineJoin = 'round';
     ctx.stroke();
 
-    ctx.strokeStyle = INK_OUTLINE;
+    // Green medical cross (+) on nurse cap
+    ctx.strokeStyle = tile.corroded ? '#b56bff' : '#2ee86c';
     ctx.lineWidth = 2.4;
     ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.moveTo(gx - 3.2, gy);
-    ctx.lineTo(gx + 3.2, gy);
-    ctx.moveTo(gx, gy - 3.2);
-    ctx.lineTo(gx, gy + 3.2);
+    ctx.moveTo(nx - 3.0, ny - 0.8);
+    ctx.lineTo(nx + 3.0, ny - 0.8);
+    ctx.moveTo(nx, ny - 3.8);
+    ctx.lineTo(nx, ny + 2.2);
     ctx.stroke();
+    ctx.restore();
+
+    // Cute diagonal band-aid on cheek
+    ctx.save();
+    ctx.translate(hw - 7.5, -hh + 10.5);
+    ctx.rotate(-0.48);
+    traceRoundedRect(ctx, -5.5, -2.5, 11, 5, 2.2);
+    ctx.fillStyle = '#ffdcb8';
+    ctx.fill();
+    ctx.strokeStyle = INK_OUTLINE;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(-2, -2, 4, 4);
+    ctx.restore();
   }
 
-  // 3. Blitz 2-step Squid-Surge yellow chevrons (▼▼) or Cryo Frozen ice cube
+  // 3. Blitz Elite -> Hot-Blooded Burning Headband + Dash Chevrons (▼▼) or Cryo Frozen Cube
   if (tile.fastStep) {
     if (tile.cryoFrozen) {
       traceRoundedRect(ctx, -hw + 1, -hh + 1, w - 2, h - 2, 7);
@@ -1165,23 +1737,57 @@ function drawTileStatusOverlays(
       ctx.lineWidth = 2;
       ctx.stroke();
     } else {
-      const shift = Math.sin(time * 12 + tile.id) * 1.4;
+      const flutter = Math.sin(time * 16 + tile.id) * 2.4;
+      // Burning red/gold hot-blooded headband across forehead!
+      ctx.save();
+      traceRoundedRect(ctx, -hw + 1, -hh + 1.5, w - 2, 5.2, 2.5);
+      ctx.fillStyle = '#ff2455';
+      ctx.fill();
+      ctx.strokeStyle = INK_OUTLINE;
+      ctx.lineWidth = 1.8;
+      ctx.stroke();
+
+      // Headband knot & whipping tails on right edge
+      ctx.beginPath();
+      ctx.moveTo(hw - 1, -hh + 4);
+      ctx.lineTo(hw + 6.5, -hh + 1.5 + flutter * 0.5);
+      ctx.lineTo(hw + 4.5, -hh + 5.5 + flutter * 0.5);
+      ctx.closePath();
+      ctx.fillStyle = '#ff6a00';
+      ctx.fill();
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.moveTo(hw - 1, -hh + 5);
+      ctx.lineTo(hw + 6.0, -hh + 7.5 - flutter * 0.5);
+      ctx.lineTo(hw + 3.5, -hh + 10.5 - flutter * 0.5);
+      ctx.closePath();
+      ctx.fillStyle = '#ffea28';
+      ctx.fill();
+      ctx.stroke();
+      ctx.restore();
+
+      // Double dash chevrons (▼▼) tucked at bottom corners so center HP stays crisp
+      const shift = Math.sin(time * 12 + tile.id) * 1.2;
       ctx.save();
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.beginPath();
-      ctx.moveTo(-6.5, hh - 10 + shift);
-      ctx.lineTo(0, hh - 4.5 + shift);
-      ctx.lineTo(6.5, hh - 10 + shift);
-      ctx.moveTo(-6.5, hh - 15.5 + shift);
-      ctx.lineTo(0, hh - 10 + shift);
-      ctx.lineTo(6.5, hh - 15.5 + shift);
-      ctx.strokeStyle = INK_OUTLINE;
-      ctx.lineWidth = 4.6;
-      ctx.stroke();
-      ctx.strokeStyle = '#ffea28';
-      ctx.lineWidth = 2.2;
-      ctx.stroke();
+      for (const sx of [-1, 1]) {
+        const cx = sx * (hw - 7.5);
+        ctx.beginPath();
+        ctx.moveTo(cx - 4.2, hh - 6.5 + shift);
+        ctx.lineTo(cx, hh - 2.5 + shift);
+        ctx.lineTo(cx + 4.2, hh - 6.5 + shift);
+        ctx.moveTo(cx - 4.2, hh - 10.5 + shift);
+        ctx.lineTo(cx, hh - 6.5 + shift);
+        ctx.lineTo(cx + 4.2, hh - 10.5 + shift);
+        ctx.strokeStyle = INK_OUTLINE;
+        ctx.lineWidth = 4.0;
+        ctx.stroke();
+        ctx.strokeStyle = '#ffea28';
+        ctx.lineWidth = 1.9;
+        ctx.stroke();
+      }
       ctx.restore();
     }
   }
@@ -1238,7 +1844,7 @@ function drawTileStatusOverlays(
 }
 
 /**
- * Shared Splatoon street-ink tile renderer used identically on both the live battlefield
+ * Shared Splatoon street-ink monster renderer used identically on both the live battlefield
  * and the First-Encounter Tutorial / Object Codex Retina thumbnails.
  */
 export function drawTileArtwork(
@@ -1258,7 +1864,7 @@ export function drawTileArtwork(
   if (tile.kind === 'square') {
     drawSquareTile(ctx, tile, hw, hh, w, h, hue, flash, time);
   } else if (isTriangleKind(tile.kind)) {
-    drawTriangleTile(ctx, tile, tile.kind, hw, hh, w, h, hue, flash);
+    drawTriangleTile(ctx, tile, tile.kind, hw, hh, w, h, hue, flash, time);
   } else if (tile.kind === 'add_ball') {
     drawAddBallTile(ctx, tile, hue, flash, time);
   } else if (tile.kind === 'splitter') {
@@ -1311,7 +1917,7 @@ export function createTutorialSampleTile(id: TutorialItemId): Tile {
         maxHp: 500,
         displayHp: 460,
         hue: 338,
-        bossName: '守卫巨核',
+        bossName: '章鱼机甲王',
         bossArchetype: 'aegis',
         shieldHp: 2,
         maxShieldHp: 2,
@@ -1427,7 +2033,6 @@ export function renderTutorialThumbnail(
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, cssSize, cssSize);
 
-  // Urban skatepark concrete tile swatch background
   ctx.fillStyle = '#1b1f30';
   ctx.fillRect(0, 0, cssSize, cssSize);
   ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
@@ -1460,11 +2065,472 @@ export function renderTutorialThumbnail(
   const w = sample.widthCells * CELL_SIZE - 4;
   const h = sample.heightCells * CELL_SIZE - 4;
   const maxDim = Math.max(w, h);
-  const fitScale = id === 'boss_core' ? (cssSize - 10) / maxDim : (cssSize - 12) / (CELL_SIZE - 4);
+  const fitScale = id === 'boss_core' ? (cssSize - 14) / maxDim : (cssSize - 14) / (CELL_SIZE - 4);
 
   ctx.save();
   ctx.translate(cssSize * 0.5, cssSize * 0.5);
   ctx.scale(fitScale, fitScale);
   drawTileArtwork(ctx, sample, w, h, time, id === 'boss_core' ? 5 : null, null);
   ctx.restore();
+}
+
+function drawHeroHeadBase(
+  ctx: CanvasRenderingContext2D,
+  skinColor: string,
+  outlineColor: string,
+): void {
+  // Neck / collar
+  ctx.beginPath();
+  ctx.moveTo(-11, 18);
+  ctx.lineTo(-14, 29);
+  ctx.lineTo(14, 29);
+  ctx.lineTo(11, 18);
+  ctx.closePath();
+  ctx.fillStyle = '#1e2236';
+  ctx.fill();
+  ctx.strokeStyle = outlineColor;
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+
+  // Chubby Splatoon anime head
+  ctx.beginPath();
+  ctx.ellipse(0, 3, 17.5, 16.5, 0, 0, Math.PI * 2);
+  ctx.fillStyle = skinColor;
+  ctx.fill();
+  ctx.strokeStyle = outlineColor;
+  ctx.lineWidth = 2.6;
+  ctx.stroke();
+}
+
+function drawInklingMaskEyes(
+  ctx: CanvasRenderingContext2D,
+  eyeColor: string,
+  blinking: boolean,
+  time: number,
+  locked: boolean,
+): void {
+  if (locked) return;
+  // Iconic Splatoon Inkling black eye-mask bridge
+  ctx.fillStyle = INK_OUTLINE;
+  traceRoundedRect(ctx, -12.5, -2.5, 25, 10, 5);
+  ctx.fill();
+
+  const look = Math.sin(time * 1.9) * 0.8;
+  for (const sx of [-1, 1]) {
+    const ex = sx * 6.4;
+    const ey = 2.5;
+    if (blinking) {
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.2;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(ex, ey + 0.5, 3.2, Math.PI * 1.1, Math.PI * 1.9);
+      ctx.stroke();
+    } else {
+      ctx.beginPath();
+      ctx.ellipse(ex, ey, 4.1, 4.6, 0, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(ex + look, ey + 0.4, 2.7, 0, Math.PI * 2);
+      ctx.fillStyle = eyeColor;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(ex + look, ey + 0.4, 1.4, 0, Math.PI * 2);
+      ctx.fillStyle = INK_OUTLINE;
+      ctx.fill();
+
+      ctx.beginPath();
+      ctx.arc(ex - 1.3, ey - 1.5, 1.3, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+    }
+  }
+}
+
+function drawHeroArtwork(
+  ctx: CanvasRenderingContext2D,
+  heroId: HeroId,
+  time: number,
+  locked: boolean,
+): void {
+  const def = HERO_DEFS[heroId] ?? HERO_DEFS.inkling_ace;
+  const hue = def.inkHue;
+  const inkFill = locked ? '#252a3f' : `hsl(${hue}, 98%, 54%)`;
+  const inkDeep = locked ? '#1a1e30' : `hsl(${hue}, 90%, 38%)`;
+  const skin = locked ? '#1b1f31' : '#ffe0c8';
+  const outline = locked ? '#0e111d' : INK_OUTLINE;
+  const blink = (time * 0.8 + hue) % 3.5 > 3.35;
+  const sway = Math.sin(time * 3.8) * 1.5;
+
+  if (heroId === 'inkling_ace') {
+    // Back lime squid tentacle locks
+    for (const sx of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(sx * 12, -4);
+      ctx.quadraticCurveTo(sx * 24, 6 + sway, sx * 21, 20 + sway);
+      ctx.quadraticCurveTo(sx * 14, 18, sx * 12, 8);
+      ctx.closePath();
+      ctx.fillStyle = inkDeep;
+      ctx.fill();
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+    }
+
+    drawHeroHeadBase(ctx, skin, outline);
+    drawInklingMaskEyes(ctx, '#4ce016', blink, time, locked);
+
+    // Confident toothy grin
+    if (!locked) {
+      ctx.beginPath();
+      ctx.moveTo(-6, 10.5);
+      ctx.quadraticCurveTo(0, 16.5, 6.5, 10.5);
+      ctx.closePath();
+      ctx.fillStyle = '#ffffff';
+      ctx.fill();
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 1.9;
+      ctx.stroke();
+    }
+
+    // Sweeping fluorescent-lime squid tentacle bangs + pointy ink ears
+    ctx.fillStyle = inkFill;
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 2.4;
+    ctx.lineJoin = 'round';
+
+    // Top pointy squid crest & front bangs
+    ctx.beginPath();
+    ctx.moveTo(-18, -2);
+    ctx.quadraticCurveTo(-18, -21, 0, -24);
+    ctx.quadraticCurveTo(18, -21, 18, -2);
+    ctx.quadraticCurveTo(12, -6, 6, -10);
+    ctx.quadraticCurveTo(1, -3, -3, -9);
+    ctx.quadraticCurveTo(-11, -5, -18, -2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Suction-cup highlight spots on tentacles
+    if (!locked) {
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.beginPath();
+      ctx.arc(-8, -14, 2.2, 0, Math.PI * 2);
+      ctx.arc(9, -13, 2.0, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Sleek black forehead goggles
+    traceRoundedRect(ctx, -16, -19, 32, 9.5, 4.5);
+    ctx.fillStyle = locked ? '#1d2236' : '#181c2c';
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 2.2;
+    ctx.stroke();
+
+    if (!locked) {
+      for (const sx of [-1, 1]) {
+        traceRoundedRect(ctx, sx * 7.5 - 5.5, -17.2, 11, 6, 3);
+        ctx.fillStyle = '#00e8d4';
+        ctx.fill();
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+        ctx.fillRect(sx * 7.5 - 4, -16.4, 5, 1.8);
+      }
+    }
+  } else if (heroId === 'octo_punk') {
+    // Hot-pink curly Octoling side curls
+    for (const sx of [-1, 1]) {
+      ctx.beginPath();
+      ctx.arc(sx * 16, 8 + sway * 0.6, 8.5, 0, Math.PI * 2);
+      ctx.fillStyle = inkDeep;
+      ctx.fill();
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+    }
+
+    drawHeroHeadBase(ctx, skin, outline);
+
+    // Street band-aid across cheek + cool smirk
+    if (!locked) {
+      ctx.save();
+      ctx.translate(-9.5, 9.5);
+      ctx.rotate(-0.35);
+      traceRoundedRect(ctx, -5, -2.2, 10, 4.4, 2);
+      ctx.fillStyle = '#ffdcb8';
+      ctx.fill();
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 1.4;
+      ctx.stroke();
+      ctx.restore();
+
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 2.1;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(-4, 11.5);
+      ctx.quadraticCurveTo(2, 13.5, 7, 10);
+      ctx.stroke();
+    }
+
+    // Voluminous hot-pink Octoling swirl hairdo
+    ctx.fillStyle = inkFill;
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 2.5;
+    ctx.beginPath();
+    ctx.moveTo(-17, -1);
+    ctx.quadraticCurveTo(-20, -21, 1, -23);
+    ctx.quadraticCurveTo(21, -20, 17, -2);
+    ctx.quadraticCurveTo(9, -11, 0, -7);
+    ctx.quadraticCurveTo(-9, -11, -17, -1);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Curly octo-tentacle suction rings on hair curl
+    if (!locked) {
+      ctx.strokeStyle = '#ff9bd2';
+      ctx.lineWidth = 1.8;
+      ctx.beginPath();
+      ctx.arc(-8, -14, 2.8, 0, Math.PI * 2);
+      ctx.arc(8, -14.5, 2.4, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+
+    // Angular street-punk sunglasses!
+    for (const sx of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(sx * 1.5, -1);
+      ctx.lineTo(sx * 14.5, -3.5);
+      ctx.lineTo(sx * 13.5, 5.5);
+      ctx.lineTo(sx * 2.5, 5.5);
+      ctx.closePath();
+      ctx.fillStyle = locked ? '#1d2236' : '#121524';
+      ctx.fill();
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+
+      if (!locked) {
+        ctx.strokeStyle = '#ff2474';
+        ctx.lineWidth = 2.0;
+        ctx.beginPath();
+        ctx.moveTo(sx * 4, 0);
+        ctx.lineTo(sx * 11, 3.5);
+        ctx.stroke();
+      }
+    }
+    ctx.fillStyle = outline;
+    ctx.fillRect(-2, -1, 4, 2.6);
+  } else if (heroId === 'reef_tech') {
+    // Turquoise twin-tail tentacle locks bobbing on both sides
+    for (const sx of [-1, 1]) {
+      ctx.beginPath();
+      ctx.moveTo(sx * 14, -4);
+      ctx.quadraticCurveTo(sx * 27, 4 + sway, sx * 22, 23 + sway);
+      ctx.quadraticCurveTo(sx * 15, 20, sx * 13, 8);
+      ctx.closePath();
+      ctx.fillStyle = inkFill;
+      ctx.fill();
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 2.4;
+      ctx.stroke();
+    }
+
+    drawHeroHeadBase(ctx, skin, outline);
+    drawInklingMaskEyes(ctx, '#00d8c6', blink, time, locked);
+
+    if (!locked) {
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 2.0;
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.arc(0, 10, 4.2, 0.12 * Math.PI, 0.88 * Math.PI);
+      ctx.stroke();
+    }
+
+    // Turquoise bangs
+    ctx.fillStyle = inkFill;
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-17, -2);
+    ctx.quadraticCurveTo(-16, -20, 0, -21);
+    ctx.quadraticCurveTo(16, -20, 17, -2);
+    ctx.quadraticCurveTo(8, -10, 0, -6);
+    ctx.quadraticCurveTo(-8, -10, -17, -2);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+
+    // Cyber DJ Headphones arch + glowing cyan earcups!
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 6.2;
+    ctx.beginPath();
+    ctx.arc(0, -2, 20, Math.PI * 1.08, Math.PI * 1.92);
+    ctx.stroke();
+    ctx.strokeStyle = locked ? '#252a3f' : '#eef3ff';
+    ctx.lineWidth = 3.2;
+    ctx.stroke();
+
+    for (const sx of [-1, 1]) {
+      traceRoundedRect(ctx, sx * 17.5 - 4.2, -5.5, 8.4, 15, 4);
+      ctx.fillStyle = locked ? '#22273a' : '#252b44';
+      ctx.fill();
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+      if (!locked) {
+        ctx.beginPath();
+        ctx.arc(sx * 17.5, 2, 2.5, 0, Math.PI * 2);
+        ctx.fillStyle = '#00f0ff';
+        ctx.fill();
+      }
+    }
+  } else {
+    // gold_captain: Golden Pirate Captain Hat + Eyepatch + Glorious Gold Mustache!
+    drawHeroHeadBase(ctx, skin, outline);
+
+    // Determined gleaming golden eye on right + eyepatch on left
+    if (!locked) {
+      drawCartoonEye(ctx, 6.8, 2, 4.1, 4.3, -0.5, 0.2, '#ffb800');
+
+      // Eyepatch strap & patch on left eye
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 2.4;
+      ctx.beginPath();
+      ctx.moveTo(-16, -3);
+      ctx.lineTo(14, -10);
+      ctx.stroke();
+
+      ctx.beginPath();
+      ctx.arc(-6.8, 2, 5.0, 0, Math.PI * 2);
+      ctx.fillStyle = '#181c2c';
+      ctx.fill();
+      ctx.strokeStyle = '#ffea28';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+
+      // Glorious golden squid-whisker mustache!
+      for (const sx of [-1, 1]) {
+        ctx.beginPath();
+        ctx.moveTo(0, 9.5);
+        ctx.quadraticCurveTo(sx * 8, 6.5, sx * 13, 12.5);
+        ctx.quadraticCurveTo(sx * 7, 15.5, 0, 12.5);
+        ctx.closePath();
+        ctx.fillStyle = inkFill;
+        ctx.fill();
+        ctx.strokeStyle = outline;
+        ctx.lineWidth = 2.0;
+        ctx.stroke();
+      }
+    }
+
+    // Grand gold-trimmed pirate captain hat
+    ctx.beginPath();
+    ctx.moveTo(-22, -6);
+    ctx.quadraticCurveTo(-18, -24, 0, -26);
+    ctx.quadraticCurveTo(18, -24, 22, -6);
+    ctx.quadraticCurveTo(0, -11, -22, -6);
+    ctx.closePath();
+    ctx.fillStyle = locked ? '#1e2336' : '#1b2038';
+    ctx.fill();
+    ctx.strokeStyle = outline;
+    ctx.lineWidth = 2.6;
+    ctx.stroke();
+
+    // Gold brim stripe + front squid-emblem medallion
+    ctx.strokeStyle = locked ? '#2d334c' : '#ffea28';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.moveTo(-19, -8);
+    ctx.quadraticCurveTo(0, -13, 19, -8);
+    ctx.stroke();
+
+    if (!locked) {
+      ctx.beginPath();
+      ctx.arc(0, -17, 4.2, 0, Math.PI * 2);
+      ctx.fillStyle = '#ffea28';
+      ctx.fill();
+      ctx.strokeStyle = outline;
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+  }
+}
+
+/**
+ * Dynamically renders an animated Splatoon-style anthropomorphic hero portrait onto a `<canvas>`.
+ * Renders a locked silhouette with a padlock badge when `locked === true`.
+ */
+export function renderHeroPortrait(
+  canvas: HTMLCanvasElement,
+  heroId: HeroId,
+  time: number,
+  locked = false,
+): void {
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
+
+  const def = HERO_DEFS[heroId] ?? HERO_DEFS.inkling_ace;
+  const dpr = typeof window !== 'undefined' ? Math.min(window.devicePixelRatio || 1, 2) : 2;
+  const cssSize = canvas.clientWidth > 20 ? Math.round(canvas.clientWidth) : 72;
+  const targetPx = Math.round(cssSize * dpr);
+  if (canvas.width !== targetPx || canvas.height !== targetPx) {
+    canvas.width = targetPx;
+    canvas.height = targetPx;
+  }
+
+  const virtualScale = (cssSize * dpr) / 72;
+  ctx.setTransform(virtualScale, 0, 0, virtualScale, 0, 0);
+  ctx.clearRect(0, 0, 72, 72);
+
+  // Stylised ink-badge backdrop
+  const bgGrad = ctx.createRadialGradient(36, 32, 4, 36, 36, 42);
+  if (locked) {
+    bgGrad.addColorStop(0, '#22273a');
+    bgGrad.addColorStop(1, '#101320');
+  } else {
+    bgGrad.addColorStop(0, `hsla(${def.inkHue}, 95%, 54%, 0.48)`);
+    bgGrad.addColorStop(1, '#131729');
+  }
+  ctx.fillStyle = bgGrad;
+  ctx.fillRect(0, 0, 72, 72);
+
+  if (!locked) {
+    drawInkSplat(ctx, 36, 36, 26, def.inkHue, def.inkHue, 0.32);
+  }
+
+  const bob = locked ? 0 : Math.sin(time * 3.4 + def.inkHue * 0.05) * 1.4;
+  ctx.save();
+  ctx.translate(36, 39 + bob);
+  drawHeroArtwork(ctx, heroId, time, locked);
+  ctx.restore();
+
+  if (locked) {
+    // Crisp golden padlock badge in center-bottom
+    ctx.save();
+    ctx.translate(36, 46);
+    ctx.strokeStyle = '#ffea28';
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.arc(0, -4, 4.5, Math.PI, 0);
+    ctx.stroke();
+
+    traceRoundedRect(ctx, -6.5, -4, 13, 10, 3);
+    ctx.fillStyle = '#ffea28';
+    ctx.fill();
+    ctx.strokeStyle = INK_OUTLINE;
+    ctx.lineWidth = 1.8;
+    ctx.stroke();
+
+    ctx.fillStyle = INK_OUTLINE;
+    ctx.beginPath();
+    ctx.arc(0, 1, 1.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
 }

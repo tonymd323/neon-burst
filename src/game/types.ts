@@ -41,6 +41,61 @@ export type BossArchetype = 'aegis' | 'overmind' | 'sovereign' | 'titan';
 
 export type StarterCoreId = 'thunder_core' | 'phantom_core' | 'fusion_core';
 
+export type HeroId = 'inkling_ace' | 'octo_punk' | 'reef_tech' | 'gold_captain';
+
+export type EquipSlot = 'weapon' | 'charm';
+
+export type EquipId =
+  | 'splat_nozzle'
+  | 'heavy_roller'
+  | 'dual_squelcher'
+  | 'ink_tank_plus'
+  | 'bubbler_badge'
+  | 'golden_egg_charm';
+
+export interface HeroDef {
+  id: HeroId;
+  name: string;
+  title: string;
+  inkHue: number;
+  accentHex: string;
+  unlockCost: number;
+  passiveTitle: string;
+  passiveDesc: string;
+}
+
+export interface EquipDef {
+  id: EquipId;
+  slot: EquipSlot;
+  name: string;
+  icon: string;
+  unlockCost: number;
+  desc: string;
+}
+
+export interface MetaState {
+  inkCoins: number;
+  selectedHero: HeroId;
+  heroLevels: Record<HeroId, number>; // 0 = locked, 1..5 = unlocked level
+  equippedWeapon: EquipId;
+  equippedCharm: EquipId;
+  equipLevels: Record<EquipId, number>; // 0 = locked, 1..3 = unlocked level
+}
+
+export interface MetaBonuses {
+  heroHue: number;
+  bonusBalls: number;
+  damageMult: number;
+  bonusCritChance: number;
+  bonusCritMult: number;
+  startOverdriveCharge: number;
+  overdriveChargeMult: number;
+  bonusShield: number;
+  bonusRerolls: number;
+  coinMult: number;
+  scoreBonusMult: number;
+}
+
 export type PerkRarity = 'common' | 'rare' | 'epic' | 'cursed';
 
 export type PerkId =
@@ -266,4 +321,8 @@ export interface GameSnapshot {
   endlessAbyss: boolean;
   runDurationSec: number;
   topPerksSummary: string;
+  heroId: HeroId;
+  heroInkHue: number;
+  inkCoins: number;
+  lastRunCoinsEarned: number;
 }
