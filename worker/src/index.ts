@@ -20,6 +20,21 @@ interface Env {
   DB: D1Database;
   JWT_SECRET: string;
   ALLOWED_ORIGINS?: string;
+  SUPABASE_URL?: string;
+  SUPABASE_ANON_KEY?: string;
+}
+
+// Daily ping so the free Supabase project never hits the 7-day inactivity pause.
+async function pingSupabase(env: Env): Promise<{ ok: boolean; status: number }> {
+  if (!env.SUPABASE_URL || !env.SUPABASE_ANON_KEY) {
+    return { ok: false, status: 0 };
+  }
+  const res = await fetch(`${env.SUPABASE_URL}/rest/v1/rpc/nb_get_leaderboard`, {
+    method: 'POST',
+    headers: { apikey: env.SUPABASE_ANON_KEY, 'Content-Type': 'application/json' },
+    body: JSON.stringify({ p_mode: 'roguelite', p_limit: 1 }),
+  });
+  return { ok: res.ok, status: res.status };
 }
 
 interface UserRow {
@@ -469,6 +484,10 @@ async function getRankForUser(
 }
 
 export default {
+  async scheduled(_event: unknown, env: Env): Promise<void> {
+    await pingSupabase(env);
+  },
+
   async fetch(request: Request, env: Env): Promise<Response> {
     if (request.method === 'OPTIONS') {
       return new Response(null, { status: 204, headers: buildCorsHeaders(request, env) });
@@ -479,6 +498,10 @@ export default {
     const ip = request.headers.get('CF-Connecting-IP') ?? 'local';
 
     try {
+      if (request.method === 'GET' && path === '/api/keepalive') {
+        return jsonResponse(request, env, await pingSupabase(env));
+      }
+
       if (request.method === 'GET' && path === '/api/health') {
         return jsonResponse(request, env, { ok: true, service: 'neon-burst-api' });
       }

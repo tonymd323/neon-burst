@@ -6,3 +6,10 @@ compatibility_date = "2025-11-01"
 binding = "DB"
 database_name = "neon-burst-db"
 database_id = "efaeb5c8-8065-461d-a940-9b878411f28a"
+
+[vars]
+SUPABASE_URL = "https://nahhzoyvbfkrkdledzsg.supabase.co"
+SUPABASE_ANON_KEY = "sb_publishable_kCqiul7V1nVAfDNpDKJoLw_aLD0HuAF"
+
+[triggers]
+crons = ["0 3 * * *"]
