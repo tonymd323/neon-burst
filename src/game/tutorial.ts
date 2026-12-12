@@ -41,7 +41,7 @@ export const TUTORIAL_ITEMS: Record<TutorialItemId, TutorialItemDef> = {
     name: '能量护盾块',
     tag: '精英 · 触底-2护盾',
     accent: 'cyan',
-    tip: '外层包裹蓝色能量护盾，普通弹珠命中时优先消耗护盾层数且不扣本体血量。',
+    tip: '外层包裹蓝青色全息护盾框与右上角菱形层数标记，普通弹珠命中时优先消耗护盾层数且不扣本体血量。',
     counterTip: '克制：「破盾重击」词条、聚变炸弹或超载大招可瞬间震碎护盾并触发易伤！',
   },
   regen_elite: {
@@ -59,7 +59,7 @@ export const TUTORIAL_ITEMS: Record<TutorialItemId, TutorialItemDef> = {
     name: '疾行突袭块',
     tag: '精英 · 触底-2护盾',
     accent: 'gold',
-    tip: '底部带橙色双箭头「»»」，每回合结束会高速下移 2 格（普通方块仅 1 格），极易突防！',
+    tip: '底部带金色双向下箭头「▼▼」，每回合结束会高速下移 2 格（普通方块仅 1 格），极易突防！',
     counterTip: '克制：优先点杀，或装备「极寒冻结」使其暴击/受激光后冻结减速。',
   },
   black_hole: {
@@ -85,7 +85,7 @@ export const TUTORIAL_ITEMS: Record<TutorialItemId, TutorialItemDef> = {
     name: '聚变炸弹',
     tag: '连锁爆破',
     accent: 'crimson',
-    tip: '血量归零时引爆 3×3 范围高伤冲击波，可震碎周围精英护盾并触发炸弹连环引爆！',
+    tip: '带警示条纹与熔融反应堆核心，血量归零时引爆 3×3 范围高伤冲击波，可震碎周围精英护盾并触发连环爆破！',
   },
   splitter: {
     id: 'splitter',
@@ -117,7 +117,7 @@ export const TUTORIAL_ITEMS: Record<TutorialItemId, TutorialItemDef> = {
     name: '45° 折射斜坡',
     tag: '战术地形',
     accent: 'lime',
-    tip: '斜边会将弹珠呈 45° 偏转折射，善用斜坡把弹珠送入顶部缝隙即可疯狂洗屏！',
+    tip: '带高光折射镜面斜边，会将弹珠呈 45° 偏转折射，善用斜坡把弹珠送入顶部缝隙即可疯狂洗屏！',
   },
 };
 

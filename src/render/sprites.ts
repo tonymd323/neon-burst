@@ -1,10 +1,11 @@
-export const NEON_SPRITE_HUES = [185, 320, 270, 45, 135, 15, 0] as const;
+export const NEON_SPRITE_HUES = [185, 320, 270, 45, 135, 15, 0, 210] as const;
 
 export type NeonSpriteHue = (typeof NEON_SPRITE_HUES)[number];
 
 const ORB_SIZE = 64;
 const SPARK_SIZE = 32;
-const FLARE_SIZE = 64;
+const FLARE_SIZE = 72;
+const BLOOM_SIZE = 96;
 
 function normalizeHue(hue: number): number {
   const mod = hue % 360;
@@ -94,20 +95,32 @@ function bakeFlareSprite(hue: number): HTMLCanvasElement | null {
   ctx.fillStyle = aura;
   ctx.fillRect(0, 0, FLARE_SIZE, FLARE_SIZE);
 
-  // Crisp 4-point cyber starburst rays
+  // Crisp 4-point cyber starburst + diagonal micro-rays
   ctx.save();
   ctx.translate(c, c);
   for (let i = 0; i < 2; i++) {
     ctx.rotate((i * Math.PI) / 2);
     const ray = ctx.createLinearGradient(-c, 0, c, 0);
     ray.addColorStop(0, `hsla(${hue}, 100%, 65%, 0)`);
-    ray.addColorStop(0.42, `hsla(${hue}, 100%, 82%, 0.85)`);
+    ray.addColorStop(0.38, `hsla(${hue}, 100%, 82%, 0.85)`);
     ray.addColorStop(0.5, 'rgba(255, 255, 255, 1)');
-    ray.addColorStop(0.58, `hsla(${hue}, 100%, 82%, 0.85)`);
+    ray.addColorStop(0.62, `hsla(${hue}, 100%, 82%, 0.85)`);
     ray.addColorStop(1, `hsla(${hue}, 100%, 65%, 0)`);
     ctx.fillStyle = ray;
     ctx.beginPath();
-    ctx.ellipse(0, 0, c * 0.96, 2.2, 0, 0, Math.PI * 2);
+    ctx.ellipse(0, 0, c * 0.98, 2.4, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.rotate(Math.PI / 4);
+  for (let i = 0; i < 2; i++) {
+    ctx.rotate((i * Math.PI) / 2);
+    const diag = ctx.createLinearGradient(-c * 0.55, 0, c * 0.55, 0);
+    diag.addColorStop(0, `hsla(${hue}, 100%, 70%, 0)`);
+    diag.addColorStop(0.5, 'rgba(255, 255, 255, 0.78)');
+    diag.addColorStop(1, `hsla(${hue}, 100%, 70%, 0)`);
+    ctx.fillStyle = diag;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, c * 0.55, 1.4, 0, 0, Math.PI * 2);
     ctx.fill();
   }
   ctx.restore();
@@ -115,12 +128,30 @@ function bakeFlareSprite(hue: number): HTMLCanvasElement | null {
   return canvas;
 }
 
-/** Pre-baked neon orb, spark, and starburst flare atlas avoiding per-frame shadowBlur. */
+function bakeBloomSprite(hue: number): HTMLCanvasElement | null {
+  const canvas = createCanvas(BLOOM_SIZE);
+  if (!canvas) return null;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const c = BLOOM_SIZE * 0.5;
+  const grad = ctx.createRadialGradient(c, c, 0, c, c, c);
+  grad.addColorStop(0.0, `hsla(${hue}, 100%, 74%, 0.55)`);
+  grad.addColorStop(0.32, `hsla(${hue}, 100%, 60%, 0.24)`);
+  grad.addColorStop(0.68, `hsla(${hue}, 100%, 52%, 0.07)`);
+  grad.addColorStop(1.0, `hsla(${hue}, 100%, 50%, 0.0)`);
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, BLOOM_SIZE, BLOOM_SIZE);
+  return canvas;
+}
+
+/** Pre-baked neon orb, spark, flare, and bloom atlas avoiding per-frame shadowBlur. */
 export class SpriteAtlas {
   readonly ready: boolean;
   private readonly orbs = new Map<number, HTMLCanvasElement>();
   private readonly sparks = new Map<number, HTMLCanvasElement>();
   private readonly flares = new Map<number, HTMLCanvasElement>();
+  private readonly blooms = new Map<number, HTMLCanvasElement>();
 
   constructor() {
     let baked = 0;
@@ -129,6 +160,7 @@ export class SpriteAtlas {
         const orb = bakeOrbSprite(hue);
         const spark = bakeSparkSprite(hue);
         const flare = bakeFlareSprite(hue);
+        const bloom = bakeBloomSprite(hue);
         if (orb) {
           this.orbs.set(hue, orb);
           baked++;
@@ -138,6 +170,9 @@ export class SpriteAtlas {
         }
         if (flare) {
           this.flares.set(hue, flare);
+        }
+        if (bloom) {
+          this.blooms.set(hue, bloom);
         }
       }
     }
@@ -173,6 +208,11 @@ export class SpriteAtlas {
   getFlareSprite(hue: number): HTMLCanvasElement | null {
     if (!this.ready) return null;
     return this.flares.get(this.snapHue(hue)) ?? null;
+  }
+
+  getBloomSprite(hue: number): HTMLCanvasElement | null {
+    if (!this.ready) return null;
+    return this.blooms.get(this.snapHue(hue)) ?? null;
   }
 }
 

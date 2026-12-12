@@ -552,16 +552,30 @@ button:focus-visible {
   opacity: 0.9;
 }
 
+@keyframes neonTitleFlow {
+  0% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+  100% {
+    background-position: 0% 50%;
+  }
+}
+
 .menu-title {
-  font-size: clamp(30px, 8vw, 38px);
+  font-size: clamp(32px, 8.4vw, 40px);
   font-weight: 900;
-  letter-spacing: 0.04em;
+  letter-spacing: 0.05em;
   line-height: 1.15;
-  background: linear-gradient(120deg, #ffffff 10%, #00f0ff 48%, #ff2e93 92%);
+  background: linear-gradient(120deg, #ffffff 0%, #00f0ff 32%, #ff3ca6 66%, #ffd147 100%);
+  background-size: 220% 220%;
+  animation: neonTitleFlow 5.5s ease-in-out infinite;
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
-  filter: drop-shadow(0 0 18px rgba(0, 240, 255, 0.45));
+  filter: drop-shadow(0 0 22px rgba(0, 240, 255, 0.52));
 }
 
 .menu-subtitle {
@@ -616,18 +630,20 @@ button:focus-visible {
 }
 
 .mode-card.is-roguelite {
-  border-color: rgba(0, 240, 255, 0.45);
-  box-shadow: 0 8px 24px rgba(0, 240, 255, 0.15);
+  border-color: rgba(0, 240, 255, 0.55);
+  background: linear-gradient(145deg, rgba(16, 30, 62, 0.94), rgba(10, 14, 32, 0.95));
+  box-shadow: inset 0 1px 0 rgba(130, 248, 255, 0.35), 0 10px 28px rgba(0, 240, 255, 0.2);
 }
 
 .mode-card.is-roguelite:hover {
   border-color: var(--cyan);
-  box-shadow: 0 8px 28px rgba(0, 240, 255, 0.28);
+  box-shadow: inset 0 1px 0 rgba(160, 252, 255, 0.5), 0 10px 32px rgba(0, 240, 255, 0.34);
 }
 
 .mode-card.is-zen {
-  border-color: rgba(57, 255, 156, 0.42);
-  box-shadow: 0 8px 24px rgba(57, 255, 156, 0.12);
+  border-color: rgba(57, 255, 156, 0.48);
+  background: linear-gradient(145deg, rgba(12, 34, 44, 0.94), rgba(8, 16, 28, 0.95));
+  box-shadow: inset 0 1px 0 rgba(120, 255, 195, 0.32), 0 10px 26px rgba(57, 255, 156, 0.16);
 }
 
 .mode-card.is-zen:hover {
@@ -1596,17 +1612,46 @@ button:focus-visible {
   opacity: 0.65;
 }
 
-.tutorial-icon {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
+.tutorial-thumb-wrap {
+  width: 54px;
+  height: 54px;
+  border-radius: 11px;
   flex-shrink: 0;
+  overflow: hidden;
+  background: #070a18;
+  border: 1px solid rgba(0, 240, 255, 0.28);
+  box-shadow: inset 0 0 12px rgba(0, 240, 255, 0.12), 0 4px 12px rgba(0, 0, 0, 0.45);
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 19px;
-  background: rgba(255, 255, 255, 0.06);
-  border: 1px solid rgba(255, 255, 255, 0.12);
+}
+
+.tutorial-item.is-crimson .tutorial-thumb-wrap {
+  border-color: rgba(255, 59, 107, 0.42);
+  box-shadow: inset 0 0 12px rgba(255, 59, 107, 0.16), 0 4px 12px rgba(0, 0, 0, 0.45);
+}
+
+.tutorial-item.is-gold .tutorial-thumb-wrap {
+  border-color: rgba(255, 209, 71, 0.42);
+}
+
+.tutorial-item.is-lime .tutorial-thumb-wrap {
+  border-color: rgba(57, 255, 156, 0.4);
+}
+
+.tutorial-item.is-violet .tutorial-thumb-wrap {
+  border-color: rgba(168, 85, 247, 0.45);
+}
+
+.tutorial-item.is-locked .tutorial-thumb-wrap {
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: none;
+}
+
+.tutorial-thumb {
+  width: 54px;
+  height: 54px;
+  display: block;
 }
 
 .tutorial-body {

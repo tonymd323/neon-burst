@@ -20,6 +20,7 @@ import {
   TutorialTracker,
   detectBoardTutorialIds,
 } from '../src/game/tutorial';
+import { createTutorialSampleTile } from '../src/render/tileArt';
 import {
   isValidPassword,
   normalizeUsername,
@@ -513,5 +514,13 @@ describe('First-Encounter Tutorial & Codex', () => {
     tracker.reset();
     expect(tracker.getSeenCount()).toBe(0);
     expect(tracker.getUnseenOnBoard(wave1Tiles).map((item) => item.id)).toEqual(['bomb', 'add_ball']);
+  });
+
+  it('sample tiles for live canvas codex previews match every TutorialItemId 1:1', () => {
+    for (const id of TUTORIAL_DISPLAY_ORDER) {
+      const sample = createTutorialSampleTile(id);
+      const detected = detectBoardTutorialIds([sample]);
+      expect(detected).toContain(id);
+    }
   });
 });

@@ -24,6 +24,7 @@ import {
   type TutorialItemDef,
   type TutorialItemId,
 } from '../game/tutorial';
+import { renderTutorialThumbnail } from '../render/tileArt';
 import type { AccountUser, LeaderboardResponse } from '../net/api';
 
 export interface HudCallbacks {
@@ -170,6 +171,8 @@ export class GameHUD {
   private readonly tutorialSubtitle: HTMLElement;
   private readonly tutorialList: HTMLDivElement;
   private pendingTutorialIds: TutorialItemId[] = [];
+  private tutorialThumbs: Array<{ canvas: HTMLCanvasElement; id: TutorialItemId; locked: boolean }> = [];
+  private codexThumbs: Array<{ canvas: HTMLCanvasElement; id: TutorialItemId; locked: boolean }> = [];
 
   private readonly eventModal: HTMLDivElement;
   private readonly eventSlots: ChoiceSlotRefs[] = [];
@@ -871,21 +874,41 @@ export class GameHUD {
     );
   }
 
+  /** Animates live 1:1 Retina canvas previews whenever Tutorial or Codex sheet is visible. */
+  tickPreviews(timeSeconds: number): void {
+    if (this.tutorialModal.classList.contains('is-open')) {
+      for (let i = 0; i < this.tutorialThumbs.length; i++) {
+        const t = this.tutorialThumbs[i]!;
+        renderTutorialThumbnail(t.canvas, t.id, timeSeconds, t.locked);
+      }
+    }
+    if (this.buildModal.classList.contains('is-open') && this.codexThumbs.length > 0) {
+      for (let i = 0; i < this.codexThumbs.length; i++) {
+        const t = this.codexThumbs[i]!;
+        renderTutorialThumbnail(t.canvas, t.id, timeSeconds, t.locked);
+      }
+    }
+  }
+
   showTutorialItems(items: TutorialItemDef[]): void {
     if (items.length === 0) return;
     this.pendingTutorialIds = items.map((item) => item.id);
     if (items.length === 1) {
       const only = items[0]!;
-      this.tutorialTitle.textContent = `${only.icon} 首次遭遇：${only.name}`;
-      this.tutorialSubtitle.textContent = '新机制已登场！先看一眼特性与克制技巧：';
+      this.tutorialTitle.textContent = `✨ 首次遭遇：${only.name}`;
+      this.tutorialSubtitle.textContent = '新机制已登场！左侧为战场实时实物预览，先看一眼特性与克制技巧：';
     } else {
       this.tutorialTitle.textContent = `✨ 首次发现新物体（${items.length} 项）`;
-      this.tutorialSubtitle.textContent = '场上出现了新机关与特殊方块，善用它们可以快速清屏：';
+      this.tutorialSubtitle.textContent = '场上出现了新机关与特殊方块（左侧为战场实时实物预览）：';
     }
 
     this.tutorialList.innerHTML = '';
+    this.tutorialThumbs = [];
+    const nowSec = typeof performance !== 'undefined' ? performance.now() / 1000 : 0;
     for (const item of items) {
-      this.tutorialList.append(this.createTutorialCard(item, false));
+      const { card, canvas } = this.createTutorialCard(item, false, nowSec);
+      this.tutorialThumbs.push({ canvas, id: item.id, locked: false });
+      this.tutorialList.append(card);
     }
     this.tutorialList.scrollTop = 0;
     this.setModalOpen(this.tutorialModal, true);
@@ -894,18 +917,28 @@ export class GameHUD {
   private dismissTutorial(): void {
     const ids = this.pendingTutorialIds.slice();
     this.pendingTutorialIds = [];
+    this.tutorialThumbs = [];
     this.setModalOpen(this.tutorialModal, false);
     if (ids.length > 0) {
       this.callbacks.onDismissTutorial(ids);
     }
   }
 
-  private createTutorialCard(item: TutorialItemDef, locked: boolean): HTMLDivElement {
+  private createTutorialCard(
+    item: TutorialItemDef,
+    locked: boolean,
+    nowSec: number,
+  ): { card: HTMLDivElement; canvas: HTMLCanvasElement } {
     const card = el(
       'div',
       locked ? 'tutorial-item is-locked' : `tutorial-item is-${item.accent}`,
     );
-    const icon = el('div', 'tutorial-icon', locked ? '🔒' : item.icon);
+    const thumbWrap = el('div', 'tutorial-thumb-wrap');
+    const thumbCanvas = document.createElement('canvas');
+    thumbCanvas.className = 'tutorial-thumb';
+    renderTutorialThumbnail(thumbCanvas, item.id, nowSec, locked);
+    thumbWrap.append(thumbCanvas);
+
     const body = el('div', 'tutorial-body');
     const head = el('div', 'tutorial-head');
     head.append(
@@ -923,8 +956,8 @@ export class GameHUD {
     if (!locked && item.counterTip) {
       body.append(el('div', 'tutorial-counter', `💡 ${item.counterTip}`));
     }
-    card.append(icon, body);
-    return card;
+    card.append(thumbWrap, body);
+    return { card, canvas: thumbCanvas };
   }
 
   openBuildModal(initialTab?: 'build' | 'codex'): void {
@@ -940,12 +973,14 @@ export class GameHUD {
     if (tab === 'codex') {
       this.renderCodexContents();
     } else {
+      this.codexThumbs = [];
       this.renderBuildContents();
     }
   }
 
   private renderCodexContents(resetConfirmed = false): void {
     this.buildBody.innerHTML = '';
+    this.codexThumbs = [];
     let seenCount = 0;
     for (const id of TUTORIAL_DISPLAY_ORDER) {
       if (this.callbacks.hasSeenTutorial(id)) seenCount++;
@@ -971,10 +1006,13 @@ export class GameHUD {
     metaRow.append(resetBtn);
     this.buildBody.append(metaRow);
 
+    const nowSec = typeof performance !== 'undefined' ? performance.now() / 1000 : 0;
     for (const id of TUTORIAL_DISPLAY_ORDER) {
       const def = TUTORIAL_ITEMS[id];
       const unlocked = this.callbacks.hasSeenTutorial(id);
-      this.buildBody.append(this.createTutorialCard(def, !unlocked));
+      const { card, canvas } = this.createTutorialCard(def, !unlocked, nowSec);
+      this.codexThumbs.push({ canvas, id, locked: !unlocked });
+      this.buildBody.append(card);
     }
   }
 

@@ -413,6 +413,7 @@ function frame(now: number): void {
   activeRenderer.render(engine, dt);
   const snap = engine.getSnapshot();
   hud.sync(snap);
+  hud.tickPreviews(now * 0.001);
   maybeShowFirstEncounterTutorial(snap);
 
   requestAnimationFrame(frame);
