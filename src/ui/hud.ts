@@ -135,6 +135,17 @@ function formatNumber(n: number): string {
   return Math.max(0, Math.floor(n)).toLocaleString('en-US');
 }
 
+function formatCompactHudNumber(n: number): string {
+  const v = Math.max(0, Math.floor(n));
+  if (v >= 1_000_000) {
+    return `${(v / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
+  }
+  if (v >= 100_000) {
+    return `${(v / 10_000).toFixed(1).replace(/\.0$/, '')}万`;
+  }
+  return v.toLocaleString('en-US');
+}
+
 function rarityLabel(rarity: PerkRarity): string {
   switch (rarity) {
     case 'rare':
@@ -2375,10 +2386,14 @@ export class GameHUD {
     const shieldKey = `${snapshot.coreShield}/${snapshot.maxCoreShield}`;
     if (shieldKey !== this.prevShieldKey) {
       this.prevShieldKey = shieldKey;
-      const hearts =
-        '♥'.repeat(Math.max(0, snapshot.coreShield)) +
-        '♡'.repeat(Math.max(0, snapshot.maxCoreShield - snapshot.coreShield));
-      this.shieldValue.textContent = hearts || '0';
+      if (snapshot.maxCoreShield > 3) {
+        this.shieldValue.textContent = `♥${Math.max(0, snapshot.coreShield)}/${snapshot.maxCoreShield}`;
+      } else {
+        const hearts =
+          '♥'.repeat(Math.max(0, snapshot.coreShield)) +
+          '♡'.repeat(Math.max(0, snapshot.maxCoreShield - snapshot.coreShield));
+        this.shieldValue.textContent = hearts || '0';
+      }
       this.shieldPill.classList.toggle(
         'is-critical',
         snapshot.mode === 'roguelite' && snapshot.coreShield <= 1,
@@ -2424,9 +2439,8 @@ export class GameHUD {
 
     if (snapshot.bestScore !== this.prevBest) {
       this.prevBest = snapshot.bestScore;
-      const bestText = formatNumber(snapshot.bestScore);
-      this.bestValue.textContent = bestText;
-      this.overBestValue.textContent = bestText;
+      this.bestValue.textContent = formatCompactHudNumber(snapshot.bestScore);
+      this.overBestValue.textContent = formatNumber(snapshot.bestScore);
     }
 
     const menuBestKey = `${snapshot.bestRogueliteScore}|${snapshot.bestZenScore}`;

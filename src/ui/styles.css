@@ -111,12 +111,12 @@ button:focus-visible {
 .hud-top {
   position: absolute;
   top: max(6px, env(safe-area-inset-top));
-  left: max(8px, env(safe-area-inset-left));
-  right: max(8px, env(safe-area-inset-right));
+  left: max(6px, env(safe-area-inset-left));
+  right: max(6px, env(safe-area-inset-right));
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 5px;
+  gap: 4px;
   transition: opacity 180ms ease, transform 180ms ease;
 }
 
@@ -133,7 +133,7 @@ button:focus-visible {
 .hud-stats {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex: 1;
   min-width: 0;
 }
@@ -143,8 +143,9 @@ button:focus-visible {
   flex-direction: column;
   justify-content: center;
   min-width: 0;
-  padding: 4px 9px;
-  border-radius: 10px;
+  flex-shrink: 0;
+  padding: 3px 6px;
+  border-radius: 8px;
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
   backdrop-filter: blur(10px);
@@ -153,8 +154,13 @@ button:focus-visible {
 }
 
 .stat-pill.is-score {
-  flex: 1;
-  max-width: 118px;
+  flex: 1.4 0 auto;
+  min-width: 72px;
+}
+
+.stat-pill.is-best {
+  flex: 1 1 auto;
+  min-width: 50px;
 }
 
 .stat-pill.is-wave.is-danger {
@@ -163,19 +169,23 @@ button:focus-visible {
 }
 
 .stat-label {
-  font-size: 9px;
+  font-size: 8.5px;
   line-height: 1.1;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.04em;
   color: var(--text-dim);
+  white-space: nowrap;
 }
 
 .stat-value {
-  font-size: 13px;
+  font-size: clamp(11px, 3vw, 13px);
   line-height: 1.2;
-  font-weight: 700;
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
   color: var(--text-main);
   white-space: nowrap;
+}
+
+.stat-pill.is-best .stat-value {
   overflow: hidden;
   text-overflow: ellipsis;
 }
@@ -191,19 +201,19 @@ button:focus-visible {
 .hud-actions {
   display: flex;
   align-items: center;
-  gap: 6px;
+  gap: 4px;
   flex-shrink: 0;
   pointer-events: auto;
 }
 
 .icon-btn {
-  width: 34px;
-  height: 34px;
-  border-radius: 10px;
+  width: 30px;
+  height: 30px;
+  border-radius: 9px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
-  font-size: 15px;
+  font-size: 14px;
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
   backdrop-filter: blur(10px);
@@ -2188,13 +2198,14 @@ button:focus-visible {
 }
 
 .hero-stage-lvl {
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 900;
-  padding: 1px 7px;
+  padding: 1px 6px;
   border-radius: 999px;
   background: var(--hero-accent);
   color: var(--ink-black);
   border: 2px solid var(--ink-black);
+  white-space: nowrap;
   flex-shrink: 0;
 }
 
@@ -2484,20 +2495,23 @@ button:focus-visible {
 
 .meta-card-head {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 6px;
 }
 
 .meta-name-group {
   display: flex;
-  align-items: baseline;
-  gap: 5px;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px 6px;
+  flex: 1;
   min-width: 0;
 }
 
 .meta-card-name {
-  font-size: 13.5px;
+  font-size: 13px;
+  line-height: 1.25;
   font-weight: 900;
   color: #ffffff;
   white-space: nowrap;
@@ -2518,7 +2532,9 @@ button:focus-visible {
   color: var(--ink-black);
   background: var(--gold);
   border: 1.5px solid var(--ink-black);
+  white-space: nowrap;
   flex-shrink: 0;
+  margin-top: 1px;
 }
 
 .meta-lvl-badge.is-locked {
@@ -2788,11 +2804,16 @@ button:focus-visible {
 }
 
 .meta-rarity-pill {
-  font-size: 10px;
+  display: inline-flex;
+  align-items: center;
+  font-size: 9.5px;
+  line-height: 1.2;
   font-weight: 800;
   padding: 2px 6px;
   border-radius: 999px;
   border: 1px solid transparent;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .meta-rarity-pill.is-rare {
