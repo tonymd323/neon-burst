@@ -1,15 +1,18 @@
--- Neon Burst: Supabase schema (accounts, leaderboard, anti-cheat RPCs)
--- Run this whole file once in Supabase Dashboard -> SQL Editor.
+-- Neon Burst: Supabase schema (accounts, weekly seasons S0/S1/..., read-only historical leaderboards, anti-cheat RPCs)
+-- Run this whole file once in Supabase Dashboard -> SQL Editor for a fresh project.
+-- For an existing project migrating existing records into S0 read-only archive, run supabase/migrate_seasons.sql instead.
 
 create table if not exists public.profiles (
   id uuid primary key references auth.users(id) on delete cascade,
   username text not null,
   unlocked_tier int not null default 1 check (unlocked_tier between 1 and 5),
+  unlocked_tier_season text not null default 's0',
   created_at timestamptz not null default now()
 );
 create unique index if not exists profiles_username_lower_idx on public.profiles (lower(username));
 
 create table if not exists public.leaderboard_scores (
+  season_id text not null default 's0',
   user_id uuid not null references public.profiles(id) on delete cascade,
   mode text not null check (mode in ('roguelite', 'zen')),
   best_score bigint not null,
@@ -20,10 +23,10 @@ create table if not exists public.leaderboard_scores (
   max_combo int not null default 0,
   victory boolean not null default false,
   updated_at timestamptz not null default now(),
-  primary key (user_id, mode)
+  primary key (season_id, user_id, mode)
 );
-create index if not exists leaderboard_mode_score_idx
-  on public.leaderboard_scores (mode, best_score desc, best_wave desc, updated_at asc);
+create index if not exists leaderboard_season_mode_score_idx
+  on public.leaderboard_scores (season_id, mode, best_score desc, best_wave desc, updated_at asc);
 
 alter table public.profiles enable row level security;
 alter table public.leaderboard_scores enable row level security;
@@ -47,25 +50,80 @@ create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
 
--- Internal helper: rank info for one user in one mode.
-create or replace function public.nb_my_rank(p_user uuid, p_mode text)
+-- Deterministic weekly season clock (Asia/Shanghai UTC+8: S1 starts 2026-12-13 00:00+08, Sun 00:00 -> Sat 23:00).
+create or replace function public.nb_season_state()
+returns table (
+  season_num int,
+  season_id text,
+  is_settling boolean,
+  writable_season_id text,
+  starts_at timestamptz,
+  ends_at timestamptz,
+  next_starts_at timestamptz
+) language plpgsql stable security definer set search_path = public as $$
+declare
+  s1_anchor timestamptz := timestamptz '2026-12-13 00:00:00+08';
+  elapsed_sec double precision;
+  w_idx int;
+  s_num int;
+  off_sec double precision;
+  settling boolean;
+  s_start timestamptz;
+begin
+  if now() < s1_anchor then
+    return query select
+      0,
+      's0'::text,
+      true,
+      null::text,
+      s1_anchor - interval '7 days',
+      s1_anchor - interval '1 hour',
+      s1_anchor;
+    return;
+  end if;
+
+  elapsed_sec := extract(epoch from (now() - s1_anchor));
+  w_idx := floor(elapsed_sec / 604800)::int;
+  s_num := w_idx + 1;
+  off_sec := elapsed_sec - (w_idx::double precision * 604800);
+  settling := off_sec >= 601200;
+  s_start := s1_anchor + make_interval(days => w_idx * 7);
+
+  return query select
+    s_num,
+    's' || s_num::text,
+    settling,
+    case when settling then null else 's' || s_num::text end,
+    s_start,
+    s_start + interval '6 days 23 hours',
+    s_start + interval '7 days';
+end $$;
+revoke all on function public.nb_season_state() from public, anon, authenticated;
+
+drop function if exists public.nb_my_rank(uuid, text);
+drop function if exists public.nb_get_leaderboard(text, int);
+
+-- Internal helper: rank info for one user in one mode & season.
+create or replace function public.nb_my_rank(p_user uuid, p_mode text, p_season_id text)
 returns jsonb language plpgsql stable security definer set search_path = public as $$
 declare
   mine public.leaderboard_scores%rowtype;
   ahead int;
   above bigint;
 begin
-  select * into mine from public.leaderboard_scores where user_id = p_user and mode = p_mode;
+  select * into mine
+    from public.leaderboard_scores
+   where season_id = p_season_id and user_id = p_user and mode = p_mode;
   if not found then return null; end if;
 
   select count(*) into ahead from public.leaderboard_scores s
-   where s.mode = p_mode and (
+   where s.season_id = p_season_id and s.mode = p_mode and (
      s.best_score > mine.best_score
      or (s.best_score = mine.best_score and s.best_wave > mine.best_wave)
      or (s.best_score = mine.best_score and s.best_wave = mine.best_wave and s.updated_at < mine.updated_at));
 
   select s.best_score into above from public.leaderboard_scores s
-   where s.mode = p_mode and (
+   where s.season_id = p_season_id and s.mode = p_mode and (
      s.best_score > mine.best_score
      or (s.best_score = mine.best_score and s.best_wave > mine.best_wave)
      or (s.best_score = mine.best_score and s.best_wave = mine.best_wave and s.updated_at < mine.updated_at))
@@ -81,36 +139,68 @@ begin
     'gapToAbove', case when above is null then null else above - mine.best_score end
   );
 end $$;
-revoke all on function public.nb_my_rank(uuid, text) from public, anon, authenticated;
+revoke all on function public.nb_my_rank(uuid, text, text) from public, anon, authenticated;
 
--- Profile + best scores; optionally raises unlocked tier from guest progress.
+-- Profile + current season best scores; auto-resets Crisis Tier to I at the start of each new season.
 create or replace function public.nb_sync_profile(p_guest_tier int default 1)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   uid uuid := auth.uid();
   prof public.profiles%rowtype;
-  rb bigint; zb bigint;
+  st record;
+  eff_tier int := 1;
+  rb bigint := 0;
+  zb bigint := 0;
 begin
   if uid is null then return jsonb_build_object('error', '未登录'); end if;
-  update public.profiles
-     set unlocked_tier = greatest(unlocked_tier, least(5, greatest(1, coalesce(p_guest_tier, 1))))
-   where id = uid returning * into prof;
+  select * into prof from public.profiles where id = uid;
   if not found then return jsonb_build_object('error', '账号资料缺失'); end if;
-  select coalesce(max(best_score), 0) into rb from public.leaderboard_scores where user_id = uid and mode = 'roguelite';
-  select coalesce(max(best_score), 0) into zb from public.leaderboard_scores where user_id = uid and mode = 'zen';
+
+  select * into st from public.nb_season_state();
+
+  if st.writable_season_id is not null then
+    if prof.unlocked_tier_season <> st.writable_season_id then
+      update public.profiles
+         set unlocked_tier = least(5, greatest(1, coalesce(p_guest_tier, 1))),
+             unlocked_tier_season = st.writable_season_id
+       where id = uid returning * into prof;
+    else
+      update public.profiles
+         set unlocked_tier = greatest(unlocked_tier, least(5, greatest(1, coalesce(p_guest_tier, 1))))
+       where id = uid returning * into prof;
+    end if;
+    eff_tier := prof.unlocked_tier;
+    select coalesce(max(best_score), 0) into rb
+      from public.leaderboard_scores
+     where season_id = st.writable_season_id and user_id = uid and mode = 'roguelite';
+    select coalesce(max(best_score), 0) into zb
+      from public.leaderboard_scores
+     where season_id = st.writable_season_id and user_id = uid and mode = 'zen';
+  else
+    eff_tier := 1;
+    rb := 0;
+    zb := 0;
+  end if;
+
   return jsonb_build_object(
-    'id', prof.id, 'username', prof.username, 'unlockedTier', prof.unlocked_tier,
-    'bestScores', jsonb_build_object('roguelite', rb, 'zen', zb));
+    'id', prof.id,
+    'username', prof.username,
+    'unlockedTier', eff_tier,
+    'bestScores', jsonb_build_object('roguelite', rb, 'zen', zb),
+    'seasonId', coalesce(st.writable_season_id, 's' || (st.season_num + 1)::text)
+  );
 end $$;
 revoke all on function public.nb_sync_profile(int) from public, anon;
 grant execute on function public.nb_sync_profile(int) to authenticated;
 
--- Score submission with plausibility (anti-cheat) checks.
+-- Score submission: writes ONLY to the active weekly season; rejects during settlement (Sat 23:00 - Sun 00:00) & S0.
 create or replace function public.nb_submit_score(p jsonb)
 returns jsonb language plpgsql security definer set search_path = public as $$
 declare
   uid uuid := auth.uid();
   prof public.profiles%rowtype;
+  st record;
+  v_season text;
   v_mode text := p->>'mode';
   v_score bigint;
   v_wave int;
@@ -132,6 +222,21 @@ begin
   if uid is null then return jsonb_build_object('accepted', false, 'error', '请先登录后上传战绩'); end if;
   select * into prof from public.profiles where id = uid;
   if not found then return jsonb_build_object('accepted', false, 'error', '账号资料缺失'); end if;
+
+  select * into st from public.nb_season_state();
+  if st.is_settling or st.writable_season_id is null then
+    return jsonb_build_object(
+      'accepted', false,
+      'error', format('当前为休赛结算期，S%s 赛季将于周日 00:00 正式开启（S%s 榜单已封榜只读）', st.season_num + 1, st.season_num)
+    );
+  end if;
+  v_season := st.writable_season_id;
+
+  if prof.unlocked_tier_season <> v_season then
+    update public.profiles
+       set unlocked_tier = 1, unlocked_tier_season = v_season
+     where id = uid returning * into prof;
+  end if;
 
   if v_mode not in ('roguelite', 'zen') then
     return jsonb_build_object('accepted', false, 'error', '无效的游戏模式');
@@ -165,44 +270,83 @@ begin
   next_unlock := prof.unlocked_tier;
   if v_mode = 'roguelite' and v_victory then
     next_unlock := greatest(next_unlock, least(5, v_tier + 1));
-    update public.profiles set unlocked_tier = next_unlock where id = uid;
+    update public.profiles
+       set unlocked_tier = next_unlock, unlocked_tier_season = v_season
+     where id = uid;
   end if;
 
-  select * into existing from public.leaderboard_scores where user_id = uid and mode = v_mode;
+  select * into existing
+    from public.leaderboard_scores
+   where season_id = v_season and user_id = uid and mode = v_mode;
+
   if not found then
     insert into public.leaderboard_scores
-      (user_id, mode, best_score, best_wave, crisis_tier, starter_core, top_perks, max_combo, victory)
-    values (uid, v_mode, v_score, v_wave, v_tier, v_core, v_perks, v_combo, v_victory);
+      (season_id, user_id, mode, best_score, best_wave, crisis_tier, starter_core, top_perks, max_combo, victory)
+    values (v_season, uid, v_mode, v_score, v_wave, v_tier, v_core, v_perks, v_combo, v_victory);
     new_pb := true; best_s := v_score; best_w := v_wave;
   elsif v_score > existing.best_score or (v_score = existing.best_score and v_wave > existing.best_wave) then
     update public.leaderboard_scores
        set best_score = v_score, best_wave = v_wave, crisis_tier = v_tier, starter_core = v_core,
            top_perks = v_perks, max_combo = v_combo, victory = (existing.victory or v_victory),
            updated_at = now()
-     where user_id = uid and mode = v_mode;
+     where season_id = v_season and user_id = uid and mode = v_mode;
     new_pb := v_score > existing.best_score; best_s := v_score; best_w := v_wave;
   else
     best_s := existing.best_score; best_w := existing.best_wave;
   end if;
 
-  rank_info := public.nb_my_rank(uid, v_mode);
+  rank_info := public.nb_my_rank(uid, v_mode, v_season);
   return jsonb_build_object(
-    'accepted', true, 'newPersonalBest', new_pb, 'bestScore', best_s, 'bestWave', best_w,
-    'rank', rank_info->'rank', 'gapToAbove', rank_info->'gapToAbove', 'unlockedTier', next_unlock);
+    'accepted', true,
+    'seasonId', v_season,
+    'newPersonalBest', new_pb,
+    'bestScore', best_s,
+    'bestWave', best_w,
+    'rank', rank_info->'rank',
+    'gapToAbove', rank_info->'gapToAbove',
+    'unlockedTier', next_unlock
+  );
 end $$;
 revoke all on function public.nb_submit_score(jsonb) from public, anon;
 grant execute on function public.nb_submit_score(jsonb) to authenticated;
 
--- Public leaderboard (works for anonymous visitors; adds "myEntry" when logged in).
-create or replace function public.nb_get_leaderboard(p_mode text, p_limit int default 50)
+-- Public leaderboard: supports active season AND any historical read-only season (S0, S1, ...).
+create or replace function public.nb_get_leaderboard(
+  p_mode text,
+  p_limit int default 50,
+  p_season_id text default null
+)
 returns jsonb language plpgsql stable security definer set search_path = public as $$
 declare
   uid uuid := auth.uid();
+  st record;
   v_mode text := case when p_mode = 'zen' then 'zen' else 'roguelite' end;
   v_limit int := greatest(1, least(50, coalesce(p_limit, 50)));
+  v_req_num int;
+  v_season_num int;
+  v_season text;
+  v_readonly boolean;
+  v_s1_anchor timestamptz := timestamptz '2026-12-13 00:00:00+08';
+  v_starts timestamptz;
+  v_ends timestamptz;
   entries jsonb;
+  seasons jsonb;
   mine jsonb := null;
 begin
+  select * into st from public.nb_season_state();
+
+  if p_season_id is not null and p_season_id ~ '^s(0|[1-9][0-9]*)$' then
+    v_req_num := substring(p_season_id from 2)::int;
+    v_season_num := greatest(0, least(st.season_num, v_req_num));
+  else
+    v_season_num := st.season_num;
+  end if;
+
+  v_season := 's' || v_season_num::text;
+  v_readonly := (st.writable_season_id is null) or (v_season <> st.writable_season_id);
+  v_starts := v_s1_anchor + make_interval(days => (v_season_num - 1) * 7);
+  v_ends := v_starts + interval '6 days 23 hours';
+
   select coalesce(jsonb_agg(row_to_json(t)::jsonb order by t.rank), '[]'::jsonb) into entries from (
     select row_number() over (order by s.best_score desc, s.best_wave desc, s.updated_at asc) as rank,
            s.user_id as "userId", u.username, s.best_score as "bestScore", s.best_wave as "bestWave",
@@ -210,18 +354,44 @@ begin
            s.max_combo as "maxCombo", s.victory
       from public.leaderboard_scores s
       join public.profiles u on u.id = s.user_id
-     where s.mode = v_mode
+     where s.season_id = v_season and s.mode = v_mode
      order by s.best_score desc, s.best_wave desc, s.updated_at asc
      limit v_limit
   ) t;
 
   if uid is not null then
-    mine := public.nb_my_rank(uid, v_mode);
+    mine := public.nb_my_rank(uid, v_mode, v_season);
     if mine is not null then
       mine := mine || jsonb_build_object('username', (select username from public.profiles where id = uid));
     end if;
   end if;
 
-  return jsonb_build_object('mode', v_mode, 'entries', entries, 'myEntry', mine);
+  select coalesce(jsonb_agg(
+    jsonb_build_object(
+      'seasonId', 's' || gs::text,
+      'seasonNumber', gs,
+      'isCurrent', (gs = st.season_num and not st.is_settling),
+      'isReadOnly', (st.writable_season_id is null or ('s' || gs::text) <> st.writable_season_id),
+      'startsAt', v_s1_anchor + make_interval(days => (gs - 1) * 7),
+      'endsAt', v_s1_anchor + make_interval(days => (gs - 1) * 7) + interval '6 days 23 hours'
+    ) order by gs desc
+  ), '[]'::jsonb) into seasons
+  from generate_series(0, st.season_num) as gs;
+
+  return jsonb_build_object(
+    'mode', v_mode,
+    'seasonId', v_season,
+    'seasonNumber', v_season_num,
+    'isReadOnly', v_readonly,
+    'isSettling', st.is_settling,
+    'currentSeasonId', st.season_id,
+    'currentSeasonNumber', st.season_num,
+    'startsAt', v_starts,
+    'endsAt', v_ends,
+    'nextStartsAt', st.next_starts_at,
+    'availableSeasons', seasons,
+    'entries', entries,
+    'myEntry', mine
+  );
 end $$;
-grant execute on function public.nb_get_leaderboard(text, int) to anon, authenticated;
+grant execute on function public.nb_get_leaderboard(text, int, text) to anon, authenticated;

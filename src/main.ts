@@ -216,7 +216,8 @@ const hud = new GameHUD(hudRoot, {
     activeSynth.playUiClick();
     hud.openLeaderboardModal(mode ?? engine.getSnapshot().mode);
   },
-  onFetchLeaderboard: (mode: GameMode) => accountClient.getLeaderboard(mode),
+  onFetchLeaderboard: (mode: GameMode, seasonId?: string) =>
+    accountClient.getLeaderboard(mode, seasonId),
   onDismissTutorial: (ids) => {
     activeSynth.unlock();
     activeSynth.playUiClick();

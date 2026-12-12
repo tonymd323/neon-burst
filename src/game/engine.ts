@@ -62,12 +62,12 @@ import {
   saveMetaState,
 } from './meta';
 
-import { SEASON_STORAGE_KEYS, ensureSeasonStorage } from './season';
+import {
+  ensureSeasonStorage,
+  getCurrentSeasonStorageKeys,
+  type SeasonStorageKeys,
+} from './season';
 
-const BEST_SCORE_STORAGE_KEY = SEASON_STORAGE_KEYS.bestScore;
-const BEST_ROGUELITE_KEY = SEASON_STORAGE_KEYS.bestRoguelite;
-const BEST_ZEN_KEY = SEASON_STORAGE_KEYS.bestZen;
-const UNLOCKED_TIER_KEY = SEASON_STORAGE_KEYS.unlockedTier;
 const MUTED_STORAGE_KEY = 'neon_burst_muted';
 
 const LAUNCH_INTERVAL_SEC = 0.026;
@@ -235,18 +235,23 @@ export class GameEngine {
     }));
 
     ensureSeasonStorage();
-    this.bestScore = this.readStoredInt(BEST_SCORE_STORAGE_KEY, 0);
-    this.bestRogueliteScore = this.readStoredInt(BEST_ROGUELITE_KEY, this.bestScore);
-    this.bestZenScore = this.readStoredInt(BEST_ZEN_KEY, 0);
+    const keys = this.getStorageKeys();
+    this.bestScore = this.readStoredInt(keys.bestScore, 0);
+    this.bestRogueliteScore = this.readStoredInt(keys.bestRoguelite, this.bestScore);
+    this.bestZenScore = this.readStoredInt(keys.bestZen, 0);
     this.bestScore = Math.max(this.bestScore, this.bestRogueliteScore, this.bestZenScore);
 
-    const storedTier = this.readStoredInt(UNLOCKED_TIER_KEY, 1);
+    const storedTier = this.readStoredInt(keys.unlockedTier, 1);
     this.unlockedTier = Math.max(1, Math.min(5, storedTier));
 
     const storedMuted = readStorage(MUTED_STORAGE_KEY);
     if (storedMuted === 'true') {
       this.muted = true;
     }
+  }
+
+  private getStorageKeys(): SeasonStorageKeys {
+    return getCurrentSeasonStorageKeys();
   }
 
   private readStoredInt(key: string, fallback: number): number {
@@ -348,21 +353,22 @@ export class GameEngine {
     const clamped = Math.max(1, Math.min(5, Math.floor(tier || 1)));
     if (clamped > this.unlockedTier) {
       this.unlockedTier = clamped;
-      writeStorage(UNLOCKED_TIER_KEY, String(this.unlockedTier));
+      writeStorage(this.getStorageKeys().unlockedTier, String(this.unlockedTier));
     }
   }
 
   syncCloudBestScores(bestRoguelite?: number, bestZen?: number): void {
+    const keys = this.getStorageKeys();
     if (typeof bestRoguelite === 'number' && Number.isFinite(bestRoguelite)) {
       this.bestRogueliteScore = Math.max(this.bestRogueliteScore, Math.floor(bestRoguelite));
-      writeStorage(BEST_ROGUELITE_KEY, String(this.bestRogueliteScore));
+      writeStorage(keys.bestRoguelite, String(this.bestRogueliteScore));
     }
     if (typeof bestZen === 'number' && Number.isFinite(bestZen)) {
       this.bestZenScore = Math.max(this.bestZenScore, Math.floor(bestZen));
-      writeStorage(BEST_ZEN_KEY, String(this.bestZenScore));
+      writeStorage(keys.bestZen, String(this.bestZenScore));
     }
     this.bestScore = Math.max(this.bestScore, this.bestRogueliteScore, this.bestZenScore);
-    writeStorage(BEST_SCORE_STORAGE_KEY, String(this.bestScore));
+    writeStorage(keys.bestScore, String(this.bestScore));
   }
 
   startGame(mode: GameMode, options?: StartGameOptions): void {
@@ -1897,7 +1903,7 @@ export class GameEngine {
       const nextTier = Math.min(5, this.crisisTier + 1);
       if (nextTier > this.unlockedTier) {
         this.unlockedTier = nextTier;
-        writeStorage(UNLOCKED_TIER_KEY, String(this.unlockedTier));
+        writeStorage(this.getStorageKeys().unlockedTier, String(this.unlockedTier));
       }
       this.phase = 'VICTORY_PROMPT';
       this.emit({
@@ -2019,9 +2025,10 @@ export class GameEngine {
       this.bestZenScore = this.score;
     }
     this.bestScore = Math.max(this.bestScore, this.bestRogueliteScore, this.bestZenScore);
-    writeStorage(BEST_SCORE_STORAGE_KEY, String(this.bestScore));
-    writeStorage(BEST_ROGUELITE_KEY, String(this.bestRogueliteScore));
-    writeStorage(BEST_ZEN_KEY, String(this.bestZenScore));
+    const keys = this.getStorageKeys();
+    writeStorage(keys.bestScore, String(this.bestScore));
+    writeStorage(keys.bestRoguelite, String(this.bestRogueliteScore));
+    writeStorage(keys.bestZen, String(this.bestZenScore));
   }
 
   private emit(ev: GameEvent): void {

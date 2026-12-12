@@ -39,9 +39,19 @@ import {
   type TutorialItemDef,
   type TutorialItemId,
 } from '../game/tutorial';
-import { CURRENT_SEASON_LABEL, CURRENT_SEASON_SHORT } from '../game/season';
+import {
+  formatCountdown,
+  getActiveStorageSeasonId,
+  getSeasonState,
+  getSeasonWindow,
+  listVisibleSeasonWindows,
+} from '../game/season';
 import { renderHeroPortrait, renderTutorialThumbnail } from '../render/tileArt';
-import type { AccountUser, LeaderboardResponse } from '../net/api';
+import type {
+  AccountUser,
+  LeaderboardResponse,
+  LeaderboardSeasonSummary,
+} from '../net/api';
 
 export interface HudCallbacks {
   onStartMode: (mode: GameMode, crisisTier: number) => void;
@@ -61,7 +71,7 @@ export interface HudCallbacks {
   onAuthLogin: (username: string, password: string) => Promise<string | null>;
   onLogout: () => void;
   onOpenLeaderboard: (mode?: GameMode) => void;
-  onFetchLeaderboard: (mode: GameMode) => Promise<LeaderboardResponse>;
+  onFetchLeaderboard: (mode: GameMode, seasonId?: string) => Promise<LeaderboardResponse>;
   onDismissTutorial: (ids: TutorialItemId[]) => void;
   onResetTutorials: () => void;
   hasSeenTutorial: (id: TutorialItemId) => boolean;
@@ -167,6 +177,7 @@ export class GameHUD {
   private readonly accountBtn: HTMLButtonElement;
   private readonly menuCoinBadge: HTMLButtonElement;
   private readonly openRankBtn: HTMLButtonElement;
+  private readonly menuSeasonBanner: HTMLDivElement;
   private readonly menuBestBadge: HTMLDivElement;
   private readonly stageCard: HTMLDivElement;
   private readonly stageHeroCanvas: HTMLCanvasElement;
@@ -259,11 +270,15 @@ export class GameHUD {
 
   // Leaderboard Modal
   private readonly rankModal: HTMLDivElement;
+  private readonly rankSeasonStrip: HTMLDivElement;
+  private readonly rankSeasonBanner: HTMLDivElement;
   private readonly rankTabRogue: HTMLButtonElement;
   private readonly rankTabZen: HTMLButtonElement;
   private readonly rankListEl: HTMLDivElement;
   private readonly rankFooterEl: HTMLDivElement;
   private activeRankTab: GameMode = 'roguelite';
+  private activeRankSeasonId: string | null = null;
+  private rankRequestSeq = 0;
 
   private currentMode: GameMode = 'roguelite';
   private popFlip = false;
@@ -439,11 +454,10 @@ export class GameHUD {
     menuTopBar.append(this.accountBtn, this.menuCoinBadge, this.openRankBtn);
 
     const menuHeader = el('div', 'menu-header');
-    menuHeader.append(
-      el('h1', 'menu-title', '《霓虹爆裂》'),
-      el('div', 'menu-graffiti-banner', `${CURRENT_SEASON_LABEL} · 百球涂地肉鸽狂潮`),
-    );
-    this.menuBestBadge = el('div', 'menu-best-badge is-hidden', `🏆 ${CURRENT_SEASON_SHORT} 赛季最高 0`);
+    this.menuSeasonBanner = el('div', 'menu-graffiti-banner', this.formatMenuSeasonBanner());
+    menuHeader.append(el('h1', 'menu-title', '《霓虹爆裂》'), this.menuSeasonBanner);
+    const activeBadgeSeason = getActiveStorageSeasonId().toUpperCase();
+    this.menuBestBadge = el('div', 'menu-best-badge is-hidden', `🏆 ${activeBadgeSeason} 赛季最高 0`);
     menuHeader.append(this.menuBestBadge);
 
     // Hero Stage Card
@@ -859,31 +873,47 @@ export class GameHUD {
     this.rankModal.setAttribute('aria-hidden', 'true');
     const rankPanel = el('div', 'sheet-panel');
     const rankHead = el('div', 'sheet-head');
-    rankHead.append(el('h3', 'sheet-title', `🏆 ${CURRENT_SEASON_SHORT} 全球霓虹排行榜`));
+    rankHead.append(el('h3', 'sheet-title', '🏆 全球霓虹排行榜'));
     const rankHeadActions = el('div', 'hud-actions');
     const rankRefreshBtn = el('button', 'sheet-close', '↻');
     rankRefreshBtn.type = 'button';
     rankRefreshBtn.setAttribute('aria-label', '刷新排行榜');
-    rankRefreshBtn.addEventListener('click', () => void this.loadLeaderboard(this.activeRankTab));
+    rankRefreshBtn.addEventListener('click', () =>
+      void this.loadLeaderboard(this.activeRankTab, this.activeRankSeasonId ?? undefined),
+    );
     const rankClose = el('button', 'sheet-close', '✕');
     rankClose.type = 'button';
     rankClose.addEventListener('click', () => this.closeOverlay(this.rankModal));
     rankHeadActions.append(rankRefreshBtn, rankClose);
     rankHead.append(rankHeadActions);
 
+    this.rankSeasonStrip = el('div', 'rank-season-strip');
+    this.rankSeasonBanner = el('div', 'rank-season-banner', '');
+
     const rankTabs = el('div', 'tab-row');
     this.rankTabRogue = el('button', 'tab-btn is-active', '🔥 肉鸽巅峰榜');
     this.rankTabRogue.type = 'button';
     this.rankTabZen = el('button', 'tab-btn', '🫧 禅意解压榜');
     this.rankTabZen.type = 'button';
-    this.rankTabRogue.addEventListener('click', () => void this.loadLeaderboard('roguelite'));
-    this.rankTabZen.addEventListener('click', () => void this.loadLeaderboard('zen'));
+    this.rankTabRogue.addEventListener('click', () =>
+      void this.loadLeaderboard('roguelite', this.activeRankSeasonId ?? undefined),
+    );
+    this.rankTabZen.addEventListener('click', () =>
+      void this.loadLeaderboard('zen', this.activeRankSeasonId ?? undefined),
+    );
     rankTabs.append(this.rankTabRogue, this.rankTabZen);
 
     this.rankListEl = el('div', 'rank-list');
     this.rankFooterEl = el('div', 'rank-my-footer', '加载中...');
 
-    rankPanel.append(rankHead, rankTabs, this.rankListEl, this.rankFooterEl);
+    rankPanel.append(
+      rankHead,
+      this.rankSeasonStrip,
+      this.rankSeasonBanner,
+      rankTabs,
+      this.rankListEl,
+      this.rankFooterEl,
+    );
     this.rankModal.append(rankPanel);
 
     // 12. Meta Progression Armory Modal (Heroes & Starting Equipment)
@@ -1069,8 +1099,10 @@ export class GameHUD {
   }
 
   openLeaderboardModal(mode: GameMode = 'roguelite'): void {
+    const st = getSeasonState();
+    this.activeRankSeasonId = st.seasonId;
     this.setModalOpen(this.rankModal, true);
-    void this.loadLeaderboard(mode);
+    void this.loadLeaderboard(mode, st.seasonId);
   }
 
   isOverlayOpen(): boolean {
@@ -1700,22 +1732,118 @@ export class GameHUD {
     this.closeOverlay(this.authModal);
   }
 
-  private async loadLeaderboard(mode: GameMode): Promise<void> {
+  private formatMenuSeasonBanner(): string {
+    const st = getSeasonState();
+    if (st.seasonNumber === 0) {
+      return `⏳ S0已封榜 · S1 周日00:00开赛 (${formatCountdown(st.msUntilTransition)})`;
+    }
+    if (st.isSettling) {
+      return `⏳ ${st.shortLabel}结算中 · S${st.nextSeasonNumber} 周日00:00开赛`;
+    }
+    return `🔥 ${st.shortLabel}赛季进行中 · 距结榜 ${formatCountdown(st.msUntilTransition)}`;
+  }
+
+  private renderSeasonStrip(
+    seasons: LeaderboardSeasonSummary[],
+    selectedSeasonId: string,
+  ): void {
+    this.rankSeasonStrip.innerHTML = '';
+    const list: LeaderboardSeasonSummary[] =
+      seasons.length > 0
+        ? seasons
+        : listVisibleSeasonWindows().map((w) => {
+            const st = getSeasonState();
+            return {
+              seasonId: w.seasonId,
+              seasonNumber: w.seasonNumber,
+              isCurrent: w.seasonNumber === st.seasonNumber && !st.isSettling,
+              isReadOnly: !st.writableSeasonId || w.seasonId !== st.writableSeasonId,
+            };
+          });
+
+    for (const item of list) {
+      const btn = el('button', 'rank-season-pill');
+      btn.type = 'button';
+      const label =
+        item.seasonNumber === 0
+          ? '📜 S0 季前榜'
+          : item.isCurrent
+            ? `🔥 S${item.seasonNumber} 当前`
+            : `📜 S${item.seasonNumber} 历史`;
+      btn.textContent = label;
+      if (item.seasonId === selectedSeasonId) {
+        btn.classList.add('is-active');
+      }
+      if (item.isReadOnly) {
+        btn.classList.add('is-readonly');
+      }
+      btn.addEventListener('click', () => {
+        btn.blur();
+        void this.loadLeaderboard(this.activeRankTab, item.seasonId);
+      });
+      this.rankSeasonStrip.append(btn);
+    }
+  }
+
+  private renderSeasonBanner(data: LeaderboardResponse): void {
+    const st = getSeasonState();
+    const win = getSeasonWindow(data.seasonNumber);
+    this.rankSeasonBanner.classList.toggle('is-readonly', data.isReadOnly);
+    this.rankSeasonBanner.classList.toggle('is-active-season', !data.isReadOnly);
+
+    if (data.seasonNumber === 0) {
+      if (st.seasonNumber === 0) {
+        this.rankSeasonBanner.textContent = `🔒 S0 季前历史榜（只读）· S1 正式赛季将于周日 00:00 开启（剩 ${formatCountdown(st.msUntilTransition)}）`;
+      } else {
+        this.rankSeasonBanner.textContent = '🔒 S0 季前历史榜（已封榜只读存档 · 不再计入新分）';
+      }
+      return;
+    }
+
+    if (!data.isReadOnly) {
+      this.rankSeasonBanner.textContent = `🟢 ${win.titleLabel}进行中 · ${win.rangeLabel} · 距结榜 ${formatCountdown(st.msUntilTransition)}`;
+      return;
+    }
+
+    if (data.seasonNumber === st.seasonNumber && st.isSettling) {
+      this.rankSeasonBanner.textContent = `⏳ ${win.titleLabel}已于周六 23:00 结榜（只读）· S${st.nextSeasonNumber} 周日 00:00 开赛（剩 ${formatCountdown(st.msUntilTransition)}）`;
+      return;
+    }
+
+    this.rankSeasonBanner.textContent = `🔒 ${win.titleLabel}（${win.rangeLabel}）· 历史榜单只读存档`;
+  }
+
+  private async loadLeaderboard(mode: GameMode, seasonId?: string): Promise<void> {
+    const st = getSeasonState();
+    const targetSeason = seasonId ?? this.activeRankSeasonId ?? st.seasonId;
     this.activeRankTab = mode;
+    this.activeRankSeasonId = targetSeason;
+    const reqSeq = ++this.rankRequestSeq;
+
     this.rankTabRogue.classList.toggle('is-active', mode === 'roguelite');
     this.rankTabZen.classList.toggle('is-active', mode === 'zen');
+    this.renderSeasonStrip([], targetSeason);
+    this.rankSeasonBanner.textContent = '正在同步赛季榜单状态...';
     this.rankListEl.innerHTML = '<div class="rank-empty">正在拉取全球实时榜单...</div>';
     this.rankFooterEl.textContent = '正在同步我的排名...';
 
-    const data = await this.callbacks.onFetchLeaderboard(mode);
-    if (this.activeRankTab !== mode) return;
+    const data = await this.callbacks.onFetchLeaderboard(mode, targetSeason);
+    if (reqSeq !== this.rankRequestSeq) return;
+
+    this.activeRankSeasonId = data.seasonId;
+    this.renderSeasonStrip(data.availableSeasons, data.seasonId);
+    this.renderSeasonBanner(data);
 
     this.rankListEl.innerHTML = '';
     if (data.error && data.entries.length === 0) {
       const empty = el('div', 'rank-empty', data.error);
       this.rankListEl.append(empty);
     } else if (data.entries.length === 0) {
-      const empty = el('div', 'rank-empty', `${CURRENT_SEASON_LABEL}虚位以待，快来抢占全球第一名！`);
+      const win = getSeasonWindow(data.seasonNumber);
+      const emptyMsg = data.isReadOnly
+        ? `${win.titleLabel}暂无历史记录`
+        : `${win.titleLabel}虚位以待，快来抢占全球第一名！`;
+      const empty = el('div', 'rank-empty', emptyMsg);
       this.rankListEl.append(empty);
     } else {
       for (const entry of data.entries) {
@@ -1766,16 +1894,20 @@ export class GameHUD {
       }
     }
 
+    const seasonShort = `S${data.seasonNumber}`;
     if (data.myEntry) {
       const gapText =
         data.myEntry.gapToAbove === null
-          ? '👑 全球榜首'
+          ? '👑 赛季榜首'
           : `距前一名差 ${formatNumber(data.myEntry.gapToAbove)} 分`;
-      this.rankFooterEl.textContent = `我的排名 #${data.myEntry.rank}（${formatNumber(data.myEntry.bestScore)} 分）· ${gapText}`;
+      const prefix = data.isReadOnly ? `📜 ${seasonShort} 历史排名` : `我的 ${seasonShort} 排名`;
+      this.rankFooterEl.textContent = `${prefix} #${data.myEntry.rank}（${formatNumber(data.myEntry.bestScore)} 分）· ${gapText}`;
+    } else if (data.offline) {
+      this.rankFooterEl.textContent = '当前离线，联网后自动刷新全球榜';
+    } else if (data.isReadOnly) {
+      this.rankFooterEl.textContent = `🔒 ${seasonShort} 榜单已封榜只读 · 您在本赛季暂无上榜记录`;
     } else {
-      this.rankFooterEl.textContent = data.offline
-        ? '当前离线，联网后自动刷新全球榜'
-        : '登录并在本模式完成一局即可登上全球排行榜';
+      this.rankFooterEl.textContent = `登录并在本模式完成一局即可冲击 ${seasonShort} 全球榜`;
     }
   }
 
@@ -1947,9 +2079,13 @@ export class GameHUD {
       this.prevMenuBestKey = menuBestKey;
       const top = Math.max(snapshot.bestRogueliteScore, snapshot.bestZenScore);
       this.menuBestBadge.classList.toggle('is-hidden', top <= 0);
+      const activeSeasonTag = getActiveStorageSeasonId().toUpperCase();
       if (top > 0) {
-        this.menuBestBadge.textContent = `🏆 ${CURRENT_SEASON_SHORT} 肉鸽 ${formatNumber(snapshot.bestRogueliteScore)} · 禅意 ${formatNumber(snapshot.bestZenScore)}`;
+        this.menuBestBadge.textContent = `🏆 ${activeSeasonTag} 肉鸽 ${formatNumber(snapshot.bestRogueliteScore)} · 禅意 ${formatNumber(snapshot.bestZenScore)}`;
       }
+    }
+    if (snapshot.phase === 'MENU') {
+      this.menuSeasonBanner.textContent = this.formatMenuSeasonBanner();
     }
 
     if (

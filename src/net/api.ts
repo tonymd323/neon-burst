@@ -1,5 +1,13 @@
 import type { GameMode } from '../game/types';
-import { SEASON_STORAGE_KEYS, ensureSeasonStorage } from '../game/season';
+import {
+  ensureSeasonStorage,
+  getCurrentSeasonStorageKeys,
+  getSeasonState,
+  getSeasonWindow,
+  listVisibleSeasonWindows,
+  parseSeasonNumber,
+  type SeasonStorageKeys,
+} from '../game/season';
 
 // Fill these two after creating a free Supabase project (Tokyo / Singapore region).
 // The anon key is a public, client-safe key; data access is protected by RLS + RPC checks.
@@ -7,10 +15,6 @@ export const SUPABASE_URL = 'https://nahhzoyvbfkrkdledzsg.supabase.co';
 export const SUPABASE_ANON_KEY = 'sb_publishable_kCqiul7V1nVAfDNpDKJoLw_aLD0HuAF';
 
 const SESSION_KEY = 'neon_burst_sb_session';
-const AUTH_USER_KEY = SEASON_STORAGE_KEYS.authUser;
-const BEST_ROGUELITE_KEY = SEASON_STORAGE_KEYS.bestRoguelite;
-const BEST_ZEN_KEY = SEASON_STORAGE_KEYS.bestZen;
-const UNLOCKED_TIER_KEY = SEASON_STORAGE_KEYS.unlockedTier;
 const PASSWORD_SUFFIX = '#nb26';
 const EMAIL_DOMAIN = 'neonburst.game';
 
@@ -48,8 +52,27 @@ export interface MyLeaderboardRank {
   gapToAbove: number | null;
 }
 
+export interface LeaderboardSeasonSummary {
+  seasonId: string;
+  seasonNumber: number;
+  isCurrent: boolean;
+  isReadOnly: boolean;
+  startsAt?: string;
+  endsAt?: string;
+}
+
 export interface LeaderboardResponse {
   mode: GameMode;
+  seasonId: string;
+  seasonNumber: number;
+  isReadOnly: boolean;
+  isSettling: boolean;
+  currentSeasonId?: string;
+  currentSeasonNumber?: number;
+  startsAt?: string;
+  endsAt?: string;
+  nextStartsAt?: string;
+  availableSeasons: LeaderboardSeasonSummary[];
   entries: LeaderboardEntry[];
   myEntry: MyLeaderboardRank | null;
   offline?: boolean;
@@ -157,6 +180,10 @@ export class AccountClient {
   private session: StoredSession | null = null;
   private user: AccountUser | null = null;
 
+  private getStorageKeys(): SeasonStorageKeys {
+    return getCurrentSeasonStorageKeys();
+  }
+
   constructor() {
     ensureSeasonStorage();
     const cfg = resolveConfig();
@@ -171,7 +198,7 @@ export class AccountClient {
         this.session = null;
       }
     }
-    const rawUser = readStorage(AUTH_USER_KEY);
+    const rawUser = readStorage(this.getStorageKeys().authUser);
     if (rawUser && this.session) {
       try {
         this.user = JSON.parse(rawUser) as AccountUser;
@@ -197,7 +224,7 @@ export class AccountClient {
     this.session = null;
     this.user = null;
     removeStorage(SESSION_KEY);
-    removeStorage(AUTH_USER_KEY);
+    removeStorage(this.getStorageKeys().authUser);
   }
 
   private saveSession(raw: { access_token: string; refresh_token: string; expires_in?: number; expires_at?: number }): void {
@@ -212,7 +239,7 @@ export class AccountClient {
 
   private saveUser(user: AccountUser): void {
     this.user = user;
-    writeStorage(AUTH_USER_KEY, JSON.stringify(user));
+    writeStorage(this.getStorageKeys().authUser, JSON.stringify(user));
   }
 
   private async ensureAccessToken(): Promise<string | null> {
@@ -278,9 +305,10 @@ export class AccountClient {
     roguelite?: ScoreSubmissionPayload;
     zen?: ScoreSubmissionPayload;
   } {
-    const unlockedTier = Number.parseInt(readStorage(UNLOCKED_TIER_KEY) ?? '1', 10) || 1;
-    const rogueBest = Number.parseInt(readStorage(BEST_ROGUELITE_KEY) ?? '0', 10) || 0;
-    const zenBest = Number.parseInt(readStorage(BEST_ZEN_KEY) ?? '0', 10) || 0;
+    const keys = this.getStorageKeys();
+    const unlockedTier = Number.parseInt(readStorage(keys.unlockedTier) ?? '1', 10) || 1;
+    const rogueBest = Number.parseInt(readStorage(keys.bestRoguelite) ?? '0', 10) || 0;
+    const zenBest = Number.parseInt(readStorage(keys.bestZen) ?? '0', 10) || 0;
 
     const make = (mode: GameMode, score: number, divisor: number): ScoreSubmissionPayload => ({
       mode,
@@ -445,6 +473,13 @@ export class AccountClient {
     if (!this.session || !this.isConfigured()) {
       return { accepted: false, error: '未登录' };
     }
+    const localSeason = getSeasonState();
+    if (localSeason.isSettling || !localSeason.writableSeasonId) {
+      return {
+        accepted: false,
+        error: `当前为休赛结算期，${localSeason.nextSeasonId.toUpperCase()} 赛季将于周日 00:00 正式开启（${localSeason.shortLabel} 榜单已封榜只读）`,
+      };
+    }
     try {
       const data = await this.rpc<ScoreSubmissionResult>('nb_submit_score', { p: payload }, true);
       if (data.accepted && this.user) {
@@ -457,7 +492,7 @@ export class AccountClient {
             data.bestScore,
           );
         }
-        writeStorage(AUTH_USER_KEY, JSON.stringify(this.user));
+        writeStorage(this.getStorageKeys().authUser, JSON.stringify(this.user));
       }
       return data;
     } catch (err) {
@@ -468,19 +503,97 @@ export class AccountClient {
     }
   }
 
-  async getLeaderboard(mode: GameMode): Promise<LeaderboardResponse> {
+  private buildFallbackSeasons(selectedSeasonId?: string): {
+    seasonId: string;
+    seasonNumber: number;
+    isReadOnly: boolean;
+    isSettling: boolean;
+    availableSeasons: LeaderboardSeasonSummary[];
+  } {
+    const st = getSeasonState();
+    const reqNum = selectedSeasonId ? parseSeasonNumber(selectedSeasonId) : null;
+    const seasonNumber =
+      reqNum !== null ? Math.max(0, Math.min(st.seasonNumber, reqNum)) : st.seasonNumber;
+    const win = getSeasonWindow(seasonNumber);
+    const availableSeasons: LeaderboardSeasonSummary[] = listVisibleSeasonWindows().map((w) => ({
+      seasonId: w.seasonId,
+      seasonNumber: w.seasonNumber,
+      isCurrent: w.seasonNumber === st.seasonNumber && !st.isSettling,
+      isReadOnly: !st.writableSeasonId || w.seasonId !== st.writableSeasonId,
+      startsAt: new Date(w.startsAtMs).toISOString(),
+      endsAt: new Date(w.endsAtMs).toISOString(),
+    }));
+    return {
+      seasonId: win.seasonId,
+      seasonNumber: win.seasonNumber,
+      isReadOnly: !st.writableSeasonId || win.seasonId !== st.writableSeasonId,
+      isSettling: st.isSettling,
+      availableSeasons,
+    };
+  }
+
+  async getLeaderboard(mode: GameMode, seasonId?: string): Promise<LeaderboardResponse> {
+    const fallback = this.buildFallbackSeasons(seasonId);
     if (!this.isConfigured()) {
-      return { mode, entries: [], myEntry: null, offline: true, error: '云端排行榜尚未配置' };
+      return {
+        mode,
+        ...fallback,
+        entries: [],
+        myEntry: null,
+        offline: true,
+        error: '云端排行榜尚未配置',
+      };
     }
     try {
-      return await this.rpc<LeaderboardResponse>(
-        'nb_get_leaderboard',
-        { p_mode: mode, p_limit: 50 },
-        false,
-      );
+      const rpcArgs: Record<string, unknown> = { p_mode: mode, p_limit: 50 };
+      if (seasonId) {
+        rpcArgs.p_season_id = seasonId;
+      }
+      let raw: Partial<LeaderboardResponse>;
+      try {
+        raw = await this.rpc<Partial<LeaderboardResponse>>('nb_get_leaderboard', rpcArgs, false);
+      } catch {
+        // Fallback for pre-migration Supabase RPC signature (2 args only) — preserves S0 historical view!
+        raw = await this.rpc<Partial<LeaderboardResponse>>(
+          'nb_get_leaderboard',
+          { p_mode: mode, p_limit: 50 },
+          false,
+        );
+        const isViewingS0 = !seasonId || seasonId === 's0';
+        return {
+          mode,
+          seasonId: isViewingS0 ? 's0' : fallback.seasonId,
+          seasonNumber: isViewingS0 ? 0 : fallback.seasonNumber,
+          isReadOnly: true,
+          isSettling: fallback.isSettling,
+          availableSeasons: fallback.availableSeasons,
+          entries: isViewingS0 ? (raw.entries ?? []) : [],
+          myEntry: isViewingS0 ? (raw.myEntry ?? null) : null,
+        };
+      }
+
+      return {
+        mode: raw.mode ?? mode,
+        seasonId: raw.seasonId ?? fallback.seasonId,
+        seasonNumber: typeof raw.seasonNumber === 'number' ? raw.seasonNumber : fallback.seasonNumber,
+        isReadOnly: typeof raw.isReadOnly === 'boolean' ? raw.isReadOnly : fallback.isReadOnly,
+        isSettling: typeof raw.isSettling === 'boolean' ? raw.isSettling : fallback.isSettling,
+        currentSeasonId: raw.currentSeasonId,
+        currentSeasonNumber: raw.currentSeasonNumber,
+        startsAt: raw.startsAt,
+        endsAt: raw.endsAt,
+        nextStartsAt: raw.nextStartsAt,
+        availableSeasons:
+          Array.isArray(raw.availableSeasons) && raw.availableSeasons.length > 0
+            ? raw.availableSeasons
+            : fallback.availableSeasons,
+        entries: raw.entries ?? [],
+        myEntry: raw.myEntry ?? null,
+      };
     } catch {
       return {
         mode,
+        ...fallback,
         entries: [],
         myEntry: null,
         offline: true,

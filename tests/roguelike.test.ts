@@ -26,9 +26,11 @@ import {
   detectBoardTutorialIds,
 } from '../src/game/tutorial';
 import {
-  CURRENT_SEASON_ID,
-  SEASON_STORAGE_KEYS,
   ensureSeasonStorage,
+  getActiveStorageSeasonId,
+  getSeasonState,
+  getSeasonStorageKeys,
+  listVisibleSeasonWindows,
 } from '../src/game/season';
 import { AccountClient } from '../src/net/api';
 import { createTutorialSampleTile } from '../src/render/tileArt';
@@ -402,7 +404,7 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
     fusionEngine.startGame('roguelite', { promptStarter: true });
     fusionEngine.selectStarterCore('fusion_core');
     fusionEngine.board.tiles.length = 0;
-    for (let r = 4; r <= 6; r++) {
+    for (let r = 2; r <= 4; r++) {
       for (let c = 1; c <= 6; c++) {
         fusionEngine.board.tiles.push(makeTile({ id: id++, kind: 'square', col: c, row: r, hp: 500, maxHp: 500 }));
       }
@@ -739,7 +741,50 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
     expect(critDmg).toBe(4); // 2 * 2.15 + 0.5 = 4.8 -> 4
   });
 
-  it('Season 2 storage isolation clears legacy S1 scores/tiers while preserving login session and meta progression', () => {
+  it('Weekly season clock enforces S0 read-only, Sunday 00:00 -> Saturday 23:00 (UTC+8) seasons, and storage rollover', () => {
+    // 1. Tonight (Sat 2026-12-12 22:55 +08:00): S0 archived read-only, S1 launches tomorrow Sun 00:00
+    const beforeS1 = Date.parse('2026-12-12T22:55:00+08:00');
+    const st0 = getSeasonState(beforeS1);
+    expect(st0.seasonNumber).toBe(0);
+    expect(st0.seasonId).toBe('s0');
+    expect(st0.isSettling).toBe(true);
+    expect(st0.writableSeasonId).toBeNull();
+    expect(st0.nextSeasonId).toBe('s1');
+    expect(listVisibleSeasonWindows(beforeS1).map((w) => w.seasonId)).toEqual(['s0']);
+    expect(getActiveStorageSeasonId(beforeS1)).toBe('s1');
+
+    // 2. Tomorrow Sun 2026-12-13 00:00:00 +08:00: S1 officially opens!
+    const s1Open = Date.parse('2026-12-13T00:00:00+08:00');
+    const st1 = getSeasonState(s1Open);
+    expect(st1.seasonNumber).toBe(1);
+    expect(st1.seasonId).toBe('s1');
+    expect(st1.isSettling).toBe(false);
+    expect(st1.writableSeasonId).toBe('s1');
+    expect(listVisibleSeasonWindows(s1Open).map((w) => w.seasonId)).toEqual(['s1', 's0']);
+
+    // 3. Sat 2026-12-19 22:59:59 +08:00: last active second of S1
+    const s1LastSec = Date.parse('2026-12-19T22:59:59+08:00');
+    expect(getSeasonState(s1LastSec).isSettling).toBe(false);
+    expect(getSeasonState(s1LastSec).writableSeasonId).toBe('s1');
+
+    // 4. Sat 2026-12-19 23:00:00 +08:00: S1 enters 1-hour settlement (read-only), S2 queued
+    const s1Settle = Date.parse('2026-12-19T23:00:00+08:00');
+    const stSettle = getSeasonState(s1Settle);
+    expect(stSettle.seasonId).toBe('s1');
+    expect(stSettle.isSettling).toBe(true);
+    expect(stSettle.writableSeasonId).toBeNull();
+    expect(stSettle.nextSeasonId).toBe('s2');
+
+    // 5. Sun 2026-12-20 00:00:00 +08:00: S2 opens, S1 + S0 remain visible read-only
+    const s2Open = Date.parse('2026-12-20T00:00:00+08:00');
+    const st2 = getSeasonState(s2Open);
+    expect(st2.seasonNumber).toBe(2);
+    expect(st2.seasonId).toBe('s2');
+    expect(st2.isSettling).toBe(false);
+    expect(st2.writableSeasonId).toBe('s2');
+    expect(listVisibleSeasonWindows(s2Open).map((w) => w.seasonId)).toEqual(['s2', 's1', 's0']);
+
+    // 6. Storage rollover clears legacy S0 scores/tiers while preserving login session & Meta progression
     const store = new Map<string, string>();
     const mockLocalStorage = {
       getItem: (k: string) => (store.has(k) ? store.get(k)! : null),
@@ -760,7 +805,6 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
     });
 
     try {
-      // Seed legacy S1 scores, tier, session, cached user, meta, and mute preference
       store.set('neon_burst_best_score', '980000');
       store.set('neon_burst_best_roguelite', '980000');
       store.set('neon_burst_best_zen', '450000');
@@ -781,12 +825,11 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
         }),
       );
 
-      ensureSeasonStorage();
-      expect(store.get('neon_burst_season_id')).toBe(CURRENT_SEASON_ID);
+      const activeSeason = ensureSeasonStorage();
+      expect(store.get('neon_burst_season_id')).toBe(activeSeason);
       expect(store.has('neon_burst_best_roguelite')).toBe(false);
       expect(store.has('neon_burst_unlocked_tier')).toBe(false);
       expect(store.has('neon_burst_auth_user')).toBe(false);
-      // Preserved keys
       expect(store.get('neon_burst_muted')).toBe('true');
       expect(store.get('neon_burst_splat_meta_v1')).toContain('888');
       expect(store.has('neon_burst_sb_session')).toBe(true);
@@ -809,11 +852,21 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
         bestScores: { roguelite: 0, zen: 0 },
       });
 
-      // New S2 scores are stored under S2-scoped keys
+      const keys = getSeasonStorageKeys(activeSeason);
       engine.syncCloudBestScores(12345, 6789);
-      expect(store.get(SEASON_STORAGE_KEYS.bestRoguelite)).toBe('12345');
-      expect(store.get(SEASON_STORAGE_KEYS.bestZen)).toBe('6789');
-      expect(store.has('neon_burst_best_roguelite')).toBe(false);
+      expect(store.get(keys.bestRoguelite)).toBe('12345');
+      expect(store.get(keys.bestZen)).toBe('6789');
+
+      // Rolling forward into S2 cleans S1 local scores while keeping identity intact
+      const nextSeason = ensureSeasonStorage(s2Open);
+      expect(nextSeason).toBe('s2');
+      expect(store.has(keys.bestRoguelite)).toBe(false);
+      expect(JSON.parse(store.get(getSeasonStorageKeys('s2').authUser) ?? '{}')).toEqual({
+        id: 'uid-1',
+        username: 'NeonAce',
+        unlockedTier: 1,
+        bestScores: { roguelite: 0, zen: 0 },
+      });
     } finally {
       if (prevLocalStorage === undefined) {
         delete (globalThis as { localStorage?: unknown }).localStorage;
