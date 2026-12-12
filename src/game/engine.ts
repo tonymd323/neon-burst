@@ -17,8 +17,8 @@ import {
   LaserBeam,
   PerkDef,
   PerkId,
-  StarterCoreDef,
   StarterCoreId,
+  SynergyId,
   Tile,
 } from './types';
 import { ObjectPool } from './pool';
@@ -37,6 +37,8 @@ import {
   PERK_DEFS,
   STARTER_CORES,
   STARTER_CORE_LIST,
+  SYNERGY_DEFS,
+  computeActiveSynergies,
   computePerkStats,
   createEmptyPerks,
   getCrisisTierConfig,
@@ -54,6 +56,7 @@ const MUTED_STORAGE_KEY = 'neon_burst_muted';
 
 const LAUNCH_INTERVAL_SEC = 0.026;
 const MAX_SPLITTER_CLONES_PER_TURN = 18;
+const MAX_PRISM_CLONES_PER_TURN = 24;
 const DEG_7_RAD = (7 * Math.PI) / 180;
 const DEG_24_RAD = (24 * Math.PI) / 180;
 
@@ -62,6 +65,7 @@ interface QueuedLaunchBall {
   isPhantom: boolean;
   isOverdrive: boolean;
   damage: number;
+  speed: number;
   hue: number;
   pierceLeft: number;
 }
@@ -132,13 +136,18 @@ export class GameEngine {
   private victoryAchieved = false;
   private endlessAbyss = false;
   private runDurationSec = 0;
+  private rerollsLeft = 3;
+  private knownSynergies = new Set<SynergyId>();
 
   private totalBalls = 6;
   private pendingBallsGained = 0;
   private combo = 0;
   private maxCombo = 0;
+  private lastComboLaserMark = 0;
   private overdriveCharge = 0;
   private overdriveArmed = false;
+  private overdriveCritBonusThisTurn = 0;
+  private overdrivePhantomSplitThisTurn = false;
   private fastForward = false;
   private firingElapsed = 0;
   private launchX = BOARD_WIDTH / 2;
@@ -151,6 +160,7 @@ export class GameEngine {
   private launchQueueIndex = 0;
   private spawnAccumulator = 0;
   private splitterClonesThisTurn = new Map<number, number>();
+  private prismClonesThisTurn = 0;
   private blackHoleSwallowedThisTurn = 0;
   private tileScratch: Tile[] = [];
   private suppressingOverdriveCharge = false;
@@ -171,6 +181,7 @@ export class GameEngine {
       isOverdrive: false,
       pierceLeft: 0,
       echoed: false,
+      prismUsed: false,
       hue: 185,
       trailX: new Float32Array(12),
       trailY: new Float32Array(12),
@@ -265,8 +276,11 @@ export class GameEngine {
     this.pendingBallsGained = 0;
     this.combo = 0;
     this.maxCombo = 0;
+    this.lastComboLaserMark = 0;
     this.overdriveCharge = 0;
     this.overdriveArmed = false;
+    this.overdriveCritBonusThisTurn = 0;
+    this.overdrivePhantomSplitThisTurn = false;
     this.fastForward = false;
     this.firingElapsed = 0;
     this.launchX = BOARD_WIDTH / 2;
@@ -279,11 +293,14 @@ export class GameEngine {
     this.victoryAchieved = false;
     this.endlessAbyss = false;
     this.runDurationSec = 0;
+    this.rerollsLeft = 3;
+    this.knownSynergies.clear();
     this.bossTurnsLeft = null;
     this.launchQueue = [];
     this.launchQueueIndex = 0;
     this.spawnAccumulator = 0;
     this.splitterClonesThisTurn.clear();
+    this.prismClonesThisTurn = 0;
     this.blackHoleSwallowedThisTurn = 0;
     this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
 
@@ -334,11 +351,23 @@ export class GameEngine {
         this.perks[perkId as PerkId] = stacks;
       }
     }
+    this.checkSynergyUnlocks();
 
     this.board.reset();
     this.board.spawnWave(1, this.mode, this.totalBalls, { crisisTier: this.crisisTier });
     this.phase = 'AIMING';
     this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
+  }
+
+  rerollPerks(): boolean {
+    if (this.phase !== 'PERK_SELECT' || this.rerollsLeft <= 0) {
+      return false;
+    }
+    this.rerollsLeft -= 1;
+    const prevIds = new Set<PerkId>(this.perkChoices.map((c) => c.id));
+    this.perkChoices = rollPerkChoices(this.perks, 3, Math.random, prevIds);
+    this.emit({ type: 'perk_prompt', choices: [...this.perkChoices] });
+    return true;
   }
 
   selectBossEvent(eventId: BossEventId): void {
@@ -351,12 +380,14 @@ export class GameEngine {
       const before = this.coreShield;
       this.coreShield = Math.min(maxShield, this.coreShield + 2);
       if (this.coreShield === before || before + 2 > maxShield) {
-        this.overdriveCharge = Math.min(100, this.overdriveCharge + 30);
+        this.overdriveCharge = Math.min(100, this.overdriveCharge + 45);
       }
+      this.rerollsLeft += 1;
     } else if (eventId === 'core_expand') {
       this.totalBalls += 5;
       const heavyMax = PERK_DEFS.heavy_impact.maxStacks;
       this.perks.heavy_impact = Math.min(heavyMax, (this.perks.heavy_impact ?? 0) + 1);
+      this.checkSynergyUnlocks();
     } else if (eventId === 'abyss_bargain') {
       if (this.coreShield > 1) {
         this.coreShield -= 1;
@@ -365,6 +396,7 @@ export class GameEngine {
       if (rolled[0]) {
         const p = rolled[0];
         this.perks[p.id] = Math.min(p.maxStacks, (this.perks[p.id] ?? 0) + 1);
+        this.checkSynergyUnlocks();
       }
       this.overdriveCharge = 100;
     }
@@ -436,14 +468,22 @@ export class GameEngine {
     const isOd = this.overdriveArmed;
     this.overdriveArmed = false;
 
-    const baseDamage = (1 + stats.baseDamageBonus) * stats.damageMultiplier;
+    this.overdriveCritBonusThisTurn = isOd && this.starterCore === 'thunder_core' ? 0.35 : 0;
+    this.overdrivePhantomSplitThisTurn = isOd && this.starterCore === 'phantom_core';
+
+    const baseDamage = Math.max(1, Math.round((1 + stats.baseDamageBonus) * stats.damageMultiplier));
     const primaryDamage = isOd
       ? Math.max(baseDamage + 1, Math.round(baseDamage * stats.overdriveDamageMult))
       : baseDamage;
     const primaryHue = isOd ? 45 : 185;
     const baseAngle = this.aimPreview.angle;
+    const ballSpeed = BASE_BALL_SPEED * stats.speedMultiplier;
+    const extraOdPierce = isOd && this.starterCore === 'phantom_core' ? 2 : 0;
 
     const mainCount = Math.max(1, Math.round(this.totalBalls * stats.ballCountMultiplier));
+    const totalSideBalls =
+      stats.twinSideBalls + (stats.twinRatio > 0 ? Math.floor(mainCount * stats.twinRatio) : 0);
+
     const jitterAngle = (): number =>
       stats.jitterRad > 0
         ? clampLaunchAngle(baseAngle + (Math.random() * 2 - 1) * stats.jitterRad)
@@ -455,21 +495,23 @@ export class GameEngine {
       isPhantom: false,
       isOverdrive: isOd,
       damage: primaryDamage,
+      speed: ballSpeed,
       hue: primaryHue,
-      pierceLeft: stats.pierceCount,
+      pierceLeft: stats.pierceCount + extraOdPierce,
     });
 
-    for (let i = 0; i < stats.twinSideBalls; i++) {
+    for (let i = 0; i < totalSideBalls; i++) {
       const sign = i % 2 === 0 ? -1 : 1;
-      const tier = Math.floor(i / 2);
-      const sideAngle = clampLaunchAngle(baseAngle + sign * (DEG_7_RAD + tier * 0.03));
+      const tier = Math.floor(i / 2) % 3;
+      const sideAngle = clampLaunchAngle(baseAngle + sign * (DEG_7_RAD + tier * 0.035));
       this.launchQueue.push({
         angle: sideAngle,
         isPhantom: false,
         isOverdrive: isOd,
         damage: primaryDamage,
+        speed: ballSpeed,
         hue: isOd ? 45 : 320,
-        pierceLeft: stats.pierceCount,
+        pierceLeft: stats.pierceCount + extraOdPierce,
       });
     }
 
@@ -479,8 +521,9 @@ export class GameEngine {
         isPhantom: false,
         isOverdrive: isOd,
         damage: primaryDamage,
+        speed: ballSpeed,
         hue: primaryHue,
-        pierceLeft: stats.pierceCount,
+        pierceLeft: stats.pierceCount + extraOdPierce,
       });
     }
 
@@ -488,9 +531,11 @@ export class GameEngine {
     this.spawnAccumulator = LAUNCH_INTERVAL_SEC;
     this.firingElapsed = 0;
     this.combo = 0;
+    this.lastComboLaserMark = 0;
     this.nextLaunchX = null;
     this.pendingBallsGained = 0;
     this.splitterClonesThisTurn.clear();
+    this.prismClonesThisTurn = 0;
     this.blackHoleSwallowedThisTurn = 0;
 
     for (const tile of this.board.tiles) {
@@ -520,6 +565,13 @@ export class GameEngine {
       }
       if (tile.squash > 0) {
         tile.squash = Math.max(0, tile.squash - dt * 3.5);
+      }
+      if (tile.displayHp === undefined) {
+        tile.displayHp = tile.hp;
+      } else if (tile.displayHp > tile.hp) {
+        tile.displayHp = Math.max(tile.hp, tile.displayHp - Math.max(8, (tile.displayHp - tile.hp) * 7) * dt);
+      } else {
+        tile.displayHp = tile.hp;
       }
     }
 
@@ -561,21 +613,12 @@ export class GameEngine {
       frameSpawnOffset += 0.008;
     }
 
-    const maxTravel = effectiveDt * BASE_BALL_SPEED * 1.45;
+    const maxTravel = effectiveDt * BASE_BALL_SPEED * Math.max(1.45, stats.speedMultiplier * 1.25);
     const substeps = Math.max(4, Math.ceil(maxTravel / 8));
     const subDt = effectiveDt / substeps;
 
     for (let step = 0; step < substeps; step++) {
-      this.stepPhysics(
-        subDt,
-        stats.echoChance,
-        stats.critChance,
-        stats.shrapnelCount,
-        stats.empBonusMult,
-        stats.corrosionBonusPerStack,
-        stats.hasCryoLock,
-        stats.suppressFreeAddBall,
-      );
+      this.stepPhysics(subDt, stats);
     }
 
     for (const ball of this.ballPool.items) {
@@ -626,28 +669,61 @@ export class GameEngine {
     const stats = computePerkStats(this.perks);
     this.overdriveCharge = 0;
 
-    const waveDmg = Math.max(
-      4,
-      Math.round((4 + this.wave * 1.5) * stats.overdriveDamageMult * stats.damageMultiplier),
+    // Rebalanced Overdrive scales meaningfully with wave + ball count + perks
+    const baseWaveDmg = Math.max(
+      10,
+      Math.round(
+        (10 + this.wave * 3.0 + this.totalBalls * 0.85) *
+          stats.overdriveDamageMult *
+          stats.damageMultiplier,
+      ),
     );
+    const isFusionUlt = this.starterCore === 'fusion_core';
+    const isThunderUlt = this.starterCore === 'thunder_core';
+    const isPhantomUlt = this.starterCore === 'phantom_core';
+
+    const waveDmg = isFusionUlt ? Math.round(baseWaveDmg * 1.5) : baseWaveDmg;
+
     this.suppressingOverdriveCharge = true;
     try {
-      this.board.triggerOverdriveWave(waveDmg, this.handleBoardEvent);
+      this.board.triggerOverdriveWave(waveDmg, this.handleBoardEvent, {
+        detonateBombs: isFusionUlt,
+      });
+
+      if (isThunderUlt) {
+        const denseCols = this.board.findDensestColumns(3);
+        const laserDmg = Math.max(6, Math.round(waveDmg * 0.85));
+        for (const col of denseCols) {
+          const beam = this.board.fireColumnLaser(col, laserDmg, 195, this.handleBoardEvent, {
+            empMult: Math.max(1.5, stats.empBonusMult),
+            bossDamageBonus: stats.bossDamageBonus,
+            corrosionBonus: stats.corrosionBonusPerStack,
+            applyCryo: stats.hasCryoLock,
+          });
+          this.spawnVisualLaser(beam.x1, beam.y1, beam.x2, beam.y2, beam.hue, 11);
+        }
+      } else if (isFusionUlt) {
+        this.board.spawnBonusBombs(2, Math.max(24, waveDmg * 1.4));
+      }
     } finally {
       this.suppressingOverdriveCharge = false;
     }
 
-    this.spawnFloatingText(
-      BOARD_WIDTH / 2,
-      LAUNCH_Y - 80,
-      '霓虹超载!',
-      45,
-      1.35,
-    );
+    const label = isThunderUlt
+      ? '⚡ 雷霆天罚!'
+      : isPhantomUlt
+        ? '👻 万影裂空!'
+        : isFusionUlt
+          ? '💣 聚变新星!'
+          : '🔥 霓虹超载!';
+
+    this.spawnFloatingText(BOARD_WIDTH / 2, LAUNCH_Y - 82, label, 45, 1.4);
 
     if (this.phase === 'AIMING') {
       this.overdriveArmed = true;
     } else if (this.phase === 'FIRING') {
+      if (isThunderUlt) this.overdriveCritBonusThisTurn = 0.35;
+      if (isPhantomUlt) this.overdrivePhantomSplitThisTurn = true;
       for (const ball of this.ballPool.items) {
         if (ball.active && !ball.isPhantom && !ball.isOverdrive) {
           ball.isOverdrive = true;
@@ -655,6 +731,7 @@ export class GameEngine {
             ball.damage + 1,
             Math.round(ball.damage * stats.overdriveDamageMult),
           );
+          if (isPhantomUlt) ball.pierceLeft += 2;
           ball.hue = 45;
         }
       }
@@ -666,6 +743,7 @@ export class GameEngine {
             queued.damage + 1,
             Math.round(queued.damage * stats.overdriveDamageMult),
           );
+          if (isPhantomUlt) queued.pierceLeft += 2;
           queued.hue = 45;
         }
       }
@@ -685,9 +763,33 @@ export class GameEngine {
 
     this.perks[perkId] = Math.min(def.maxStacks, (this.perks[perkId] ?? 0) + 1);
     this.coreShield = Math.min(this.coreShield, this.getEffectiveMaxShield());
+    this.checkSynergyUnlocks();
     this.perkChoices = [];
     this.phase = 'AIMING';
     this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
+  }
+
+  private checkSynergyUnlocks(): void {
+    const active = computeActiveSynergies(this.perks);
+    for (const synId of active) {
+      if (!this.knownSynergies.has(synId)) {
+        this.knownSynergies.add(synId);
+        const def = SYNERGY_DEFS[synId];
+        this.spawnFloatingText(
+          BOARD_WIDTH / 2,
+          LAUNCH_Y - 120,
+          `${def.icon} 羁绊觉醒: ${def.name}!`,
+          45,
+          1.3,
+        );
+        this.emit({
+          type: 'synergy_unlock',
+          id: synId,
+          name: def.name,
+          icon: def.icon,
+        });
+      }
+    }
   }
 
   setMuted(muted: boolean): void {
@@ -730,6 +832,8 @@ export class GameEngine {
       dangerWarning: this.board.hasDangerWarning(),
       perks: { ...this.perks },
       perkChoices: [...this.perkChoices],
+      rerollsLeft: this.rerollsLeft,
+      activeSynergies: computeActiveSynergies(this.perks),
       muted: this.muted,
       crisisTier: this.crisisTier,
       unlockedTier: this.unlockedTier,
@@ -740,6 +844,7 @@ export class GameEngine {
       maxCoreShield: this.getEffectiveMaxShield(),
       bossTurnsLeft: this.bossTurnsLeft,
       bossHpRatio: this.board.getBossHpRatio(),
+      bossName: this.board.getBossName(),
       starterCore: this.starterCore,
       starterChoices: this.phase === 'STARTER_SELECT' ? [...STARTER_CORE_LIST] : [],
       eventChoices: [...this.eventChoices],
@@ -751,12 +856,36 @@ export class GameEngine {
     };
   }
 
+  private spawnVisualLaser(
+    x1: number,
+    y1: number,
+    x2: number,
+    y2: number,
+    hue: number,
+    width = 8,
+  ): void {
+    this.laserPool.acquire(
+      (l) => l.active,
+      (l) => {
+        l.active = true;
+        l.x1 = x1;
+        l.y1 = y1;
+        l.x2 = x2;
+        l.y2 = y2;
+        l.hue = hue;
+        l.life = 0.26;
+        l.maxLife = 0.26;
+        l.width = width;
+      },
+    );
+  }
+
   private spawnBallFromQueue(spec: QueuedLaunchBall, leadSeconds: number): void {
     this.ballPool.acquire(
       (b) => b.active,
       (b) => {
-        const vx = Math.cos(spec.angle) * BASE_BALL_SPEED;
-        const vy = Math.sin(spec.angle) * BASE_BALL_SPEED;
+        const vx = Math.cos(spec.angle) * spec.speed;
+        const vy = Math.sin(spec.angle) * spec.speed;
         b.active = true;
         b.x = this.launchX + vx * leadSeconds;
         b.y = LAUNCH_Y + vy * leadSeconds;
@@ -768,6 +897,7 @@ export class GameEngine {
         b.isOverdrive = spec.isOverdrive;
         b.pierceLeft = spec.pierceLeft;
         b.echoed = false;
+        b.prismUsed = false;
         b.hue = spec.hue;
         b.trailCount = 1;
         b.trailX[0] = b.x;
@@ -801,6 +931,7 @@ export class GameEngine {
         b.isOverdrive = false;
         b.pierceLeft = 0;
         b.echoed = false;
+        b.prismUsed = true;
         b.hue = hue;
         b.trailCount = 1;
         b.trailX[0] = x;
@@ -809,6 +940,38 @@ export class GameEngine {
         b.lastSplitterId = lastSplitterId;
       },
     );
+  }
+
+  private tryPrismSplit(
+    ball: Ball,
+    stats: ReturnType<typeof computePerkStats>,
+  ): void {
+    if (ball.isPhantom || ball.prismUsed) return;
+    if (this.prismClonesThisTurn >= MAX_PRISM_CLONES_PER_TURN) return;
+
+    const guaranteed = this.overdrivePhantomSplitThisTurn && ball.isOverdrive;
+    const chance = guaranteed ? 1 : stats.prismSplitChance;
+    if (chance <= 0) return;
+
+    ball.prismUsed = true;
+    if (!guaranteed && Math.random() >= chance) return;
+
+    this.prismClonesThisTurn += 1;
+    const speed = Math.hypot(ball.vx, ball.vy) || BASE_BALL_SPEED;
+    const baseAng = Math.atan2(ball.vy, ball.vx);
+    const offset = (this.prismClonesThisTurn % 2 === 0 ? 1 : -1) * 0.24;
+    const dmg = stats.hasPhantomSwarm
+      ? ball.damage
+      : Math.max(1, Math.round(ball.damage * 0.75));
+    this.spawnPhantomBall(
+      ball.x,
+      ball.y,
+      Math.cos(baseAng + offset) * speed,
+      Math.sin(baseAng + offset) * speed,
+      dmg,
+      guaranteed ? 45 : 185,
+    );
+    this.emit({ type: 'splitter_trigger', x: ball.x, y: ball.y });
   }
 
   private recordTrail(ball: Ball): void {
@@ -825,13 +988,7 @@ export class GameEngine {
 
   private stepPhysics(
     subDt: number,
-    echoChance: number,
-    critChance: number,
-    shrapnelCount: number,
-    empMult: number,
-    corrosionBonus: number,
-    hasCryoLock: boolean,
-    suppressFreeAddBall: boolean,
+    stats: ReturnType<typeof computePerkStats>,
   ): void {
     for (const ball of this.ballPool.items) {
       if (!ball.active) continue;
@@ -840,26 +997,36 @@ export class GameEngine {
       ball.y += ball.vy * subDt;
 
       const r = ball.radius;
+      let hitWall = false;
       if (ball.x <= r) {
         ball.x = r;
         ball.vx = Math.abs(ball.vx);
+        hitWall = true;
         this.handleHorizontalLock(ball);
       } else if (ball.x >= BOARD_WIDTH - r) {
         ball.x = BOARD_WIDTH - r;
         ball.vx = -Math.abs(ball.vx);
+        hitWall = true;
         this.handleHorizontalLock(ball);
       }
 
       if (ball.y <= r) {
         ball.y = r;
         ball.vy = Math.abs(ball.vy);
+        hitWall = true;
+      }
+
+      if (hitWall) {
+        this.tryPrismSplit(ball, stats);
       }
 
       if (ball.y >= LAUNCH_Y && ball.vy > 0) {
-        if (!ball.echoed && echoChance > 0 && Math.random() < echoChance) {
+        if (!ball.echoed && stats.echoChance > 0 && Math.random() < stats.echoChance) {
           ball.y = LAUNCH_Y - 1;
           ball.echoed = true;
           ball.vy = -Math.abs(ball.vy);
+          ball.damage = Math.max(ball.damage + 1, Math.round(ball.damage * 1.5));
+          ball.hue = 285;
           const nudged = enforceMinVerticalVelocity(ball.vx, ball.vy, 0.14);
           ball.vx = nudged.vx;
           ball.vy = nudged.vy;
@@ -875,26 +1042,13 @@ export class GameEngine {
         }
       }
 
-      this.resolveBallTileCollisions(
-        ball,
-        critChance,
-        shrapnelCount,
-        empMult,
-        corrosionBonus,
-        hasCryoLock,
-        suppressFreeAddBall,
-      );
+      this.resolveBallTileCollisions(ball, stats);
     }
   }
 
   private resolveBallTileCollisions(
     ball: Ball,
-    critChance: number,
-    shrapnelCount: number,
-    empMult: number,
-    corrosionBonus: number,
-    hasCryoLock: boolean,
-    suppressFreeAddBall: boolean,
+    stats: ReturnType<typeof computePerkStats>,
   ): void {
     this.tileScratch.length = 0;
     for (let i = 0; i < this.board.tiles.length; i++) {
@@ -976,7 +1130,7 @@ export class GameEngine {
         );
         if (!holeHit.collided) continue;
 
-        const maxPrimarySwallows = Math.max(1, Math.floor(this.totalBalls * 0.35));
+        const maxPrimarySwallows = Math.max(1, Math.floor(this.totalBalls * 0.3));
         if (ball.isPhantom || this.blackHoleSwallowedThisTurn < maxPrimarySwallows) {
           if (!ball.isPhantom) {
             this.blackHoleSwallowedThisTurn += 1;
@@ -1053,12 +1207,15 @@ export class GameEngine {
             const speed = Math.hypot(ball.vx, ball.vy) || BASE_BALL_SPEED;
             const baseAng = Math.atan2(ball.vy, ball.vx);
             const splitAng = baseAng + sign * DEG_24_RAD;
+            const phantomDmg = stats.hasPhantomSwarm
+              ? ball.damage
+              : Math.max(1, Math.floor(ball.damage * 0.75));
             this.spawnPhantomBall(
               center.x,
               center.y,
               Math.cos(splitAng) * speed,
               Math.sin(splitAng) * speed,
-              Math.max(1, Math.floor(ball.damage * 0.75)),
+              phantomDmg,
               185,
               tile.id,
             );
@@ -1080,33 +1237,23 @@ export class GameEngine {
           tile.triggeredThisTurn = true;
           const laserDamage = Math.max(
             2,
-            Math.round(ball.damage * (1 + this.wave * 0.15)),
+            Math.round(ball.damage * (1 + this.wave * 0.16)),
           );
           const beams = this.board.fireLaser(
             tile,
             laserDamage,
             this.handleBoardEvent,
             {
-              empMult,
-              corrosionBonus,
-              applyCryo: hasCryoLock,
+              empMult: stats.empBonusMult,
+              bossDamageBonus: stats.bossDamageBonus,
+              corrosionBonus: stats.corrosionBonusPerStack,
+              applyCryo: stats.hasCryoLock,
+              burnStacks: stats.burnStacksPerHit,
+              tacticalBreacher: stats.hasTacticalBreacher,
             },
           );
           for (const beam of beams) {
-            this.laserPool.acquire(
-              (l) => l.active,
-              (l) => {
-                l.active = true;
-                l.x1 = beam.x1;
-                l.y1 = beam.y1;
-                l.x2 = beam.x2;
-                l.y2 = beam.y2;
-                l.hue = beam.hue;
-                l.life = 0.24;
-                l.maxLife = 0.24;
-                l.width = 8;
-              },
-            );
+            this.spawnVisualLaser(beam.x1, beam.y1, beam.x2, beam.y2, beam.hue);
           }
         }
       }
@@ -1123,20 +1270,14 @@ export class GameEngine {
           bestReflectTile,
           bestReflectHit,
           tileCenter(bestReflectTile),
-          empMult,
-          corrosionBonus,
+          stats,
         );
       } else {
         this.handleSolidCollision(
           ball,
           bestReflectTile,
           bestReflectHit,
-          critChance,
-          shrapnelCount,
-          empMult,
-          corrosionBonus,
-          hasCryoLock,
-          suppressFreeAddBall,
+          stats,
         );
       }
     }
@@ -1146,12 +1287,7 @@ export class GameEngine {
     ball: Ball,
     tile: Tile,
     hit: CollisionHit,
-    critChance: number,
-    shrapnelCount: number,
-    empMult: number,
-    corrosionBonus: number,
-    hasCryoLock: boolean,
-    suppressFreeAddBall: boolean,
+    stats: ReturnType<typeof computePerkStats>,
   ): void {
     ball.lastSplitterId = 0;
     this.combo += 1;
@@ -1159,7 +1295,34 @@ export class GameEngine {
       this.maxCombo = this.combo;
     }
 
-    const isCrit = critChance > 0 && Math.random() < critChance;
+    // Combo Overclock perk: fire automatic support laser every N combos!
+    if (
+      stats.comboLaserThreshold > 0 &&
+      this.combo - this.lastComboLaserMark >= stats.comboLaserThreshold
+    ) {
+      this.lastComboLaserMark = this.combo;
+      const topTarget = this.board.findHighestHpSolid();
+      if (topTarget) {
+        const laserDmg = Math.max(3, Math.round(ball.damage * (1.8 + this.wave * 0.15)));
+        const beam = this.board.fireColumnLaser(
+          topTarget.col,
+          laserDmg,
+          190,
+          this.handleBoardEvent,
+          {
+            empMult: stats.empBonusMult,
+            bossDamageBonus: stats.bossDamageBonus,
+            corrosionBonus: stats.corrosionBonusPerStack,
+            applyCryo: stats.hasCryoLock,
+            tacticalBreacher: stats.hasTacticalBreacher,
+          },
+        );
+        this.spawnVisualLaser(beam.x1, beam.y1, beam.x2, beam.y2, beam.hue, 9);
+      }
+    }
+
+    const totalCritChance = Math.min(0.95, stats.critChance + this.overdriveCritBonusThisTurn);
+    const isCrit = totalCritChance > 0 && Math.random() < totalCritChance;
     const damage = ball.damage * (isCrit ? 2 : 1);
     const center = tileCenter(tile);
 
@@ -1170,41 +1333,68 @@ export class GameEngine {
       isCrit,
       {
         combo: this.combo,
-        empMult,
-        corrosionBonus,
-        applyCryo: hasCryoLock && isCrit,
+        empMult: stats.empBonusMult,
+        bossDamageBonus: stats.bossDamageBonus,
+        corrosionBonus: stats.corrosionBonusPerStack,
+        applyCryo: stats.hasCryoLock && isCrit,
+        burnStacks: stats.burnStacksPerHit,
+        tacticalBreacher: stats.hasTacticalBreacher,
       },
     );
 
-    if (destroyed && tile.isElite && suppressFreeAddBall) {
+    if (destroyed && tile.isElite && stats.suppressFreeAddBall) {
       this.totalBalls += 1;
       this.spawnFloatingText(center.x, center.y - 12, '+1 献祭球', 135, 1.15);
       this.emit({ type: 'pickup_ball', x: center.x, y: center.y, amount: 1 });
     }
 
+    // Multi-hop Lightning Crit (+ Storm Matrix synergy)
     if (isCrit) {
-      const nearest = this.findNearestSolidTile(center.x, center.y, tile.id);
-      if (nearest) {
-        const targetCenter = tileCenter(nearest);
-        const arcDamage = Math.max(1, Math.round(damage * 0.6));
-        this.board.damageTile(nearest, arcDamage, this.handleBoardEvent, false, {
-          combo: this.combo + 1,
-          empMult,
-          corrosionBonus,
-          applyCryo: hasCryoLock,
+      const hops = Math.max(1, stats.lightningJumps);
+      let fromX = center.x;
+      let fromY = center.y;
+      const hitIds = new Set<number>([tile.id]);
+      const arcDamage = Math.max(1, Math.round(damage * 0.75));
+
+      for (let h = 0; h < hops; h++) {
+        const next = this.findNearestSolidTile(fromX, fromY, hitIds);
+        if (!next) break;
+        hitIds.add(next.id);
+        const targetCenter = tileCenter(next);
+        this.board.damageTile(next, arcDamage, this.handleBoardEvent, false, {
+          combo: this.combo + h + 1,
+          empMult: stats.empBonusMult,
+          bossDamageBonus: stats.bossDamageBonus,
+          corrosionBonus: stats.corrosionBonusPerStack,
+          applyCryo: stats.hasCryoLock,
+          tacticalBreacher: stats.hasTacticalBreacher,
         });
+        if (stats.hasStormMatrix && !this.suppressingOverdriveCharge) {
+          this.overdriveCharge = Math.min(100, this.overdriveCharge + 2.5);
+        }
         this.emit({
           type: 'lightning_arc',
-          x1: center.x,
-          y1: center.y,
+          x1: fromX,
+          y1: fromY,
           x2: targetCenter.x,
           y2: targetCenter.y,
         });
+        fromX = targetCenter.x;
+        fromY = targetCenter.y;
       }
     }
 
-    if (destroyed && shrapnelCount > 0) {
-      this.applyShrapnelSplash(tile, ball.damage, shrapnelCount, empMult, corrosionBonus);
+    if (destroyed && stats.shrapnelCount > 0) {
+      this.applyShrapnelSplash(tile, ball.damage, stats);
+    }
+
+    if (destroyed && stats.hasFusionInferno && tile.kind !== 'bomb' && Math.random() < 0.25) {
+      this.board.detonateMicroFusion(
+        tile,
+        Math.max(4, Math.round(ball.damage * 2.2)),
+        this.combo,
+        this.handleBoardEvent,
+      );
     }
 
     if (destroyed && ball.pierceLeft > 0) {
@@ -1218,6 +1408,15 @@ export class GameEngine {
     ball.vx = reflected.vx;
     ball.vy = reflected.vy;
     this.handleHorizontalLock(ball);
+
+    if (
+      tile.kind === 'tri_tl' ||
+      tile.kind === 'tri_tr' ||
+      tile.kind === 'tri_bl' ||
+      tile.kind === 'tri_br'
+    ) {
+      this.tryPrismSplit(ball, stats);
+    }
   }
 
   private handleBumperHit(
@@ -1225,8 +1424,7 @@ export class GameEngine {
     tile: Tile,
     hit: CollisionHit,
     center: { x: number; y: number },
-    empMult: number,
-    corrosionBonus: number,
+    stats: ReturnType<typeof computePerkStats>,
   ): void {
     ball.lastSplitterId = 0;
     ball.x += hit.nx * hit.penetration;
@@ -1235,7 +1433,7 @@ export class GameEngine {
 
     const currentSpeed = Math.hypot(reflected.vx, reflected.vy) || BASE_BALL_SPEED;
     const boostedSpeed = Math.min(
-      BASE_BALL_SPEED * 1.45,
+      BASE_BALL_SPEED * 1.48,
       currentSpeed * 1.12,
     );
     const scale = boostedSpeed / currentSpeed;
@@ -1251,7 +1449,7 @@ export class GameEngine {
     tile.squash = 0.3;
     tile.triggeredThisTurn = true;
 
-    const nearest = this.findNearestSolidTile(center.x, center.y, tile.id);
+    const nearest = this.findNearestSolidTile(center.x, center.y, new Set([tile.id]));
     if (nearest) {
       const targetCenter = tileCenter(nearest);
       this.combo += 1;
@@ -1263,7 +1461,13 @@ export class GameEngine {
         Math.max(1, ball.damage),
         this.handleBoardEvent,
         false,
-        { combo: this.combo, empMult, corrosionBonus },
+        {
+          combo: this.combo,
+          empMult: stats.empBonusMult,
+          bossDamageBonus: stats.bossDamageBonus,
+          corrosionBonus: stats.corrosionBonusPerStack,
+          tacticalBreacher: stats.hasTacticalBreacher,
+        },
       );
       this.emit({
         type: 'lightning_arc',
@@ -1285,9 +1489,7 @@ export class GameEngine {
   private applyShrapnelSplash(
     originTile: Tile,
     ballDamage: number,
-    shrapnelCount: number,
-    empMult: number,
-    corrosionBonus: number,
+    stats: ReturnType<typeof computePerkStats>,
   ): void {
     const minCol = originTile.col - 1;
     const maxCol = originTile.col + originTile.widthCells;
@@ -1308,15 +1510,18 @@ export class GameEngine {
 
     if (adjacent.length === 0) return;
 
-    const splashDamage = Math.max(1, Math.round(ballDamage * 0.5));
-    const maxTargets = Math.min(adjacent.length, shrapnelCount);
+    const splashMult = stats.hasFusionInferno ? 1.5 : 0.75;
+    const splashDamage = Math.max(2, Math.round(ballDamage * splashMult));
+    const maxTargets = Math.min(adjacent.length, stats.shrapnelCount);
     for (let i = 0; i < maxTargets; i++) {
       const target = adjacent[i]!;
       if (target.hp > 0 && this.board.tiles.includes(target)) {
         this.board.damageTile(target, splashDamage, this.handleBoardEvent, false, {
           combo: this.combo,
-          empMult,
-          corrosionBonus,
+          empMult: stats.empBonusMult,
+          bossDamageBonus: stats.bossDamageBonus,
+          corrosionBonus: stats.corrosionBonusPerStack,
+          tacticalBreacher: stats.hasTacticalBreacher,
         });
       }
     }
@@ -1325,13 +1530,13 @@ export class GameEngine {
   private findNearestSolidTile(
     x: number,
     y: number,
-    excludeId: number,
+    excludeIds: Set<number>,
   ): Tile | null {
     let best: Tile | null = null;
     let bestDistSq = Infinity;
 
     for (const tile of this.board.tiles) {
-      if (tile.id === excludeId || !isSolidTile(tile.kind) || tile.hp <= 0) {
+      if (excludeIds.has(tile.id) || !isSolidTile(tile.kind) || tile.hp <= 0) {
         continue;
       }
       const center = tileCenter(tile);
@@ -1381,6 +1586,9 @@ export class GameEngine {
   }
 
   private finishTurn(): void {
+    this.overdriveCritBonusThisTurn = 0;
+    this.overdrivePhantomSplitThisTurn = false;
+
     if (this.pendingBallsGained > 0) {
       this.totalBalls += this.pendingBallsGained;
       this.pendingBallsGained = 0;
@@ -1417,14 +1625,23 @@ export class GameEngine {
 
     // --- Roguelike Turn Resolution ---
     const stats = computePerkStats(this.perks);
-    const bossStillAlive = this.board.hasBoss();
     const wasBossTurn = this.bossTurnsLeft !== null;
 
-    // 1. Check Boss Kill reward or Boss Enrage countdown
+    // 1. Advance rows (includes Plasma Burn end-of-turn ticks, Regen, Boss Aura, Blitz 2-step)
+    const outcome = this.board.advanceRoguelikeTurn(
+      this.handleBoardEvent,
+      this.wave >= 10 && this.board.hasBoss(),
+      stats.hasFusionInferno,
+    );
+
+    const bossStillAlive = this.board.hasBoss();
+
+    // 2. Check Boss Kill reward or Boss Enrage countdown (after burn ticks too!)
     if (wasBossTurn && !bossStillAlive) {
       this.bossTurnsLeft = null;
       const maxShield = this.getEffectiveMaxShield();
       this.coreShield = Math.min(maxShield, this.coreShield + 1);
+      this.rerollsLeft += 1;
     } else if (wasBossTurn && bossStillAlive) {
       this.bossTurnsLeft = Math.max(0, (this.bossTurnsLeft ?? 1) - 1);
       if (this.bossTurnsLeft <= 0) {
@@ -1432,7 +1649,7 @@ export class GameEngine {
         this.defeatReason = 'boss_enrage';
         this.emit({
           type: 'core_damage',
-          amount: maxShieldClamp(this.coreShield, this.getEffectiveMaxShield()),
+          amount: this.getEffectiveMaxShield(),
           shieldLeft: 0,
           maxShield: this.getEffectiveMaxShield(),
           reason: '首领狂暴湮灭',
@@ -1441,12 +1658,6 @@ export class GameEngine {
         return;
       }
     }
-
-    // 2. Advance rows (with regen, boss pulse aura, blitz double-step, graded breach damage)
-    const outcome = this.board.advanceRoguelikeTurn(
-      this.handleBoardEvent,
-      this.wave >= 10 && this.board.hasBoss(),
-    );
 
     if (outcome.bossBreached) {
       this.coreShield = 0;
@@ -1512,7 +1723,6 @@ export class GameEngine {
     this.saveBestScore();
     this.emit({ type: 'wave_clear', wave: clearedWave });
 
-    // Wave 15 Boss defeated -> Victory Prompt & Crisis Tier unlock!
     if (wasBossTurn && !bossStillAlive && clearedWave === 15 && !this.endlessAbyss) {
       this.victoryAchieved = true;
       const nextTier = Math.min(5, this.crisisTier + 1);
@@ -1530,14 +1740,12 @@ export class GameEngine {
       return;
     }
 
-    // Other Boss wave defeated (5, 10, 20, ...) -> Post-Boss Supply Event
     if (wasBossTurn && !bossStillAlive) {
       this.eventChoices = [...BOSS_EVENTS];
       this.phase = 'EVENT_SELECT';
       return;
     }
 
-    // Regular every-2-wave Perk selection (cleared Wave 2, 4, 6, 8, 12, 14, 16, 18...)
     if (clearedWave % 2 === 0) {
       this.perkChoices = rollPerkChoices(this.perks, 3);
       this.phase = 'PERK_SELECT';
@@ -1556,7 +1764,7 @@ export class GameEngine {
       if (!this.suppressingOverdriveCharge) {
         this.overdriveCharge = Math.min(
           100,
-          this.overdriveCharge + 1.4 * stats.overdriveGainMult,
+          this.overdriveCharge + 1.45 * stats.overdriveGainMult,
         );
       }
       if (ev.crit || ev.damage >= 2 || this.combo % 3 === 1) {
@@ -1574,10 +1782,13 @@ export class GameEngine {
       if (!this.suppressingOverdriveCharge) {
         this.overdriveCharge = Math.min(
           100,
-          this.overdriveCharge + 3.5 * stats.overdriveGainMult,
+          this.overdriveCharge + 3.8 * stats.overdriveGainMult,
         );
       }
     } else if (ev.type === 'shield_break') {
+      if (stats.hasTacticalBreacher && ev.fullBreak && !this.suppressingOverdriveCharge) {
+        this.overdriveCharge = Math.min(100, this.overdriveCharge + 15);
+      }
       this.spawnFloatingText(
         ev.x,
         ev.y - 10,
@@ -1585,6 +1796,11 @@ export class GameEngine {
         185,
         1.05,
       );
+    } else if (ev.type === 'burn_tick') {
+      this.addScore(ev.damage);
+      this.spawnFloatingText(ev.x, ev.y - 8, `🔥-${ev.damage}`, 24, 1.0);
+    } else if (ev.type === 'boss_phase') {
+      this.spawnFloatingText(ev.x, ev.y - 26, `⚠️ ${ev.name} 狂化!`, 350, 1.35);
     } else if (ev.type === 'bomb_explode') {
       if (!this.suppressingOverdriveCharge) {
         this.overdriveCharge = Math.min(
@@ -1657,8 +1873,4 @@ export class GameEngine {
   private emit(ev: GameEvent): void {
     this.onEvent?.(ev);
   }
-}
-
-function maxShieldClamp(shieldLeft: number, maxShield: number): number {
-  return Math.max(1, maxShield - Math.max(0, shieldLeft));
 }

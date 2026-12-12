@@ -162,6 +162,13 @@ const hud = new GameHUD(hudRoot, {
     engine.selectPerk(id);
     hud.sync(engine.getSnapshot());
   },
+  onRerollPerks: () => {
+    activeSynth.unlock();
+    if (engine.rerollPerks()) {
+      activeSynth.playUiClick();
+      hud.sync(engine.getSnapshot());
+    }
+  },
   onOpenAuth: () => {
     activeSynth.unlock();
     activeSynth.playUiClick();

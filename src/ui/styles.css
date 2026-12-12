@@ -1397,3 +1397,140 @@ button:focus-visible {
 .is-hidden-flex {
   display: none !important;
 }
+
+/* ---------- V3 Synergy, Reroll & Build Drawer ---------- */
+.synergy-strip {
+  position: absolute;
+  top: calc(max(6px, env(safe-area-inset-top)) + 64px);
+  left: max(10px, env(safe-area-inset-left));
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  max-width: 62%;
+  pointer-events: none;
+}
+
+.synergy-strip.is-hidden {
+  display: none;
+}
+
+.synergy-chip {
+  padding: 2px 7px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  color: #fff4c2;
+  background: linear-gradient(135deg, rgba(255, 209, 71, 0.25), rgba(255, 46, 147, 0.25));
+  border: 1px solid rgba(255, 209, 71, 0.6);
+  box-shadow: 0 0 10px rgba(255, 209, 71, 0.28);
+}
+
+.perk-synergy-hint {
+  margin-top: 3px;
+  font-size: 11px;
+  font-weight: 800;
+  color: var(--gold);
+}
+
+.perk-synergy-hint.is-hidden {
+  display: none;
+}
+
+.perk-ultimate-line {
+  margin-top: 3px;
+  font-size: 11px;
+  color: #8bf7ff;
+  font-weight: 700;
+}
+
+.reroll-btn {
+  width: 100%;
+  height: 38px;
+  border-radius: 12px;
+  font-size: 13px;
+  font-weight: 800;
+  color: #e6fbff;
+  background: rgba(0, 240, 255, 0.12);
+  border: 1px solid rgba(0, 240, 255, 0.4);
+  transition: transform 120ms ease, opacity 150ms ease;
+}
+
+.reroll-btn:active:not(:disabled) {
+  transform: scale(0.97);
+}
+
+.reroll-btn:disabled {
+  opacity: 0.42;
+  cursor: default;
+}
+
+.build-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.build-section-title {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--cyan);
+  letter-spacing: 0.05em;
+}
+
+.build-scroll {
+  max-height: 360px;
+  overflow-y: auto;
+  touch-action: pan-y;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.syn-row {
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.syn-row.is-active {
+  border-color: rgba(255, 209, 71, 0.65);
+  background: linear-gradient(135deg, rgba(255, 209, 71, 0.14), rgba(255, 46, 147, 0.1));
+}
+
+.syn-row-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 12.5px;
+  font-weight: 800;
+}
+
+.syn-row-desc {
+  font-size: 11px;
+  color: var(--text-dim);
+  line-height: 1.4;
+}
+
+.build-perk-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.build-perk-pill {
+  padding: 4px 8px;
+  border-radius: 9px;
+  font-size: 11px;
+  font-weight: 700;
+  background: rgba(16, 22, 48, 0.9);
+  border: 1px solid rgba(0, 240, 255, 0.28);
+}
+
+.build-perk-pill.is-cursed {
+  border-color: rgba(255, 59, 92, 0.65);
+  color: #ff9ab2;
+}

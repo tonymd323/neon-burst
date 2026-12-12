@@ -1,7 +1,11 @@
 import {
   BOSS_EVENTS,
   CRISIS_TIERS,
+  PERK_DEFS,
   STARTER_CORES,
+  SYNERGY_DEFS,
+  SYNERGY_LIST,
+  getSynergyHintForPerk,
 } from '../game/perks';
 import type {
   BossEventId,
@@ -28,6 +32,7 @@ export interface HudCallbacks {
   onRecall: () => void;
   onOverdrive: () => void;
   onSelectPerk: (id: PerkId) => void;
+  onRerollPerks: () => void;
   onOpenAuth: () => void;
   onAuthRegister: (username: string, password: string) => Promise<string | null>;
   onAuthLogin: (username: string, password: string) => Promise<string | null>;
@@ -43,6 +48,7 @@ interface ChoiceSlotRefs {
   tag: HTMLSpanElement;
   rarity: HTMLSpanElement;
   desc: HTMLSpanElement;
+  extra: HTMLDivElement;
   id: string | null;
 }
 
@@ -106,12 +112,14 @@ export class GameHUD {
   private readonly bestValue: HTMLElement;
   private readonly shieldPill: HTMLDivElement;
   private readonly shieldValue: HTMLElement;
+  private readonly buildBtn: HTMLButtonElement;
   private readonly muteBtn: HTMLButtonElement;
   private readonly menuBtn: HTMLButtonElement;
 
   private readonly subBar: HTMLDivElement;
   private readonly stageBadge: HTMLSpanElement;
   private readonly bossAlert: HTMLSpanElement;
+  private readonly synergyStrip: HTMLDivElement;
 
   private readonly comboPill: HTMLDivElement;
 
@@ -139,6 +147,11 @@ export class GameHUD {
 
   private readonly perkModal: HTMLDivElement;
   private readonly perkSlots: ChoiceSlotRefs[] = [];
+  private readonly rerollBtn: HTMLButtonElement;
+
+  private readonly buildModal: HTMLDivElement;
+  private readonly buildBody: HTMLDivElement;
+  private lastSnapshot: GameSnapshot | null = null;
 
   private readonly eventModal: HTMLDivElement;
   private readonly eventSlots: ChoiceSlotRefs[] = [];
@@ -210,6 +223,9 @@ export class GameHUD {
   private prevVictoryFlag: boolean | null = null;
   private prevDefeatReason: DefeatReason | undefined = undefined;
   private prevMenuBestKey = '';
+  private prevSynergyKey = '';
+  private prevRerollsLeft = -1;
+  private prevStarterCore: StarterCoreId | null | undefined = undefined;
 
   constructor(root: HTMLElement, callbacks: HudCallbacks) {
     this.root = root;
@@ -242,6 +258,14 @@ export class GameHUD {
     stats.append(this.wavePill, scorePill, bestPill, this.shieldPill);
 
     const actions = el('div', 'hud-actions');
+    this.buildBtn = el('button', 'icon-btn', '🎒');
+    this.buildBtn.type = 'button';
+    this.buildBtn.setAttribute('aria-label', '查看当前构筑与羁绊');
+    this.buildBtn.addEventListener('click', () => {
+      this.buildBtn.blur();
+      this.openBuildModal();
+    });
+
     this.muteBtn = el('button', 'icon-btn', '🔊');
     this.muteBtn.type = 'button';
     this.muteBtn.setAttribute('aria-label', '切换静音');
@@ -258,7 +282,7 @@ export class GameHUD {
       this.callbacks.onReturnMenu();
     });
 
-    actions.append(this.muteBtn, this.menuBtn);
+    actions.append(this.buildBtn, this.muteBtn, this.menuBtn);
     this.topBar.append(stats, actions);
 
     // 1b. Sub-bar (stage badge + Boss alert)
@@ -266,6 +290,8 @@ export class GameHUD {
     this.stageBadge = el('span', 'stage-badge', '阶段 I · 霓虹初醒');
     this.bossAlert = el('span', 'boss-alert is-hidden', '⚠️ 首领狂暴 5回合');
     this.subBar.append(this.stageBadge, this.bossAlert);
+
+    this.synergyStrip = el('div', 'synergy-strip is-hidden');
 
     // 2. Floating animated Combo pill
     this.comboPill = el('div', 'combo-pill', 'COMBO ×2');
@@ -397,10 +423,34 @@ export class GameHUD {
     this.perkModal = this.buildChoiceModal(
       'perk-modal',
       '⚡ 词条进化 · 3选1',
-      '含普通/稀有/传说及高风险高回报「双刃剑遗物」',
+      '含普通/稀有/传说及高风险「双刃剑遗物」，搭配词条可觉醒羁绊',
       this.perkSlots,
       (id) => this.callbacks.onSelectPerk(id as PerkId),
     );
+    this.rerollBtn = el('button', 'reroll-btn', '🎲 刷新词条（剩余 3 次）');
+    this.rerollBtn.type = 'button';
+    this.rerollBtn.addEventListener('click', () => {
+      this.rerollBtn.blur();
+      this.callbacks.onRerollPerks();
+    });
+    const perkModalCard = this.perkModal.querySelector('.modal-card');
+    if (perkModalCard) {
+      perkModalCard.append(this.rerollBtn);
+    }
+
+    // 6b. Build & Synergy Inspector Modal
+    this.buildModal = el('div', 'modal-overlay is-top-layer');
+    this.buildModal.setAttribute('aria-hidden', 'true');
+    const buildPanel = el('div', 'sheet-panel');
+    const buildHead = el('div', 'sheet-head');
+    buildHead.append(el('h3', 'sheet-title', '🎒 当前流派构筑与羁绊'));
+    const buildClose = el('button', 'sheet-close', '✕');
+    buildClose.type = 'button';
+    buildClose.addEventListener('click', () => this.closeOverlay(this.buildModal));
+    buildHead.append(buildClose);
+    this.buildBody = el('div', 'build-scroll');
+    buildPanel.append(buildHead, this.buildBody);
+    this.buildModal.append(buildPanel);
 
     // 7. Post-Boss Supply Event Modal
     this.eventModal = this.buildChoiceModal(
@@ -600,6 +650,7 @@ export class GameHUD {
     this.root.append(
       this.topBar,
       this.subBar,
+      this.synergyStrip,
       this.comboPill,
       this.bottomWrap,
       this.menuModal,
@@ -608,6 +659,7 @@ export class GameHUD {
       this.eventModal,
       this.victoryModal,
       this.gameOverModal,
+      this.buildModal,
       this.authModal,
       this.rankModal,
     );
@@ -642,10 +694,11 @@ export class GameHUD {
       rightBadges.append(rarity, tag);
       row.append(name, rightBadges);
       const desc = el('p', 'perk-desc');
-      body.append(row, desc);
+      const extra = el('div', 'perk-synergy-hint is-hidden');
+      body.append(row, desc, extra);
       button.append(icon, body);
 
-      const slot: ChoiceSlotRefs = { button, icon, name, tag, rarity, desc, id: null };
+      const slot: ChoiceSlotRefs = { button, icon, name, tag, rarity, desc, extra, id: null };
       button.addEventListener('click', () => {
         button.blur();
         if (slot.id) {
@@ -746,6 +799,78 @@ export class GameHUD {
   openLeaderboardModal(mode: GameMode = 'roguelite'): void {
     this.setModalOpen(this.rankModal, true);
     void this.loadLeaderboard(mode);
+  }
+
+  openBuildModal(): void {
+    this.renderBuildContents();
+    this.setModalOpen(this.buildModal, true);
+  }
+
+  private renderBuildContents(): void {
+    const snap = this.lastSnapshot;
+    this.buildBody.innerHTML = '';
+    if (!snap) return;
+
+    if (snap.starterCore && STARTER_CORES[snap.starterCore]) {
+      const core = STARTER_CORES[snap.starterCore];
+      const sec = el('div', 'build-section');
+      sec.append(el('div', 'build-section-title', '核心流派与终极超载'));
+      const box = el('div', 'syn-row is-active');
+      const head = el('div', 'syn-row-head');
+      head.append(el('span', undefined, `${core.icon} ${core.name}`), el('span', undefined, core.ultimateName));
+      box.append(head, el('div', 'syn-row-desc', core.ultimateDesc));
+      sec.append(box);
+      this.buildBody.append(sec);
+    }
+
+    const synSec = el('div', 'build-section');
+    synSec.append(el('div', 'build-section-title', '流派羁绊觉醒（满足词条层数自动激活）'));
+    const activeSet = new Set(snap.activeSynergies);
+    for (const syn of SYNERGY_LIST) {
+      const isActive = activeSet.has(syn.id);
+      const row = el('div', isActive ? 'syn-row is-active' : 'syn-row');
+      const keyDef = PERK_DEFS[syn.keyPerk];
+      const supportNames = syn.supportPerks.map((id) => PERK_DEFS[id].name).join('/');
+      const keyStacks = snap.perks[syn.keyPerk] ?? 0;
+      let supStacks = 0;
+      for (const sp of syn.supportPerks) supStacks += snap.perks[sp] ?? 0;
+
+      const head = el('div', 'syn-row-head');
+      head.append(
+        el('span', undefined, `${syn.icon} ${syn.name}`),
+        el(
+          'span',
+          undefined,
+          isActive
+            ? '✨ 已觉醒'
+            : `${keyStacks + supStacks}/${syn.minTotalStacks} (${keyDef.name}+${supportNames})`,
+        ),
+      );
+      row.append(head, el('div', 'syn-row-desc', syn.description));
+      synSec.append(row);
+    }
+    this.buildBody.append(synSec);
+
+    const perkSec = el('div', 'build-section');
+    perkSec.append(el('div', 'build-section-title', '已装备词条'));
+    const grid = el('div', 'build-perk-grid');
+    let count = 0;
+    for (const [id, stacks] of Object.entries(snap.perks)) {
+      if (!stacks || stacks <= 0) continue;
+      count++;
+      const def = PERK_DEFS[id as PerkId];
+      const pill = el(
+        'span',
+        def.rarity === 'cursed' ? 'build-perk-pill is-cursed' : 'build-perk-pill',
+        `${def.icon} ${def.name} Lv.${stacks}`,
+      );
+      grid.append(pill);
+    }
+    if (count === 0) {
+      grid.append(el('span', 'auth-note', '暂未装备词条，推进波次解锁强力构筑'));
+    }
+    perkSec.append(grid);
+    this.buildBody.append(perkSec);
   }
 
   private closeOverlay(modal: HTMLElement): void {
@@ -872,6 +997,7 @@ export class GameHUD {
   }
 
   sync(snapshot: GameSnapshot): void {
+    this.lastSnapshot = snapshot;
     this.currentMode = snapshot.mode;
 
     if (snapshot.unlockedTier !== this.prevUnlockedTier) {
@@ -893,6 +1019,10 @@ export class GameHUD {
         snapshot.phase !== 'VICTORY_PROMPT';
       this.topBar.classList.toggle('is-hidden', !showTop);
       this.subBar.classList.toggle('is-hidden', !showTop);
+      this.synergyStrip.classList.toggle(
+        'is-hidden',
+        !showTop || snapshot.activeSynergies.length === 0,
+      );
 
       const showBottom = snapshot.phase === 'AIMING' || snapshot.phase === 'FIRING';
       this.bottomWrap.classList.toggle('is-hidden', !showBottom);
@@ -926,6 +1056,34 @@ export class GameHUD {
     if (snapshot.mode !== this.prevMode) {
       this.prevMode = snapshot.mode;
       this.shieldPill.classList.toggle('is-hidden', snapshot.mode !== 'roguelite');
+      this.buildBtn.classList.toggle('is-hidden-flex', snapshot.mode !== 'roguelite');
+    }
+
+    const synKey = snapshot.activeSynergies.join(',');
+    if (synKey !== this.prevSynergyKey) {
+      this.prevSynergyKey = synKey;
+      this.synergyStrip.innerHTML = '';
+      for (const synId of snapshot.activeSynergies) {
+        const def = SYNERGY_DEFS[synId];
+        this.synergyStrip.append(el('span', 'synergy-chip', `${def.icon} ${def.name}`));
+      }
+      const showTop =
+        snapshot.phase !== 'MENU' &&
+        snapshot.phase !== 'GAME_OVER' &&
+        snapshot.phase !== 'VICTORY_PROMPT';
+      this.synergyStrip.classList.toggle(
+        'is-hidden',
+        !showTop || snapshot.activeSynergies.length === 0,
+      );
+    }
+
+    if (snapshot.rerollsLeft !== this.prevRerollsLeft) {
+      this.prevRerollsLeft = snapshot.rerollsLeft;
+      this.rerollBtn.disabled = snapshot.rerollsLeft <= 0;
+      this.rerollBtn.textContent =
+        snapshot.rerollsLeft > 0
+          ? `🎲 刷新词条（剩余 ${snapshot.rerollsLeft} 次）`
+          : '🎲 本局刷新次数已用完（击败首领 +1）';
     }
 
     const shieldKey = `${snapshot.coreShield}/${snapshot.maxCoreShield}`;
@@ -958,7 +1116,8 @@ export class GameHUD {
         this.bossAlert.classList.add('is-hidden');
       } else {
         this.bossAlert.classList.remove('is-hidden');
-        this.bossAlert.textContent = `⚠️ 首领狂暴剩余 ${snapshot.bossTurnsLeft} 回合`;
+        const bName = snapshot.bossName ?? '首领';
+        this.bossAlert.textContent = `⚠️ ${bName} 狂暴 ${snapshot.bossTurnsLeft}回合`;
         this.bossAlert.classList.toggle('is-urgent', snapshot.bossTurnsLeft <= 2);
       }
     }
@@ -1066,11 +1225,18 @@ export class GameHUD {
     if (
       pct !== this.prevOverdrivePct ||
       snapshot.overdriveReady !== this.prevOverdriveReady ||
-      snapshot.overdriveArmed !== this.prevOverdriveArmed
+      snapshot.overdriveArmed !== this.prevOverdriveArmed ||
+      snapshot.starterCore !== this.prevStarterCore
     ) {
       this.prevOverdrivePct = pct;
       this.prevOverdriveReady = snapshot.overdriveReady;
       this.prevOverdriveArmed = snapshot.overdriveArmed;
+      this.prevStarterCore = snapshot.starterCore;
+
+      const ultName =
+        snapshot.starterCore && STARTER_CORES[snapshot.starterCore]
+          ? STARTER_CORES[snapshot.starterCore].ultimateName
+          : '🔥 霓虹超载';
 
       this.overdriveBtn.classList.toggle('is-armed', snapshot.overdriveArmed);
       this.overdriveBtn.classList.toggle(
@@ -1084,11 +1250,11 @@ export class GameHUD {
         this.overdriveBtn.disabled = true;
       } else if (snapshot.overdriveReady) {
         this.overdriveFill.style.width = '100%';
-        this.overdriveLabel.textContent = '🔥 霓虹超载 · 点击释放！';
+        this.overdriveLabel.textContent = `${ultName} · 点击释放！`;
         this.overdriveBtn.disabled = false;
       } else {
         this.overdriveFill.style.width = `${pct}%`;
-        this.overdriveLabel.textContent = `🔥 霓虹超载 ${pct}%`;
+        this.overdriveLabel.textContent = `${ultName} ${pct}%`;
         this.overdriveBtn.disabled = true;
       }
     }
@@ -1128,6 +1294,8 @@ export class GameHUD {
       slot.rarity.textContent = '初始核心';
       slot.tag.textContent = c.subtitle;
       slot.desc.textContent = c.description;
+      slot.extra.className = 'perk-ultimate-line';
+      slot.extra.textContent = `大招 ${c.ultimateName}：${c.ultimateDesc}`;
     }
   }
 
@@ -1148,6 +1316,7 @@ export class GameHUD {
       slot.rarity.textContent = ev.id === 'abyss_bargain' ? '高风险交易' : '战后补给';
       slot.tag.textContent = '立即生效';
       slot.desc.textContent = ev.description;
+      slot.extra.className = 'perk-synergy-hint is-hidden';
     }
   }
 
@@ -1173,6 +1342,14 @@ export class GameHUD {
       slot.tag.textContent =
         nextLevel >= choice.maxStacks ? `Lv.${nextLevel} MAX` : `Lv.${nextLevel}`;
       slot.desc.textContent = choice.description;
+
+      const synHint = getSynergyHintForPerk(perks, choice.id);
+      if (synHint) {
+        slot.extra.className = 'perk-synergy-hint';
+        slot.extra.textContent = `✨ 装备即觉醒【${synHint.icon} ${synHint.name}】羁绊！`;
+      } else {
+        slot.extra.className = 'perk-synergy-hint is-hidden';
+      }
     }
   }
 }

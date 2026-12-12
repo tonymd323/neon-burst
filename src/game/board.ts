@@ -4,10 +4,11 @@ import {
   GRID_OFFSET_X,
   GRID_OFFSET_Y,
   GRID_ROWS,
-  GameEvent,
-  GameMode,
-  Tile,
-  TileKind,
+  type BossArchetype,
+  type GameEvent,
+  type GameMode,
+  type Tile,
+  type TileKind,
 } from './types';
 import { tileRect } from './physics';
 import { getCrisisTierConfig, getStageInfo } from './perks';
@@ -65,6 +66,19 @@ function hueForTile(kind: TileKind, maxHp: number): number {
   }
 }
 
+function bossProfileForWave(wave: number): { archetype: BossArchetype; name: string; hue: number; hpMult: number } {
+  if (wave <= 5) {
+    return { archetype: 'aegis', name: '守卫巨核', hue: 320, hpMult: 5.0 };
+  }
+  if (wave <= 10) {
+    return { archetype: 'overmind', name: '脉冲主脑', hue: 285, hpMult: 5.8 };
+  }
+  if (wave <= 15) {
+    return { archetype: 'sovereign', name: '深渊主宰', hue: 350, hpMult: 6.5 };
+  }
+  return { archetype: 'titan', name: '超频泰坦', hue: 35, hpMult: 7.2 };
+}
+
 export interface SpawnWaveOptions {
   crisisTier?: number;
   suppressFreeAddBall?: boolean;
@@ -74,8 +88,11 @@ export interface DamageTileOptions {
   isBomb?: boolean;
   combo?: number;
   empMult?: number;
+  bossDamageBonus?: number;
   corrosionBonus?: number;
   applyCryo?: boolean;
+  burnStacks?: number;
+  tacticalBreacher?: boolean;
 }
 
 export interface RoguelikeAdvanceOutcome {
@@ -97,10 +114,19 @@ export class BoardManager {
     return this.tiles.some((t) => t.kind === 'boss_core' && t.hp > 0);
   }
 
+  getBossTile(): Tile | null {
+    return this.tiles.find((t) => t.kind === 'boss_core' && t.hp > 0) ?? null;
+  }
+
   getBossHpRatio(): number | null {
-    const boss = this.tiles.find((t) => t.kind === 'boss_core' && t.hp > 0);
+    const boss = this.getBossTile();
     if (!boss) return null;
     return Math.max(0, Math.min(1, boss.hp / Math.max(1, boss.maxHp)));
+  }
+
+  getBossName(): string | null {
+    const boss = this.getBossTile();
+    return boss?.bossName ?? (boss ? '首领巨核' : null);
   }
 
   private isOccupied(col: number, row: number, w: number, h: number): boolean {
@@ -164,6 +190,7 @@ export class BoardManager {
       heightCells,
       hp: clampedHp,
       maxHp: clampedHp,
+      displayHp: clampedHp,
       value,
       hue: hueForTile(kind, clampedHp),
       hitFlash: 0,
@@ -225,13 +252,14 @@ export class BoardManager {
     const suppressFreeAddBall = Boolean(options?.suppressFreeAddBall && mode === 'roguelite');
     const isBossWave = mode === 'roguelite' && wave >= 5 && wave % 5 === 0;
 
+    // Gentle ballCount scaling (0.28) so stacking balls actually snowballs power instead of rubber-banding.
     const baseHp =
       mode === 'zen'
-        ? Math.max(3, Math.round(3 + wave * 1.35 + ballCount * 0.25))
+        ? Math.max(3, Math.round(3 + wave * 1.3 + ballCount * 0.22))
         : Math.max(
             2,
             Math.round(
-              (2 + wave * 2.1 + ballCount * 0.58) * stage.mult * tierCfg.hpMult,
+              (2 + wave * 1.9 + ballCount * 0.28) * stage.mult * tierCfg.hpMult,
             ),
           );
 
@@ -245,23 +273,35 @@ export class BoardManager {
 
     if (isBossWave) {
       this.clearBossFootprint();
+      const profile = bossProfileForWave(wave);
       const bossHp = Math.max(
-        32,
-        Math.round(baseHp * (3.8 + stage.chapter * 0.85) + ballCount * 2.5 * tierCfg.hpMult),
+        48,
+        Math.round(baseHp * profile.hpMult + ballCount * 2.1 * tierCfg.hpMult),
       );
       const boss = this.placeTile('boss_core', 3, 1, bossHp, 0, 2, 2);
-      if (boss && wave >= 10) {
-        const shieldCount = wave >= 15 || tierCfg.tier >= 4 ? 2 : 1;
+      if (boss) {
+        boss.bossArchetype = profile.archetype;
+        boss.bossName = profile.name;
+        boss.hue = profile.hue;
+        boss.isElite = true;
+        const shieldCount =
+          wave <= 5
+            ? tierCfg.tier >= 3 ? 2 : 1
+            : wave <= 10
+              ? 2
+              : tierCfg.tier >= 4 ? 3 : 2;
         boss.shieldHp = shieldCount;
         boss.maxShieldHp = shieldCount;
-        boss.isElite = true;
+        if (wave >= 15) {
+          boss.regenRate = 0.08;
+        }
       }
 
       const flankL = this.placeTile('tri_br', 0, 1, scaledHp(0.9));
-      this.placeTile('bomb', 1, 1, scaledHp(0.65));
-      const guardL = this.placeTile('square', 2, 1, scaledHp(1.15));
-      const guardR = this.placeTile('square', 5, 1, scaledHp(1.15));
-      this.placeTile('bomb', 6, 1, scaledHp(0.65));
+      this.placeTile('bomb', 1, 1, scaledHp(0.6));
+      const guardL = this.placeTile('square', 2, 1, scaledHp(1.05));
+      const guardR = this.placeTile('square', 5, 1, scaledHp(1.05));
+      this.placeTile('bomb', 6, 1, scaledHp(0.6));
       const flankR = this.placeTile('tri_bl', 7, 1, scaledHp(0.9));
 
       if (wave >= 10) {
@@ -269,8 +309,8 @@ export class BoardManager {
         if (guardR) this.applyShieldElite(guardR, 1);
       }
       if (wave >= 15) {
-        if (flankL) this.applyRegenElite(flankL, 0.25);
-        if (flankR) this.applyRegenElite(flankR, 0.25);
+        if (flankL) this.applyRegenElite(flankL, 0.2);
+        if (flankR) this.applyRegenElite(flankR, 0.2);
       }
 
       if (!suppressFreeAddBall) {
@@ -289,7 +329,7 @@ export class BoardManager {
 
     const placeMaybeBall = (col: number, row: number, val = addBallValue): void => {
       if (suppressFreeAddBall) {
-        const elite = this.placeTile('square', col, row, scaledHp(1.15));
+        const elite = this.placeTile('square', col, row, scaledHp(1.1));
         if (elite) this.applyShieldElite(elite, 1);
       } else {
         this.placeTile('add_ball', col, row, 1, val);
@@ -297,65 +337,65 @@ export class BoardManager {
     };
 
     if (pattern === 0) {
-      this.placeTile('square', 0, 1, scaledHp(1.1));
-      this.placeTile('tri_bl', 1, 1, scaledHp(0.95));
-      this.placeTile('bomb', 2, 1, scaledHp(0.65));
+      this.placeTile('square', 0, 1, scaledHp(1.05));
+      this.placeTile('tri_bl', 1, 1, scaledHp(0.9));
+      this.placeTile('bomb', 2, 1, scaledHp(0.6));
       if (!avoidBossCenter) {
         this.placeTile('laser_h', 3, 1, 1);
-        this.placeTile('square', 4, 1, scaledHp(1.15));
+        this.placeTile('square', 4, 1, scaledHp(1.1));
       }
-      this.placeTile('bomb', 5, 1, scaledHp(0.65));
-      this.placeTile('tri_br', 6, 1, scaledHp(0.95));
+      this.placeTile('bomb', 5, 1, scaledHp(0.6));
+      this.placeTile('tri_br', 6, 1, scaledHp(0.9));
       placeMaybeBall(7, 1, addBallValue);
     } else if (pattern === 1) {
-      this.placeTile('tri_tl', 0, 1, scaledHp(0.9));
+      this.placeTile('tri_tl', 0, 1, scaledHp(0.88));
       this.placeTile('bumper', 1, 1, 1);
-      this.placeTile('square', 2, 1, scaledHp(1.15));
+      this.placeTile('square', 2, 1, scaledHp(1.1));
       if (!avoidBossCenter) {
         placeMaybeBall(3, 1, addBallValue);
         this.placeTile('splitter', 4, 1, 1);
       } else {
         placeMaybeBall(0, 2, addBallValue);
       }
-      this.placeTile('square', 5, 1, scaledHp(1.15));
+      this.placeTile('square', 5, 1, scaledHp(1.1));
       this.placeTile('bumper', 6, 1, 1);
-      this.placeTile('tri_tr', 7, 1, scaledHp(0.9));
+      this.placeTile('tri_tr', 7, 1, scaledHp(0.88));
     } else if (pattern === 2) {
       const laserKind: TileKind = mode === 'zen' || wave % 2 === 0 ? 'laser_cross' : 'laser_v';
       placeMaybeBall(0, 1, addBallValue);
-      this.placeTile('square', 1, 1, scaledHp(1.05));
-      this.placeTile('bomb', 2, 1, scaledHp(0.6));
+      this.placeTile('square', 1, 1, scaledHp(1.0));
+      this.placeTile('bomb', 2, 1, scaledHp(0.58));
       if (!avoidBossCenter) {
-        this.placeTile('square', 3, 1, scaledHp(1.2));
+        this.placeTile('square', 3, 1, scaledHp(1.15));
         this.placeTile(laserKind, 4, 1, 1);
       }
-      this.placeTile('bomb', 5, 1, scaledHp(0.6));
-      this.placeTile('square', 6, 1, scaledHp(1.05));
-      this.placeTile('tri_bl', 7, 1, scaledHp(0.9));
+      this.placeTile('bomb', 5, 1, scaledHp(0.58));
+      this.placeTile('square', 6, 1, scaledHp(1.0));
+      this.placeTile('tri_bl', 7, 1, scaledHp(0.88));
     } else if (pattern === 3) {
       const triA = TRIANGLE_KINDS[wave % TRIANGLE_KINDS.length]!;
       const triB = TRIANGLE_KINDS[(wave + 1) % TRIANGLE_KINDS.length]!;
-      this.placeTile(triA, 0, 1, scaledHp(0.9));
+      this.placeTile(triA, 0, 1, scaledHp(0.88));
       this.placeTile('splitter', 1, 1, 1);
-      this.placeTile('square', 2, 1, scaledHp(1.15));
+      this.placeTile('square', 2, 1, scaledHp(1.1));
       if (!avoidBossCenter) {
-        this.placeTile('square', 3, 1, scaledHp(1.2));
-        this.placeTile('bomb', 4, 1, scaledHp(0.65));
+        this.placeTile('square', 3, 1, scaledHp(1.15));
+        this.placeTile('bomb', 4, 1, scaledHp(0.6));
       }
       placeMaybeBall(5, 1, addBallValue);
-      this.placeTile('square', 6, 1, scaledHp(1.15));
-      this.placeTile(triB, 7, 1, scaledHp(0.9));
+      this.placeTile('square', 6, 1, scaledHp(1.1));
+      this.placeTile(triB, 7, 1, scaledHp(0.88));
     } else {
-      this.placeTile('square', 0, 1, scaledHp(1.1));
-      this.placeTile('square', 1, 1, scaledHp(1.05));
-      this.placeTile('tri_br', 2, 1, scaledHp(0.9));
+      this.placeTile('square', 0, 1, scaledHp(1.05));
+      this.placeTile('square', 1, 1, scaledHp(1.0));
+      this.placeTile('tri_br', 2, 1, scaledHp(0.88));
       if (!avoidBossCenter) {
         this.placeTile('bumper', 3, 1, 1);
         this.placeTile('laser_h', 4, 1, 1);
       }
-      this.placeTile('tri_bl', 5, 1, scaledHp(0.9));
+      this.placeTile('tri_bl', 5, 1, scaledHp(0.88));
       placeMaybeBall(6, 1, addBallValue);
-      this.placeTile('square', 7, 1, scaledHp(1.1));
+      this.placeTile('square', 7, 1, scaledHp(1.05));
     }
 
     if (mode === 'zen') {
@@ -418,7 +458,6 @@ export class BoardManager {
       (t) => t.row === 1 && t.kind === 'square' && !t.isElite,
     );
 
-    // Chapter II+ (Wave 6+): Energy Shield & Regen Crystal bricks
     if (wave >= 6 && row1Solids.length > 0) {
       const shieldTarget = row1Solids[wave % row1Solids.length]!;
       this.applyShieldElite(shieldTarget, tier >= 4 && wave >= 11 ? 2 : 1);
@@ -426,12 +465,11 @@ export class BoardManager {
       if (row1Solids.length >= 2) {
         const regenTarget = row1Solids[(wave + 1) % row1Solids.length]!;
         if (regenTarget.id !== shieldTarget.id) {
-          this.applyRegenElite(regenTarget, tier >= 3 ? 0.3 : 0.25);
+          this.applyRegenElite(regenTarget, tier >= 3 ? 0.28 : 0.22);
         }
       }
     }
 
-    // Chapter III+ (Wave 11+): 2-step Blitz Striker bricks & Void Black Hole hazards
     if (wave >= 11) {
       const blitzCandidates = row1Solids.filter((t) => !t.isElite);
       if (blitzCandidates.length > 0) {
@@ -448,10 +486,14 @@ export class BoardManager {
       }
     }
 
-    // Higher Crisis Tiers or Endless Abyss (Wave 16+): bonus elite density
     if (wave >= 4 && eliteChanceBoost > 0) {
       const extraCandidates = row1Solids.filter((t) => !t.isElite);
-      const count = wave >= 16 ? Math.min(2, extraCandidates.length) : extraCandidates.length > 0 && (wave + tier) % 2 === 0 ? 1 : 0;
+      const count =
+        wave >= 16
+          ? Math.min(2, extraCandidates.length)
+          : extraCandidates.length > 0 && (wave + tier) % 2 === 0
+            ? 1
+            : 0;
       for (let i = 0; i < count; i++) {
         const target = extraCandidates[i]!;
         if ((wave + i) % 3 === 0 && wave >= 11) {
@@ -459,12 +501,11 @@ export class BoardManager {
         } else if ((wave + i) % 2 === 0) {
           this.applyShieldElite(target, 1);
         } else {
-          this.applyRegenElite(target, 0.25);
+          this.applyRegenElite(target, 0.22);
         }
       }
     }
 
-    // Endless Abyss Wave 16+ extra reinforcement row
     if (wave >= 16 && !avoidBossCenter) {
       const col = (wave * 2 + 1) % GRID_COLS;
       const bonus = this.placeTile('square', col, 2, scaledHp(0.95));
@@ -565,11 +606,41 @@ export class BoardManager {
   advanceRoguelikeTurn(
     onEvent?: (ev: GameEvent) => void,
     bossPulseActive = false,
+    fusionInferno = false,
   ): RoguelikeAdvanceOutcome {
+    // 0. End-of-turn Plasma Burn true damage
+    const burning = this.tiles.filter((t) => isSolidTile(t.kind) && t.hp > 0 && (t.burnStacks ?? 0) > 0);
+    for (const tile of burning) {
+      if (!this.tiles.includes(tile) || tile.hp <= 0) continue;
+      const stacks = tile.burnStacks ?? 0;
+      const mult = fusionInferno ? 2 : 1;
+      const burnDmg = Math.max(
+        stacks * 2 * mult,
+        Math.round(tile.hp * Math.min(0.36, stacks * 0.12) * mult),
+      );
+      const center = tileCenter(tile);
+      onEvent?.({ type: 'burn_tick', x: center.x, y: center.y, damage: burnDmg });
+      tile.hp = Math.max(0, tile.hp - burnDmg);
+      tile.hitFlash = 0.7;
+      tile.burnStacks = Math.max(0, stacks - 1);
+      if (tile.hp <= 0) {
+        const idx = this.tiles.indexOf(tile);
+        if (idx >= 0) this.tiles.splice(idx, 1);
+        onEvent?.({
+          type: 'brick_destroy',
+          x: center.x,
+          y: center.y,
+          hue: 22,
+          kind: tile.kind,
+          combo: 1,
+        });
+      }
+    }
+
     // 1. End-of-turn Regen Crystals
     for (const tile of this.tiles) {
       if (isSolidTile(tile.kind) && tile.hp > 0 && (tile.regenRate ?? 0) > 0 && !tile.corroded) {
-        const heal = Math.max(1, Math.ceil(tile.maxHp * (tile.regenRate ?? 0.25)));
+        const heal = Math.max(1, Math.ceil(tile.maxHp * (tile.regenRate ?? 0.22)));
         if (tile.hp < tile.maxHp) {
           tile.hp = Math.min(tile.maxHp, tile.hp + heal);
           tile.squash = 0.16;
@@ -715,6 +786,9 @@ export class BoardManager {
     if (source?.applyCryo && tile.fastStep) {
       tile.cryoFrozen = true;
     }
+    if (source?.burnStacks && source.burnStacks > 0) {
+      tile.burnStacks = Math.min(5, (tile.burnStacks ?? 0) + source.burnStacks);
+    }
 
     let rawDamage = amount;
 
@@ -722,6 +796,9 @@ export class BoardManager {
       const empMult = source?.empMult ?? 1;
       if (empMult > 1) {
         tile.shieldHp = 0;
+        if (source?.tacticalBreacher || tile.kind === 'boss_core') {
+          tile.armorBroken = true;
+        }
         rawDamage = amount * empMult;
         onEvent?.({
           type: 'shield_break',
@@ -733,19 +810,31 @@ export class BoardManager {
         tile.shieldHp = Math.max(0, (tile.shieldHp ?? 1) - 1);
         tile.hitFlash = 1;
         tile.squash = 0.22;
+        if (tile.shieldHp === 0 && (source?.tacticalBreacher || tile.kind === 'boss_core')) {
+          tile.armorBroken = true;
+        }
         onEvent?.({
           type: 'shield_break',
           x: center.x,
           y: center.y,
-          fullBreak: false,
+          fullBreak: tile.shieldHp === 0,
         });
         return false;
       }
     }
 
+    if (tile.kind === 'boss_core' && source?.bossDamageBonus && source.bossDamageBonus > 0) {
+      rawDamage *= 1 + source.bossDamageBonus;
+    }
+    if (tile.armorBroken) {
+      rawDamage *= source?.tacticalBreacher ? 1.4 : 1.25;
+    }
     if (tile.corroded) {
       const vuln = source?.corrosionBonus && source.corrosionBonus > 0 ? source.corrosionBonus : 0.25;
       rawDamage *= 1 + vuln;
+    }
+    if (tile.cryoFrozen) {
+      rawDamage *= 1.2;
     }
 
     const appliedDamage = Math.max(1, Math.round(rawDamage));
@@ -762,6 +851,17 @@ export class BoardManager {
       crit,
       damage: appliedDamage,
     });
+
+    // Boss 50% HP phase shift
+    if (
+      tile.kind === 'boss_core' &&
+      tile.hp > 0 &&
+      !tile.bossPhaseTriggered &&
+      tile.hp <= tile.maxHp * 0.5
+    ) {
+      tile.bossPhaseTriggered = true;
+      this.triggerBossPhaseShift(tile, onEvent);
+    }
 
     if (tile.hp > 0) {
       return false;
@@ -781,7 +881,43 @@ export class BoardManager {
       return true;
     }
 
-    const bombQueue: Tile[] = [tile];
+    this.resolveBombChain(tile, baseCombo, onEvent);
+    return true;
+  }
+
+  private triggerBossPhaseShift(boss: Tile, onEvent?: (ev: GameEvent) => void): void {
+    const center = tileCenter(boss);
+    const arch = boss.bossArchetype ?? 'aegis';
+    if (arch === 'aegis' || arch === 'titan') {
+      boss.shieldHp = (boss.shieldHp ?? 0) + 1;
+      boss.maxShieldHp = Math.max(boss.maxShieldHp ?? 1, boss.shieldHp);
+    } else if (arch === 'overmind') {
+      boss.hp = Math.min(boss.maxHp, boss.hp + Math.round(boss.maxHp * 0.1));
+      boss.shieldHp = (boss.shieldHp ?? 0) + 1;
+    } else if (arch === 'sovereign') {
+      boss.shieldHp = (boss.shieldHp ?? 0) + 1;
+      for (const col of [2, 5, 1, 6]) {
+        if (this.placeTile('black_hole', col, 5, 1)) {
+          break;
+        }
+      }
+    }
+    boss.hitFlash = 1;
+    boss.squash = 0.35;
+    onEvent?.({
+      type: 'boss_phase',
+      x: center.x,
+      y: center.y,
+      name: boss.bossName ?? '首领巨核',
+    });
+  }
+
+  private resolveBombChain(
+    initialBomb: Tile,
+    baseCombo: number,
+    onEvent?: (ev: GameEvent) => void,
+  ): void {
+    const bombQueue: Tile[] = [initialBomb];
     const explodedBombIds = new Set<number>();
     let chainStep = 0;
 
@@ -798,10 +934,10 @@ export class BoardManager {
         type: 'bomb_explode',
         x: bombCenter.x,
         y: bombCenter.y,
-        radius: CELL_SIZE * 1.8,
+        radius: CELL_SIZE * 1.85,
       });
 
-      const blastDamage = Math.max(bomb.maxHp, 12);
+      const blastDamage = Math.max(bomb.maxHp, bomb.value || 0, 14);
       const minCol = bomb.col - 1;
       const maxCol = bomb.col + bomb.widthCells;
       const minRow = bomb.row - 1;
@@ -868,8 +1004,112 @@ export class BoardManager {
         }
       }
     }
+  }
 
-    return true;
+  /** Fusion Inferno synergy: micro 3x3 blast at a destroyed brick's location. */
+  detonateMicroFusion(
+    originTile: Tile,
+    blastDamage: number,
+    combo: number,
+    onEvent?: (ev: GameEvent) => void,
+  ): void {
+    const center = tileCenter(originTile);
+    onEvent?.({
+      type: 'bomb_explode',
+      x: center.x,
+      y: center.y,
+      radius: CELL_SIZE * 1.45,
+    });
+
+    const minCol = originTile.col - 1;
+    const maxCol = originTile.col + originTile.widthCells;
+    const minRow = originTile.row - 1;
+    const maxRow = originTile.row + originTile.heightCells;
+
+    const victims = this.tiles.filter((c) => {
+      if (!isSolidTile(c.kind) || c.hp <= 0) return false;
+      const cMaxCol = c.col + c.widthCells - 1;
+      const cMaxRow = c.row + c.heightCells - 1;
+      return c.col <= maxCol && cMaxCol >= minCol && c.row <= maxRow && cMaxRow >= minRow;
+    });
+
+    for (const v of victims) {
+      if (v.hp > 0 && this.tiles.includes(v)) {
+        this.damageTile(v, blastDamage, onEvent, false, { combo });
+      }
+    }
+  }
+
+  /** Drops high-blast bombs onto free cells (used by Fusion Core Overdrive Ultimate). */
+  spawnBonusBombs(count: number, blastPower: number): number {
+    let placed = 0;
+    const preferredRows = [3, 4, 2, 5, 1];
+    const preferredCols = [3, 4, 2, 5, 1, 6, 0, 7];
+    for (const row of preferredRows) {
+      for (const col of preferredCols) {
+        if (placed >= count) return placed;
+        const bomb = this.placeTile('bomb', col, row, 2, Math.max(18, Math.round(blastPower)));
+        if (bomb) {
+          placed++;
+        }
+      }
+    }
+    return placed;
+  }
+
+  /** Fires a vertical support laser along `col` (used by Thunder Core Ultimate & Combo Overclock). */
+  fireColumnLaser(
+    col: number,
+    damage: number,
+    hue: number,
+    onEvent?: (ev: GameEvent) => void,
+    source?: DamageTileOptions,
+  ): { x1: number; y1: number; x2: number; y2: number; hue: number } {
+    const x = GRID_OFFSET_X + col * CELL_SIZE + CELL_SIZE * 0.5;
+    const beam = {
+      x1: x,
+      y1: GRID_OFFSET_Y,
+      x2: x,
+      y2: GRID_OFFSET_Y + GRID_ROWS * CELL_SIZE,
+      hue,
+    };
+    onEvent?.({ type: 'laser_fire', ...beam });
+
+    const targets = this.tiles.filter(
+      (c) => isSolidTile(c.kind) && c.hp > 0 && c.col <= col && c.col + c.widthCells - 1 >= col,
+    );
+    for (const target of targets) {
+      if (target.hp > 0 && this.tiles.includes(target)) {
+        this.damageTile(target, damage, onEvent, true, source);
+      }
+    }
+    return beam;
+  }
+
+  findHighestHpSolid(): Tile | null {
+    let best: Tile | null = null;
+    for (const t of this.tiles) {
+      if (!isSolidTile(t.kind) || t.hp <= 0) continue;
+      if (!best || t.hp > best.hp) {
+        best = t;
+      }
+    }
+    return best;
+  }
+
+  findDensestColumns(count: number): number[] {
+    const scores = new Array<number>(GRID_COLS).fill(0);
+    for (const t of this.tiles) {
+      if (!isSolidTile(t.kind) || t.hp <= 0) continue;
+      for (let c = t.col; c < t.col + t.widthCells && c < GRID_COLS; c++) {
+        scores[c] = (scores[c] ?? 0) + t.hp + (t.kind === 'boss_core' ? 120 : 20);
+      }
+    }
+    return scores
+      .map((s, col) => ({ col, s }))
+      .sort((a, b) => b.s - a.s)
+      .slice(0, count)
+      .map((e) => e.col);
   }
 
   fireLaser(
@@ -942,6 +1182,7 @@ export class BoardManager {
   triggerOverdriveWave(
     damageAmount: number,
     onEvent?: (ev: GameEvent) => void,
+    options?: { detonateBombs?: boolean },
   ): number {
     const targets = this.tiles.filter(
       (t) => isSolidTile(t.kind) && t.hp > 0,
@@ -951,7 +1192,10 @@ export class BoardManager {
     for (const target of targets) {
       if (target.hp > 0 && this.tiles.includes(target)) {
         affected++;
-        this.damageTile(target, damageAmount, onEvent, true, { empMult: 2 });
+        const dmg = options?.detonateBombs && target.kind === 'bomb'
+          ? Math.max(target.hp, damageAmount)
+          : damageAmount;
+        this.damageTile(target, dmg, onEvent, true, { empMult: 2 });
       }
     }
 

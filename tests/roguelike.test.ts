@@ -9,7 +9,12 @@ import {
 } from '../src/game/types';
 import { BoardManager } from '../src/game/board';
 import { GameEngine } from '../src/game/engine';
-import { computePerkStats, createEmptyPerks } from '../src/game/perks';
+import {
+  computeActiveSynergies,
+  computePerkStats,
+  createEmptyPerks,
+  getSynergyHintForPerk,
+} from '../src/game/perks';
 import {
   isValidPassword,
   normalizeUsername,
@@ -64,7 +69,7 @@ describe('Roguelike Enemy Mechanics', () => {
     expect(shielded.hp).toBe(20);
     expect(events.some((e) => e.type === 'shield_break' && !e.fullBreak)).toBe(true);
 
-    board.damageTile(shielded, 4, (ev) => events.push(ev), false, { empMult: 1.5 });
+    board.damageTile(shielded, 4, (ev) => events.push(ev), false, { empMult: 1.6 });
     expect(shielded.shieldHp).toBe(0);
     expect(shielded.hp).toBe(14);
     expect(events.some((e) => e.type === 'shield_break' && e.fullBreak)).toBe(true);
@@ -240,14 +245,14 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
     expect(snap.perks.phase_pierce).toBe(1);
     expect(snap.perks.twin_volley).toBe(1);
 
-    // Glass cannon cuts shield cap by 1 and doubles damage; chaotic_split multiplies ball count
+    // Glass cannon cuts shield cap by 1 and boosts damage 1.9x; chaotic_split multiplies ball count 1.45x
     const perks = createEmptyPerks();
     perks.glass_cannon = 1;
     perks.chaotic_split = 1;
     const stats = computePerkStats(perks);
-    expect(stats.damageMultiplier).toBe(2);
+    expect(stats.damageMultiplier).toBe(1.9);
     expect(stats.shieldCapPenalty).toBe(1);
-    expect(stats.ballCountMultiplier).toBe(1.4);
+    expect(stats.ballCountMultiplier).toBe(1.45);
 
     // Advance rapidly through wave 14 -> wave 15 Boss, then defeat Boss 15
     for (let w = 1; w <= 14; w++) {
@@ -280,6 +285,127 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
     expect(snap.endlessAbyss).toBe(true);
     expect(snap.wave).toBe(16);
     expect(snap.stageChapter).toBe(4);
+  });
+
+  it('awakens Build Synergies, previews synergy hints, and supports perk rerolls', () => {
+    const perks = createEmptyPerks();
+    perks.thunder_crit = 1;
+    perks.overdrive_surge = 1;
+    expect(computeActiveSynergies(perks)).toEqual([]);
+
+    const hint = getSynergyHintForPerk(perks, 'thunder_crit');
+    expect(hint?.id).toBe('storm_matrix');
+
+    perks.thunder_crit = 2;
+    expect(computeActiveSynergies(perks)).toContain('storm_matrix');
+    const stats = computePerkStats(perks);
+    expect(stats.hasStormMatrix).toBe(true);
+    expect(stats.lightningJumps).toBe(3);
+
+    const engine = new GameEngine();
+    engine.startGame('roguelite');
+    for (let w = 0; w < 2; w++) {
+      engine.board.tiles.length = 0;
+      runEmptyVolley(engine);
+    }
+    expect(engine.getSnapshot().phase).toBe('PERK_SELECT');
+    expect(engine.getSnapshot().rerollsLeft).toBe(3);
+
+    expect(engine.rerollPerks()).toBe(true);
+    expect(engine.getSnapshot().rerollsLeft).toBe(2);
+    expect(engine.rerollPerks()).toBe(true);
+    expect(engine.rerollPerks()).toBe(true);
+    expect(engine.getSnapshot().rerollsLeft).toBe(0);
+    expect(engine.rerollPerks()).toBe(false);
+  });
+
+  it('Plasma Burn deals end-of-turn true damage and Boss 50% HP phase shift activates named archetypes', () => {
+    const board = new BoardManager();
+    const events: GameEvent[] = [];
+    board.spawnWave(5, 'roguelite', 10, { crisisTier: 1 });
+    const boss = board.getBossTile();
+    expect(boss).not.toBeNull();
+    expect(boss!.bossName).toBe('守卫巨核');
+    expect(boss!.bossArchetype).toBe('aegis');
+    expect(boss!.shieldHp).toBeGreaterThanOrEqual(1);
+
+    // Strip shield then drop boss below 50% HP to trigger phase shift
+    boss!.shieldHp = 0;
+    const halfDamage = Math.ceil(boss!.maxHp * 0.55);
+    board.damageTile(boss!, halfDamage, (ev) => events.push(ev), false, { burnStacks: 2 });
+    expect(events.some((e) => e.type === 'boss_phase')).toBe(true);
+    expect(boss!.bossPhaseTriggered).toBe(true);
+    expect(boss!.burnStacks).toBe(2);
+
+    const hpBeforeBurn = boss!.hp;
+    board.advanceRoguelikeTurn((ev) => events.push(ev));
+    expect(events.some((e) => e.type === 'burn_tick')).toBe(true);
+    expect(boss!.hp).toBeLessThan(hpBeforeBurn);
+  });
+
+  it('Starter Core exclusive Overdrive Ultimates trigger column lasers (thunder) and bonus bombs (fusion)', () => {
+    const thunderEvents: GameEvent[] = [];
+    const thunderEngine = new GameEngine((ev) => thunderEvents.push(ev));
+    thunderEngine.startGame('roguelite', { promptStarter: true });
+    thunderEngine.selectStarterCore('thunder_core');
+
+    // Dense ceiling to quickly fill 100% Overdrive charge
+    thunderEngine.board.tiles.length = 0;
+    let id = 800;
+    for (let r = 4; r <= 6; r++) {
+      for (let c = 1; c <= 6; c++) {
+        thunderEngine.board.tiles.push(makeTile({ id: id++, kind: 'square', col: c, row: r, hp: 500, maxHp: 500 }));
+      }
+    }
+    let guard = 0;
+    while (!thunderEngine.getSnapshot().overdriveReady && guard < 12) {
+      guard++;
+      const s = thunderEngine.getSnapshot();
+      thunderEngine.updateAim(s.launchX + 20, LAUNCH_Y - 140);
+      thunderEngine.launchAim();
+      let st = 0;
+      while (thunderEngine.getSnapshot().phase === 'FIRING' && st < 900) {
+        thunderEngine.update(0.016);
+        st++;
+      }
+      if (thunderEngine.getSnapshot().phase === 'PERK_SELECT') {
+        thunderEngine.selectPerk(thunderEngine.getSnapshot().perkChoices[0]!.id);
+      }
+    }
+    expect(thunderEngine.getSnapshot().overdriveReady).toBe(true);
+    thunderEvents.length = 0;
+    expect(thunderEngine.activateOverdrive()).toBe(true);
+    expect(thunderEvents.filter((e) => e.type === 'laser_fire').length).toBeGreaterThanOrEqual(3);
+
+    const fusionEngine = new GameEngine();
+    fusionEngine.startGame('roguelite', { promptStarter: true });
+    fusionEngine.selectStarterCore('fusion_core');
+    fusionEngine.board.tiles.length = 0;
+    for (let r = 4; r <= 6; r++) {
+      for (let c = 1; c <= 6; c++) {
+        fusionEngine.board.tiles.push(makeTile({ id: id++, kind: 'square', col: c, row: r, hp: 500, maxHp: 500 }));
+      }
+    }
+    guard = 0;
+    while (!fusionEngine.getSnapshot().overdriveReady && guard < 12) {
+      guard++;
+      const s = fusionEngine.getSnapshot();
+      fusionEngine.updateAim(s.launchX - 20, LAUNCH_Y - 140);
+      fusionEngine.launchAim();
+      let st = 0;
+      while (fusionEngine.getSnapshot().phase === 'FIRING' && st < 900) {
+        fusionEngine.update(0.016);
+        st++;
+      }
+      if (fusionEngine.getSnapshot().phase === 'PERK_SELECT') {
+        fusionEngine.selectPerk(fusionEngine.getSnapshot().perkChoices[0]!.id);
+      }
+    }
+    expect(fusionEngine.getSnapshot().overdriveReady).toBe(true);
+    const bombsBefore = fusionEngine.board.tiles.filter((t) => t.kind === 'bomb').length;
+    expect(fusionEngine.activateOverdrive()).toBe(true);
+    const bombsAfter = fusionEngine.board.tiles.filter((t) => t.kind === 'bomb').length;
+    expect(bombsAfter).toBeGreaterThanOrEqual(bombsBefore + 2);
   });
 });
 

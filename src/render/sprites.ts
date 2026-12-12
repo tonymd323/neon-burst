@@ -4,6 +4,7 @@ export type NeonSpriteHue = (typeof NEON_SPRITE_HUES)[number];
 
 const ORB_SIZE = 64;
 const SPARK_SIZE = 32;
+const FLARE_SIZE = 64;
 
 function normalizeHue(hue: number): number {
   const mod = hue % 360;
@@ -44,7 +45,6 @@ function bakeOrbSprite(hue: number): HTMLCanvasElement | null {
   ctx.fillStyle = glow;
   ctx.fillRect(0, 0, ORB_SIZE, ORB_SIZE);
 
-  // Crisp hot specular core matching the physical ball silhouette
   const core = ctx.createRadialGradient(c - 2, c - 2, 0.5, c, c, c * 0.31);
   core.addColorStop(0.0, 'rgba(255, 255, 255, 1.0)');
   core.addColorStop(0.55, isRedWhite ? 'hsla(0, 90%, 88%, 0.9)' : `hsla(${hue}, 100%, 86%, 0.85)`);
@@ -80,11 +80,47 @@ function bakeSparkSprite(hue: number): HTMLCanvasElement | null {
   return canvas;
 }
 
-/** Pre-baked neon orb and spark sprite atlas avoiding per-frame shadowBlur. */
+function bakeFlareSprite(hue: number): HTMLCanvasElement | null {
+  const canvas = createCanvas(FLARE_SIZE);
+  if (!canvas) return null;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const c = FLARE_SIZE * 0.5;
+  const aura = ctx.createRadialGradient(c, c, 0, c, c, c * 0.72);
+  aura.addColorStop(0, 'rgba(255, 255, 255, 0.95)');
+  aura.addColorStop(0.25, `hsla(${hue}, 100%, 74%, 0.65)`);
+  aura.addColorStop(1, `hsla(${hue}, 100%, 55%, 0)`);
+  ctx.fillStyle = aura;
+  ctx.fillRect(0, 0, FLARE_SIZE, FLARE_SIZE);
+
+  // Crisp 4-point cyber starburst rays
+  ctx.save();
+  ctx.translate(c, c);
+  for (let i = 0; i < 2; i++) {
+    ctx.rotate((i * Math.PI) / 2);
+    const ray = ctx.createLinearGradient(-c, 0, c, 0);
+    ray.addColorStop(0, `hsla(${hue}, 100%, 65%, 0)`);
+    ray.addColorStop(0.42, `hsla(${hue}, 100%, 82%, 0.85)`);
+    ray.addColorStop(0.5, 'rgba(255, 255, 255, 1)');
+    ray.addColorStop(0.58, `hsla(${hue}, 100%, 82%, 0.85)`);
+    ray.addColorStop(1, `hsla(${hue}, 100%, 65%, 0)`);
+    ctx.fillStyle = ray;
+    ctx.beginPath();
+    ctx.ellipse(0, 0, c * 0.96, 2.2, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.restore();
+
+  return canvas;
+}
+
+/** Pre-baked neon orb, spark, and starburst flare atlas avoiding per-frame shadowBlur. */
 export class SpriteAtlas {
   readonly ready: boolean;
   private readonly orbs = new Map<number, HTMLCanvasElement>();
   private readonly sparks = new Map<number, HTMLCanvasElement>();
+  private readonly flares = new Map<number, HTMLCanvasElement>();
 
   constructor() {
     let baked = 0;
@@ -92,6 +128,7 @@ export class SpriteAtlas {
       for (const hue of NEON_SPRITE_HUES) {
         const orb = bakeOrbSprite(hue);
         const spark = bakeSparkSprite(hue);
+        const flare = bakeFlareSprite(hue);
         if (orb) {
           this.orbs.set(hue, orb);
           baked++;
@@ -99,19 +136,21 @@ export class SpriteAtlas {
         if (spark) {
           this.sparks.set(hue, spark);
         }
+        if (flare) {
+          this.flares.set(hue, flare);
+        }
       }
     }
     this.ready = baked > 0;
   }
 
-  /** Snaps an arbitrary hue onto the nearest pre-baked neon hue bucket. */
   snapHue(hue: number): NeonSpriteHue {
     const norm = normalizeHue(Number.isFinite(hue) ? hue : 185);
     let bestHue: NeonSpriteHue = NEON_SPRITE_HUES[0];
     let bestDist = Infinity;
 
     for (let i = 0; i < NEON_SPRITE_HUES.length; i++) {
-      const candidate = NEON_SPRITE_HUES[i];
+      const candidate = NEON_SPRITE_HUES[i]!;
       const dist = circularHueDistance(norm, candidate);
       if (dist < bestDist) {
         bestDist = dist;
@@ -129,6 +168,11 @@ export class SpriteAtlas {
   getSparkSprite(hue: number): HTMLCanvasElement | null {
     if (!this.ready) return null;
     return this.sparks.get(this.snapHue(hue)) ?? null;
+  }
+
+  getFlareSprite(hue: number): HTMLCanvasElement | null {
+    if (!this.ready) return null;
+    return this.flares.get(this.snapHue(hue)) ?? null;
   }
 }
 

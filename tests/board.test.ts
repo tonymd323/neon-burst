@@ -79,8 +79,8 @@ describe('ObjectPool', () => {
 });
 
 describe('perks', () => {
-  it('defines all 13 perks and rolls choices without exceeding maxStacks', () => {
-    expect(Object.keys(PERK_DEFS)).toHaveLength(13);
+  it('defines all 16 perks and rolls choices without exceeding maxStacks', () => {
+    expect(Object.keys(PERK_DEFS)).toHaveLength(16);
     const perks = createEmptyPerks();
     perks.twin_volley = PERK_DEFS.twin_volley.maxStacks;
     perks.thunder_crit = 1;

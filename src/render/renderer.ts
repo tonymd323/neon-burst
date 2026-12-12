@@ -20,12 +20,33 @@ const MAX_PARTICLES = 1400;
 const MAX_RINGS = 32;
 const MAX_ARCS = 24;
 const MAX_SWEEP_BARS = 8;
+const MAX_FLARES = 48;
+const STAR_MOTE_COUNT = 52;
 
 const GRID_PIXEL_W = GRID_COLS * CELL_SIZE;
 const GRID_PIXEL_H = GRID_ROWS * CELL_SIZE;
 
 // Unwrapped hue stops: Cyan (185) -> Lime (135) -> Gold (45) -> Magenta (320 = -40) -> Crimson (358 = -2)
 const BRICK_HUE_STOPS = [185, 135, 45, -40, -2] as const;
+
+interface StarFlare {
+  x: number;
+  y: number;
+  size: number;
+  life: number;
+  maxLife: number;
+  hue: number;
+  rot: number;
+}
+
+interface StarMote {
+  x: number;
+  y: number;
+  speed: number;
+  radius: number;
+  phase: number;
+  hue: number;
+}
 
 interface Particle {
   x: number;
@@ -212,6 +233,12 @@ export class NeonRenderer {
   private sweepBarCount = 0;
   private sweepBarCursor = 0;
 
+  private readonly flares: StarFlare[];
+  private flareCount = 0;
+  private flareCursor = 0;
+
+  private readonly starMotes: StarMote[];
+
   constructor(canvas: HTMLCanvasElement) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', { alpha: false }) ?? canvas.getContext('2d');
@@ -235,6 +262,24 @@ export class NeonRenderer {
     this.sweepBars = new Array<SweepBar>(MAX_SWEEP_BARS);
     for (let i = 0; i < MAX_SWEEP_BARS; i++) {
       this.sweepBars[i] = { y: 0, vy: -400, life: 0, maxLife: 1, hue: 185 };
+    }
+
+    this.flares = new Array<StarFlare>(MAX_FLARES);
+    for (let i = 0; i < MAX_FLARES; i++) {
+      this.flares[i] = { x: 0, y: 0, size: 28, life: 0, maxLife: 0.25, hue: 45, rot: 0 };
+    }
+
+    const moteHues = [185, 210, 270, 320, 45];
+    this.starMotes = new Array<StarMote>(STAR_MOTE_COUNT);
+    for (let i = 0; i < STAR_MOTE_COUNT; i++) {
+      this.starMotes[i] = {
+        x: hash01(i * 17 + 3) * BOARD_WIDTH,
+        y: hash01(i * 29 + 11) * BOARD_HEIGHT,
+        speed: 8 + hash01(i * 41 + 7) * 24,
+        radius: 0.8 + hash01(i * 53 + 5) * 1.6,
+        phase: hash01(i * 67 + 2) * Math.PI * 2,
+        hue: moteHues[i % moteHues.length]!,
+      };
     }
 
     const initW = canvas.clientWidth || canvas.width || BOARD_WIDTH;
@@ -271,8 +316,9 @@ export class NeonRenderer {
     switch (ev.type) {
       case 'brick_hit': {
         if (ev.crit) {
-          this.spawnRadialSparks(ev.x, ev.y, 12, 45, 95, 270, 2.8, 5.2, 0.24, 0.42);
-          this.addShake(2.8);
+          this.spawnRadialSparks(ev.x, ev.y, 13, 45, 95, 280, 2.8, 5.4, 0.24, 0.44);
+          this.spawnFlare(ev.x, ev.y, 44, 0.24, 45);
+          this.addShake(3.0);
         } else {
           const count = 4 + Math.floor(Math.random() * 4);
           this.spawnRadialSparks(ev.x, ev.y, count, ev.hue, 70, 210, 2.2, 4.0, 0.18, 0.34);
@@ -282,31 +328,59 @@ export class NeonRenderer {
       }
       case 'brick_destroy': {
         const isBoss = ev.kind === 'boss_core';
-        const count = isBoss ? 48 : 22 + Math.floor(Math.random() * 13);
+        const count = isBoss ? 64 : 24 + Math.floor(Math.random() * 14);
         this.spawnRadialSparks(
           ev.x,
           ev.y,
           count,
           ev.hue,
-          90,
-          isBoss ? 410 : 330,
+          95,
+          isBoss ? 440 : 340,
           3.0,
-          isBoss ? 8.5 : 6.8,
+          isBoss ? 9.0 : 6.8,
           0.28,
-          0.62,
+          0.66,
         );
-        this.spawnRing(ev.x, ev.y, 6, isBoss ? 130 : 54, 0.34, ev.hue);
-        this.addShake(isBoss ? 10.5 : 4.5);
+        this.spawnRing(ev.x, ev.y, 6, isBoss ? 155 : 58, isBoss ? 0.48 : 0.34, ev.hue);
+        this.spawnFlare(ev.x, ev.y, isBoss ? 120 : 50, isBoss ? 0.42 : 0.22, isBoss ? 45 : ev.hue);
+        if (isBoss) {
+          this.spawnRing(ev.x, ev.y, 10, 95, 0.36, 45);
+          this.rainbowFlash = 0.85;
+          this.flashAlpha = 0.48;
+        }
+        this.addShake(isBoss ? 11.5 : 4.6);
         break;
       }
       case 'bomb_explode': {
-        this.spawnRadialSparks(ev.x, ev.y, 35, 15, 130, 440, 4.0, 8.8, 0.32, 0.72);
-        this.spawnRadialSparks(ev.x, ev.y, 20, 45, 80, 320, 3.2, 6.8, 0.26, 0.56);
-        this.spawnRing(ev.x, ev.y, 10, Math.max(ev.radius * 1.15, 118), 0.44, 15);
-        this.spawnRing(ev.x, ev.y, 6, 72, 0.3, 45);
+        this.spawnRadialSparks(ev.x, ev.y, 38, 15, 135, 450, 4.0, 8.8, 0.32, 0.72);
+        this.spawnRadialSparks(ev.x, ev.y, 22, 45, 85, 330, 3.2, 6.8, 0.26, 0.56);
+        this.spawnRing(ev.x, ev.y, 10, Math.max(ev.radius * 1.18, 122), 0.44, 15);
+        this.spawnRing(ev.x, ev.y, 6, 76, 0.3, 45);
+        this.spawnFlare(ev.x, ev.y, 96, 0.34, 45);
         this.addShake(11);
-        this.flashAlpha = Math.max(this.flashAlpha, 0.32);
+        this.flashAlpha = Math.max(this.flashAlpha, 0.34);
         this.flashHue = 15;
+        break;
+      }
+      case 'burn_tick': {
+        this.spawnRadialSparks(ev.x, ev.y, 9, 22, 40, 145, 2.2, 4.4, 0.22, 0.42);
+        break;
+      }
+      case 'boss_phase': {
+        this.spawnRing(ev.x, ev.y, 12, 140, 0.46, 350);
+        this.spawnFlare(ev.x, ev.y, 105, 0.38, 320);
+        this.spawnRadialSparks(ev.x, ev.y, 36, 350, 110, 360, 3.2, 7.2, 0.28, 0.62);
+        this.flashHue = 345;
+        this.flashAlpha = 0.4;
+        this.addShake(9);
+        break;
+      }
+      case 'synergy_unlock': {
+        this.rainbowFlash = 0.9;
+        this.flashAlpha = 0.42;
+        this.spawnRing(BOARD_WIDTH * 0.5, BOARD_HEIGHT * 0.45, 10, 200, 0.5, 45);
+        this.spawnFlare(BOARD_WIDTH * 0.5, BOARD_HEIGHT * 0.45, 110, 0.45, 45);
+        this.spawnRadialSparks(BOARD_WIDTH * 0.5, BOARD_HEIGHT * 0.45, 34, 45, 100, 340, 3.0, 6.8, 0.32, 0.72);
         break;
       }
       case 'laser_fire': {
@@ -557,6 +631,23 @@ export class NeonRenderer {
     bar.hue = hue;
   }
 
+  private spawnFlare(x: number, y: number, size: number, life: number, hue: number): void {
+    let f: StarFlare;
+    if (this.flareCount < MAX_FLARES) {
+      f = this.flares[this.flareCount++]!;
+    } else {
+      f = this.flares[this.flareCursor % MAX_FLARES]!;
+      this.flareCursor++;
+    }
+    f.x = x;
+    f.y = y;
+    f.size = size;
+    f.life = life;
+    f.maxLife = life;
+    f.hue = hue;
+    f.rot = Math.random() * Math.PI * 0.5;
+  }
+
   private updateVfx(dt: number): void {
     if (this.shake > 0) {
       this.shake *= Math.exp(-18 * dt);
@@ -635,30 +726,87 @@ export class NeonRenderer {
       b.y += b.vy * dt;
       i++;
     }
+
+    i = 0;
+    while (i < this.flareCount) {
+      const f = this.flares[i]!;
+      f.life -= dt;
+      if (f.life <= 0) {
+        const last = --this.flareCount;
+        if (i !== last) {
+          this.flares[i] = this.flares[last]!;
+          this.flares[last] = f;
+        }
+        continue;
+      }
+      f.rot += dt * 1.4;
+      i++;
+    }
+
+    for (let m = 0; m < this.starMotes.length; m++) {
+      const mote = this.starMotes[m]!;
+      mote.y -= mote.speed * dt;
+      if (mote.y < -4) {
+        mote.y = BOARD_HEIGHT + 4;
+      }
+    }
   }
 
   private drawBackdropAndGrid(ctx: CanvasRenderingContext2D, snapshot: GameSnapshot): void {
-    // Cyber-void atmospheric gradient
+    const isBoss = snapshot.bossTurnsLeft !== null;
+    const chapter = snapshot.mode === 'zen' ? 1 : snapshot.stageChapter;
+
+    // Chapter & Boss atmospheric cyber-void gradient
     const bgGrad = ctx.createRadialGradient(
       BOARD_WIDTH * 0.5,
-      BOARD_HEIGHT * 0.25,
+      BOARD_HEIGHT * 0.24,
       20,
       BOARD_WIDTH * 0.5,
-      BOARD_HEIGHT * 0.55,
-      BOARD_HEIGHT * 0.78,
+      BOARD_HEIGHT * 0.58,
+      BOARD_HEIGHT * 0.82,
     );
-    bgGrad.addColorStop(0, '#0d1228');
-    bgGrad.addColorStop(0.55, '#080a17');
-    bgGrad.addColorStop(1, '#05060e');
+    if (isBoss) {
+      bgGrad.addColorStop(0, '#270b22');
+      bgGrad.addColorStop(0.5, '#120718');
+      bgGrad.addColorStop(1, '#05040b');
+    } else if (chapter === 2) {
+      bgGrad.addColorStop(0, '#171036');
+      bgGrad.addColorStop(0.55, '#0b091e');
+      bgGrad.addColorStop(1, '#05050e');
+    } else if (chapter === 3) {
+      bgGrad.addColorStop(0, '#240f2a');
+      bgGrad.addColorStop(0.55, '#10081a');
+      bgGrad.addColorStop(1, '#05050d');
+    } else if (chapter >= 4) {
+      bgGrad.addColorStop(0, '#2a1314');
+      bgGrad.addColorStop(0.55, '#120814');
+      bgGrad.addColorStop(1, '#05040a');
+    } else {
+      bgGrad.addColorStop(0, '#0f1834');
+      bgGrad.addColorStop(0.55, '#080b19');
+      bgGrad.addColorStop(1, '#05060e');
+    }
     ctx.fillStyle = bgGrad;
     ctx.fillRect(0, 0, BOARD_WIDTH, BOARD_HEIGHT);
 
+    // Subtle parallax cyber star-motes
+    for (let i = 0; i < this.starMotes.length; i++) {
+      const m = this.starMotes[i]!;
+      const twinkle = 0.22 + 0.3 * (0.5 + 0.5 * Math.sin(this.time * 2.4 + m.phase));
+      const moteHue = isBoss ? 345 : chapter === 2 ? 265 : chapter >= 3 ? 315 : m.hue;
+      ctx.fillStyle = `hsla(${moteHue}, 95%, 74%, ${twinkle.toFixed(3)})`;
+      ctx.beginPath();
+      ctx.arc(m.x, m.y, m.radius, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
     // Breathing perspective grid inside [GRID_OFFSET_X, GRID_OFFSET_Y]
-    const pulse = 0.055 + 0.028 * Math.sin(this.time * 1.9);
+    const gridHue = isBoss ? 345 : chapter === 2 ? 268 : chapter === 3 ? 315 : chapter >= 4 ? 22 : 192;
+    const pulse = 0.06 + 0.03 * Math.sin(this.time * 2.0);
     const gridRight = GRID_OFFSET_X + GRID_PIXEL_W;
     const gridBottom = GRID_OFFSET_Y + GRID_PIXEL_H;
 
-    ctx.strokeStyle = `rgba(0, 225, 255, ${pulse.toFixed(3)})`;
+    ctx.strokeStyle = `hsla(${gridHue}, 100%, 62%, ${pulse.toFixed(3)})`;
     ctx.lineWidth = 1;
     ctx.beginPath();
     for (let c = 0; c <= GRID_COLS; c++) {
@@ -674,7 +822,7 @@ export class NeonRenderer {
     ctx.stroke();
 
     // Subtle perspective rays radiating softly below the grid toward launch plane
-    ctx.strokeStyle = `rgba(110, 140, 255, ${(pulse * 0.65).toFixed(3)})`;
+    ctx.strokeStyle = `hsla(${gridHue}, 90%, 68%, ${(pulse * 0.72).toFixed(3)})`;
     ctx.beginPath();
     const vanishX = BOARD_WIDTH * 0.5;
     for (let c = 0; c <= GRID_COLS; c += 2) {
@@ -709,9 +857,11 @@ export class NeonRenderer {
       ctx.restore();
     }
 
-    // Sleek neon side borders & top wall frame
-    ctx.strokeStyle = 'rgba(0, 240, 255, 0.35)';
-    ctx.lineWidth = 2;
+    // Sleek neon side borders & Combo Fever rail glow
+    const feverIntensity = clamp((snapshot.combo - 10) / 35, 0, 1);
+    const railHue = snapshot.combo >= 30 ? 45 : isBoss ? 345 : gridHue;
+    ctx.strokeStyle = `hsla(${railHue}, 100%, 64%, ${(0.36 + feverIntensity * 0.48).toFixed(3)})`;
+    ctx.lineWidth = 2 + feverIntensity * 1.8;
     ctx.beginPath();
     ctx.moveTo(2, LAUNCH_Y);
     ctx.lineTo(2, 2);
@@ -719,16 +869,27 @@ export class NeonRenderer {
     ctx.lineTo(BOARD_WIDTH - 2, LAUNCH_Y);
     ctx.stroke();
 
+    if (feverIntensity > 0.05) {
+      const sweepY = LAUNCH_Y - ((this.time * 320) % LAUNCH_Y);
+      const railGrad = ctx.createLinearGradient(0, sweepY - 70, 0, sweepY + 70);
+      railGrad.addColorStop(0, 'rgba(255,255,255,0)');
+      railGrad.addColorStop(0.5, `hsla(${railHue}, 100%, 72%, ${(feverIntensity * 0.7).toFixed(3)})`);
+      railGrad.addColorStop(1, 'rgba(255,255,255,0)');
+      ctx.fillStyle = railGrad;
+      ctx.fillRect(0, sweepY - 70, 5, 140);
+      ctx.fillRect(BOARD_WIDTH - 5, sweepY - 70, 5, 140);
+    }
+
     // Floor baseline at LAUNCH_Y
     const floorGrad = ctx.createLinearGradient(0, LAUNCH_Y, 0, BOARD_HEIGHT);
-    floorGrad.addColorStop(0, 'rgba(0, 240, 255, 0.12)');
-    floorGrad.addColorStop(1, 'rgba(7, 8, 18, 0.92)');
+    floorGrad.addColorStop(0, `hsla(${railHue}, 100%, 58%, 0.14)`);
+    floorGrad.addColorStop(1, 'rgba(7, 8, 18, 0.94)');
     ctx.fillStyle = floorGrad;
     ctx.fillRect(0, LAUNCH_Y, BOARD_WIDTH, BOARD_HEIGHT - LAUNCH_Y);
 
     ctx.strokeStyle = snapshot.overdriveArmed
-      ? 'rgba(255, 208, 64, 0.78)'
-      : 'rgba(0, 240, 255, 0.65)';
+      ? 'rgba(255, 208, 64, 0.85)'
+      : `hsla(${railHue}, 100%, 64%, 0.68)`;
     ctx.lineWidth = 2;
     ctx.beginPath();
     ctx.moveTo(10, LAUNCH_Y);
@@ -796,17 +957,43 @@ export class NeonRenderer {
     hue: number,
     flash: number,
   ): void {
-    traceRoundedRect(ctx, -hw, -hh, w, h, 6);
-    ctx.fillStyle = `hsla(${hue}, 78%, 13%, 0.92)`;
+    const grad = ctx.createLinearGradient(-hw, -hh, hw, hh);
+    grad.addColorStop(0, `hsla(${hue}, 82%, 22%, 0.94)`);
+    grad.addColorStop(0.5, `hsla(${hue}, 76%, 12%, 0.94)`);
+    grad.addColorStop(1, `hsla(${hue}, 84%, 17%, 0.94)`);
+
+    traceRoundedRect(ctx, -hw, -hh, w, h, 7);
+    ctx.fillStyle = grad;
     ctx.fill();
 
-    // Top bevel highlight
-    ctx.fillStyle = `hsla(${hue}, 100%, 76%, 0.16)`;
-    traceRoundedRect(ctx, -hw + 2, -hh + 2, w - 4, Math.max(6, h * 0.28), 4);
+    // Glass top bevel highlight
+    ctx.fillStyle = `hsla(${hue}, 100%, 84%, 0.2)`;
+    traceRoundedRect(ctx, -hw + 2.5, -hh + 2.5, w - 5, Math.max(6, h * 0.26), 4);
     ctx.fill();
 
-    traceRoundedRect(ctx, -hw, -hh, w, h, 6);
-    ctx.strokeStyle = `hsl(${hue}, 100%, 64%)`;
+    // Bottom rim reflection
+    ctx.fillStyle = `hsla(${hue}, 100%, 62%, 0.22)`;
+    ctx.fillRect(-hw + 6, hh - 3, w - 12, 1.5);
+
+    // Progressive fracture cracks when damaged
+    const hpRatio = tile.hp / Math.max(1, tile.maxHp);
+    if (hpRatio < 0.6 && tile.maxHp > 2) {
+      ctx.strokeStyle = `hsla(${hue}, 100%, 88%, 0.45)`;
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(-hw + 4, -hh + 6);
+      ctx.lineTo(-4, -2);
+      ctx.lineTo(3, 6);
+      if (hpRatio < 0.3) {
+        ctx.moveTo(hw - 5, -hh + 8);
+        ctx.lineTo(4, -3);
+        ctx.lineTo(-6, hh - 6);
+      }
+      ctx.stroke();
+    }
+
+    traceRoundedRect(ctx, -hw, -hh, w, h, 7);
+    ctx.strokeStyle = `hsl(${hue}, 100%, 66%)`;
     ctx.lineWidth = 1.9;
     ctx.stroke();
 
@@ -1223,6 +1410,31 @@ export class NeonRenderer {
       ctx.fillStyle = '#c46bff';
       ctx.fill();
     }
+
+    // 5. Plasma Burn flickering flame tongues
+    if ((tile.burnStacks ?? 0) > 0) {
+      const flicker = 0.65 + 0.35 * Math.sin(this.time * 18 + tile.id);
+      const count = Math.min(3, tile.burnStacks ?? 1);
+      for (let b = 0; b < count; b++) {
+        const bx = -hw + 8 + b * 9;
+        const by = -hh + 2;
+        ctx.fillStyle = `rgba(255, 130, 32, ${(0.75 * flicker).toFixed(3)})`;
+        ctx.beginPath();
+        ctx.moveTo(bx - 3, by + 2);
+        ctx.lineTo(bx, by - 5 - flicker * 2);
+        ctx.lineTo(bx + 3, by + 2);
+        ctx.closePath();
+        ctx.fill();
+      }
+    }
+
+    // 6. Armor Broken golden breach brackets
+    if (tile.armorBroken) {
+      const pulse = 0.55 + 0.45 * Math.sin(this.time * 9);
+      ctx.strokeStyle = `rgba(255, 212, 71, ${pulse.toFixed(3)})`;
+      ctx.lineWidth = 1.6;
+      ctx.strokeRect(-hw - 1, -hh - 1, w + 2, h + 2);
+    }
   }
 
   private drawBossCoreTile(
@@ -1236,69 +1448,139 @@ export class NeonRenderer {
     flash: number,
     bossTurnsLeft: number | null,
   ): void {
-    const pulse = 0.5 + 0.5 * Math.sin(this.time * 4.5);
+    const pulse = 0.5 + 0.5 * Math.sin(this.time * 4.8);
+    const urgent = bossTurnsLeft !== null && bossTurnsLeft <= 2;
 
-    traceRoundedRect(ctx, -hw, -hh, w, h, 10);
-    ctx.fillStyle = 'rgba(34, 8, 28, 0.95)';
+    // Rotating outer cyber-reactor ring
+    ctx.save();
+    ctx.rotate(this.time * (urgent ? 1.8 : 0.75));
+    ctx.beginPath();
+    ctx.setLineDash([12, 8]);
+    ctx.arc(0, 0, hw * 1.08, 0, Math.PI * 2);
+    ctx.strokeStyle = urgent
+      ? `rgba(255, 58, 92, ${(0.55 + pulse * 0.4).toFixed(3)})`
+      : `hsla(${hue}, 100%, 66%, ${(0.28 + pulse * 0.25).toFixed(3)})`;
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.restore();
+
+    const bodyGrad = ctx.createRadialGradient(0, -6, 6, 0, 0, hw * 1.2);
+    bodyGrad.addColorStop(0, `hsla(${hue}, 82%, 22%, 0.96)`);
+    bodyGrad.addColorStop(1, 'rgba(18, 5, 22, 0.97)');
+
+    traceRoundedRect(ctx, -hw, -hh, w, h, 12);
+    ctx.fillStyle = bodyGrad;
     ctx.fill();
 
     // Double glowing boss border
-    ctx.strokeStyle = `hsl(${hue}, 100%, 64%)`;
-    ctx.lineWidth = 2.6;
+    ctx.strokeStyle = urgent ? '#ff4068' : `hsl(${hue}, 100%, 64%)`;
+    ctx.lineWidth = 2.8;
     ctx.stroke();
 
-    traceRoundedRect(ctx, -hw + 4, -hh + 4, w - 8, h - 8, 7);
+    traceRoundedRect(ctx, -hw + 4, -hh + 4, w - 8, h - 8, 8);
     ctx.strokeStyle = `hsla(45, 100%, 68%, ${(0.35 + pulse * 0.35).toFixed(3)})`;
     ctx.lineWidth = 1.4;
     ctx.stroke();
 
-    // Top health progress bar
+    // Boss Name tag
+    if (tile.bossName) {
+      ctx.font = '800 9.5px system-ui, -apple-system, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = 'rgba(255, 232, 160, 0.92)';
+      ctx.fillText(tile.bossName, 0, -hh + 9);
+    }
+
+    // Fighting-game dual-layer HP bar (white drain trail + live bar)
     const barW = w - 18;
     const barH = 6;
     const barX = -barW * 0.5;
-    const barY = -hh + 10;
+    const barY = -hh + 17;
     const ratio = clamp(tile.hp / Math.max(1, tile.maxHp), 0, 1);
+    const displayRatio = clamp((tile.displayHp ?? tile.hp) / Math.max(1, tile.maxHp), ratio, 1);
 
     traceRoundedRect(ctx, barX, barY, barW, barH, 3);
     ctx.fillStyle = 'rgba(255, 255, 255, 0.14)';
     ctx.fill();
 
-    if (ratio > 0) {
-      traceRoundedRect(ctx, barX, barY, Math.max(4, barW * ratio), barH, 3);
-      ctx.fillStyle = ratio > 0.35 ? '#ff3b8d' : '#ffcf48';
+    if (displayRatio > ratio) {
+      traceRoundedRect(ctx, barX, barY, Math.max(4, barW * displayRatio), barH, 3);
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
       ctx.fill();
     }
 
-    // Geometric crown emblem
-    ctx.beginPath();
-    ctx.moveTo(-14, -6);
-    ctx.lineTo(-17, -18);
-    ctx.lineTo(-7, -12);
-    ctx.lineTo(0, -21);
-    ctx.lineTo(7, -12);
-    ctx.lineTo(17, -18);
-    ctx.lineTo(14, -6);
-    ctx.closePath();
-    ctx.fillStyle = 'rgba(255, 212, 74, 0.25)';
-    ctx.fill();
-    ctx.strokeStyle = '#ffd44a';
-    ctx.lineWidth = 1.6;
-    ctx.stroke();
+    if (ratio > 0) {
+      traceRoundedRect(ctx, barX, barY, Math.max(4, barW * ratio), barH, 3);
+      ctx.fillStyle = ratio > 0.5 ? '#ff3b8d' : ratio > 0.25 ? '#ff9d2e' : '#ffcf48';
+      ctx.fill();
+    }
+
+    // Archetype geometric crest
+    const arch = tile.bossArchetype ?? 'aegis';
+    ctx.save();
+    ctx.translate(0, -1);
+    if (arch === 'overmind') {
+      // Twin cyber eyes
+      ctx.fillStyle = '#00f0ff';
+      ctx.beginPath();
+      ctx.ellipse(-11, -3, 5.5, 3, 0.15, 0, Math.PI * 2);
+      ctx.ellipse(11, -3, 5.5, 3, -0.15, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(180, 120, 255, 0.75)';
+      ctx.lineWidth = 1.4;
+      ctx.beginPath();
+      ctx.arc(0, -3, 18, Math.PI * 1.15, Math.PI * 1.85);
+      ctx.stroke();
+    } else if (arch === 'sovereign') {
+      // 5-point singularity crown
+      ctx.beginPath();
+      ctx.moveTo(-16, 0);
+      ctx.lineTo(-19, -13);
+      ctx.lineTo(-9, -7);
+      ctx.lineTo(0, -17);
+      ctx.lineTo(9, -7);
+      ctx.lineTo(19, -13);
+      ctx.lineTo(16, 0);
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(255, 70, 120, 0.35)';
+      ctx.fill();
+      ctx.strokeStyle = '#ffd44a';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    } else {
+      // Hexagonal Aegis / Titan core
+      ctx.beginPath();
+      for (let k = 0; k < 6; k++) {
+        const a = (k * Math.PI) / 3 - Math.PI / 6;
+        const px = Math.cos(a) * 12;
+        const py = Math.sin(a) * 12 - 3;
+        if (k === 0) ctx.moveTo(px, py);
+        else ctx.lineTo(px, py);
+      }
+      ctx.closePath();
+      ctx.fillStyle = 'rgba(255, 212, 74, 0.22)';
+      ctx.fill();
+      ctx.strokeStyle = '#ffd44a';
+      ctx.lineWidth = 1.6;
+      ctx.stroke();
+    }
+    ctx.restore();
 
     if (flash > 0.01) {
-      traceRoundedRect(ctx, -hw, -hh, w, h, 10);
+      traceRoundedRect(ctx, -hw, -hh, w, h, 12);
       ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.8).toFixed(3)})`;
       ctx.fill();
     }
 
-    this.drawCenteredHp(ctx, tile.hp, 0, 12, 45, 17);
+    this.drawCenteredHp(ctx, tile.hp, 0, 16, 45, 17);
 
     if (bossTurnsLeft !== null) {
       ctx.font = '800 10px system-ui, -apple-system, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillStyle = bossTurnsLeft <= 2 ? '#ff5577' : '#ffd147';
-      ctx.fillText(`⏱ ${bossTurnsLeft}回合`, 0, hh - 10);
+      ctx.fillStyle = urgent ? '#ff5577' : '#ffd147';
+      ctx.fillText(`⏱ ${bossTurnsLeft}回合`, 0, hh - 9);
     }
   }
 
@@ -1418,10 +1700,40 @@ export class NeonRenderer {
     const lx = snapshot.launchX;
     const ly = LAUNCH_Y;
     const hue = snapshot.overdriveArmed ? 45 : 185;
-    const pulse = 1 + 0.1 * Math.sin(this.time * 5.5);
+    const pulse = 1 + 0.08 * Math.sin(this.time * 5.5);
+    const turretAngle =
+      snapshot.phase === 'AIMING' && engine.aimPreview.valid
+        ? engine.aimPreview.angle
+        : -Math.PI * 0.5;
 
     ctx.save();
-    // Outer ring
+
+    // Articulated rotating twin-rail cyber turret barrel
+    ctx.save();
+    ctx.translate(lx, ly);
+    ctx.rotate(turretAngle + Math.PI * 0.5);
+    const recoil =
+      snapshot.phase === 'FIRING' && snapshot.ballsPendingLaunch > 0
+        ? Math.sin(this.time * 48) * 1.8
+        : 0;
+    ctx.translate(0, recoil);
+
+    ctx.strokeStyle = `hsla(${hue}, 100%, 74%, 0.85)`;
+    ctx.lineWidth = 2.2;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(-6, -4);
+    ctx.lineTo(-4.5, -18);
+    ctx.moveTo(6, -4);
+    ctx.lineTo(4.5, -18);
+    ctx.stroke();
+
+    ctx.fillStyle = `hsla(${hue}, 100%, 66%, 0.22)`;
+    traceRoundedRect(ctx, -4, -17, 8, 13, 3);
+    ctx.fill();
+    ctx.restore();
+
+    // Outer emitter ring
     ctx.beginPath();
     ctx.arc(lx, ly, 11.5 * pulse, 0, Math.PI * 2);
     ctx.fillStyle = `hsla(${hue}, 100%, 55%, 0.18)`;
@@ -1442,51 +1754,32 @@ export class NeonRenderer {
       ctx.fill();
     }
 
-    // Angle indicator arrow when aiming
-    if (snapshot.phase === 'AIMING' && engine.aimPreview.valid) {
-      const angle = engine.aimPreview.angle;
-      const tipX = lx + Math.cos(angle) * 23;
-      const tipY = ly + Math.sin(angle) * 23;
-      const leftX = lx + Math.cos(angle - 0.35) * 15;
-      const leftY = ly + Math.sin(angle - 0.35) * 15;
-      const rightX = lx + Math.cos(angle + 0.35) * 15;
-      const rightY = ly + Math.sin(angle + 0.35) * 15;
-
-      ctx.beginPath();
-      ctx.moveTo(leftX, leftY);
-      ctx.lineTo(tipX, tipY);
-      ctx.lineTo(rightX, rightY);
-      ctx.strokeStyle = `hsl(${hue}, 100%, 80%)`;
-      ctx.lineWidth = 2.2;
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.stroke();
-    }
-
-    // Remaining ×N badge
+    // Remaining ×N badge (hidden once 0 pending during FIRING so bottom HUD stays uncluttered)
     const badgeCount =
       snapshot.phase === 'FIRING' ? snapshot.ballsPendingLaunch : snapshot.totalBalls;
-    const badgeX = clamp(lx, 30, BOARD_WIDTH - 30);
-    const badgeY = ly + 21;
-    const text = `×${badgeCount}`;
+    if (!(snapshot.phase === 'FIRING' && badgeCount <= 0)) {
+      const badgeX = clamp(lx, 30, BOARD_WIDTH - 30);
+      const badgeY = ly - 24;
+      const text = `×${badgeCount}`;
 
-    ctx.font = '700 12px ui-monospace, SFMono-Regular, Menlo, monospace';
-    const textW = ctx.measureText(text).width;
-    const pillW = Math.max(32, textW + 14);
-    const pillH = 18;
+      ctx.font = '700 11.5px ui-monospace, SFMono-Regular, Menlo, monospace';
+      const textW = ctx.measureText(text).width;
+      const pillW = Math.max(30, textW + 12);
+      const pillH = 17;
 
-    ctx.globalAlpha = snapshot.phase === 'FIRING' && badgeCount === 0 ? 0.45 : 0.95;
-    traceRoundedRect(ctx, badgeX - pillW * 0.5, badgeY - pillH * 0.5, pillW, pillH, 9);
-    ctx.fillStyle = 'rgba(10, 14, 30, 0.9)';
-    ctx.fill();
-    ctx.strokeStyle = `hsla(${hue}, 100%, 66%, 0.65)`;
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
+      ctx.globalAlpha = 0.94;
+      traceRoundedRect(ctx, badgeX - pillW * 0.5, badgeY - pillH * 0.5, pillW, pillH, 8.5);
+      ctx.fillStyle = 'rgba(10, 14, 30, 0.9)';
+      ctx.fill();
+      ctx.strokeStyle = `hsla(${hue}, 100%, 66%, 0.65)`;
+      ctx.lineWidth = 1.2;
+      ctx.stroke();
 
-    ctx.fillStyle = `hsl(${hue}, 100%, 84%)`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(text, badgeX, badgeY + 0.5);
+      ctx.fillStyle = `hsl(${hue}, 100%, 86%)`;
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(text, badgeX, badgeY + 0.5);
+    }
 
     ctx.restore();
   }
@@ -1666,6 +1959,23 @@ export class NeonRenderer {
         ctx.arc(p.x, p.y, radius, 0, Math.PI * 2);
         ctx.fillStyle = `hsl(${p.hue}, 100%, 75%)`;
         ctx.fill();
+      }
+    }
+
+    // 7. Pre-baked 4-point starburst flares (crits, boss hits, explosions)
+    for (let i = 0; i < this.flareCount; i++) {
+      const f = this.flares[i]!;
+      const alpha = clamp(f.life / Math.max(0.001, f.maxLife), 0, 1);
+      const scale = 0.65 + (1 - alpha) * 0.65;
+      const drawSize = f.size * scale;
+      const sprite = this.atlas.getFlareSprite(f.hue);
+      if (sprite) {
+        ctx.save();
+        ctx.translate(f.x, f.y);
+        ctx.rotate(f.rot);
+        ctx.globalAlpha = alpha;
+        ctx.drawImage(sprite, -drawSize * 0.5, -drawSize * 0.5, drawSize, drawSize);
+        ctx.restore();
       }
     }
     ctx.globalAlpha = 1;

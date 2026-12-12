@@ -37,6 +37,8 @@ export type TileKind =
   | 'black_hole'
   | 'boss_core';
 
+export type BossArchetype = 'aegis' | 'overmind' | 'sovereign' | 'titan';
+
 export type StarterCoreId = 'thunder_core' | 'phantom_core' | 'fusion_core';
 
 export type PerkRarity = 'common' | 'rare' | 'epic' | 'cursed';
@@ -52,9 +54,28 @@ export type PerkId =
   | 'emp_breaker'
   | 'corrosion'
   | 'cryo_lock'
+  | 'prism_split'
+  | 'plasma_burn'
+  | 'combo_overclock'
   | 'glass_cannon'
   | 'blood_overdrive'
   | 'chaotic_split';
+
+export type SynergyId =
+  | 'storm_matrix'
+  | 'phantom_swarm'
+  | 'fusion_inferno'
+  | 'tactical_breacher';
+
+export interface SynergyDef {
+  id: SynergyId;
+  name: string;
+  icon: string;
+  description: string;
+  keyPerk: PerkId;
+  supportPerks: PerkId[];
+  minTotalStacks: number;
+}
 
 export type BossEventId = 'nano_repair' | 'core_expand' | 'abyss_bargain';
 
@@ -65,6 +86,8 @@ export interface StarterCoreDef {
   name: string;
   icon: string;
   subtitle: string;
+  ultimateName: string;
+  ultimateDesc: string;
   description: string;
   startingPerks: Partial<Record<PerkId, number>>;
   bonusBalls: number;
@@ -118,6 +141,12 @@ export interface Tile {
   isElite?: boolean;
   corroded?: boolean;
   cryoFrozen?: boolean;
+  burnStacks?: number;
+  armorBroken?: boolean;
+  bossArchetype?: BossArchetype;
+  bossName?: string;
+  bossPhaseTriggered?: boolean;
+  displayHp?: number;
 }
 
 export interface Ball {
@@ -133,6 +162,7 @@ export interface Ball {
   isOverdrive: boolean;
   pierceLeft: number;
   echoed: boolean;
+  prismUsed: boolean;
   hue: number;
   trailX: Float32Array;
   trailY: Float32Array;
@@ -175,6 +205,9 @@ export type GameEvent =
   | { type: 'brick_hit'; x: number; y: number; hue: number; combo: number; crit: boolean; damage: number }
   | { type: 'brick_destroy'; x: number; y: number; hue: number; kind: TileKind; combo: number }
   | { type: 'shield_break'; x: number; y: number; fullBreak: boolean }
+  | { type: 'burn_tick'; x: number; y: number; damage: number }
+  | { type: 'boss_phase'; x: number; y: number; name: string }
+  | { type: 'synergy_unlock'; id: SynergyId; name: string; icon: string }
   | { type: 'core_damage'; amount: number; shieldLeft: number; maxShield: number; reason: string }
   | { type: 'black_hole_swallow'; x: number; y: number }
   | { type: 'tier_victory'; tier: number; wave: number; unlockedTier: number }
@@ -184,7 +217,7 @@ export type GameEvent =
   | { type: 'splitter_trigger'; x: number; y: number }
   | { type: 'bumper_hit'; x: number; y: number; hue: number }
   | { type: 'lightning_arc'; x1: number; y1: number; x2: number; y2: number }
-  | { type: 'overdrive_cast' }
+  | { type: 'overdrive_cast'; starterCore?: StarterCoreId | null }
   | { type: 'zen_shield' }
   | { type: 'wave_clear'; wave: number }
   | { type: 'perk_prompt'; choices: PerkDef[] }
@@ -212,6 +245,8 @@ export interface GameSnapshot {
   dangerWarning: boolean;
   perks: Record<PerkId, number>;
   perkChoices: PerkDef[];
+  rerollsLeft: number;
+  activeSynergies: SynergyId[];
   muted: boolean;
   crisisTier: number;
   unlockedTier: number;
@@ -222,6 +257,7 @@ export interface GameSnapshot {
   maxCoreShield: number;
   bossTurnsLeft: number | null;
   bossHpRatio: number | null;
+  bossName: string | null;
   starterCore: StarterCoreId | null;
   starterChoices: StarterCoreDef[];
   eventChoices: BossEventDef[];

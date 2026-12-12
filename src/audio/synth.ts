@@ -181,6 +181,22 @@ export class SoundSynth {
           this.lastGizmoMs = t;
           this.playTone('sine', 320, 85, 0.11, 0.08);
           break;
+        case 'burn_tick':
+          if (t - this.lastGizmoMs < 40) return;
+          this.lastGizmoMs = t;
+          this.playTone('triangle', 420, 260, 0.075, 0.07);
+          break;
+        case 'boss_phase':
+          vibrate([30, 35, 45]);
+          this.playTone('sawtooth', 160, 440, 0.34, 0.14);
+          this.playTone('sine', 220, 110, 0.36, 0.16, 0.08);
+          break;
+        case 'synergy_unlock':
+          vibrate([15, 20, 30]);
+          this.playTone('triangle', 659.25, 659.25, 0.16, 0.12, 0);
+          this.playTone('triangle', 880, 880, 0.18, 0.12, 0.06);
+          this.playTone('sine', 1318.51, 1318.51, 0.32, 0.13, 0.12);
+          break;
         case 'tier_victory':
           vibrate([25, 40, 35, 40, 60]);
           this.onChordSwell();
