@@ -1,68 +1,104 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<svg viewBox="0 0 260 260" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <radialGradient id="bg4" cx="50%" cy="42%" r="65%">
-      <stop offset="0%" stop-color="#6b4e10"/>
-      <stop offset="55%" stop-color="#291d14"/>
-      <stop offset="100%" stop-color="#0f0c18"/>
+    <radialGradient id="h4Bg" cx="48%" cy="38%" r="72%">
+      <stop offset="0%" stop-color="#fffbec"/>
+      <stop offset="56%" stop-color="#ffebc2"/>
+      <stop offset="100%" stop-color="#d4e6ff"/>
     </radialGradient>
-    <linearGradient id="gold4" x1="0" y1="0" x2="0.4" y2="1">
-      <stop offset="0%" stop-color="#fff48f"/>
-      <stop offset="48%" stop-color="#ffd026"/>
-      <stop offset="100%" stop-color="#d97b00"/>
+    <radialGradient id="h4Skin" cx="48%" cy="40%" r="60%">
+      <stop offset="0%" stop-color="#fffaf5"/>
+      <stop offset="72%" stop-color="#ffe8dc"/>
+      <stop offset="100%" stop-color="#f4c7bc"/>
+    </radialGradient>
+    <linearGradient id="h4Hair" x1="0.1" y1="0" x2="0.88" y2="1">
+      <stop offset="0%" stop-color="#fff3b5"/>
+      <stop offset="48%" stop-color="#ffd166"/>
+      <stop offset="100%" stop-color="#e89a3c"/>
     </linearGradient>
-    <linearGradient id="skin4" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#ffe5cc"/>
-      <stop offset="75%" stop-color="#f5c69e"/>
-      <stop offset="100%" stop-color="#dd9e72"/>
+    <linearGradient id="h4Iris" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#6b3410"/>
+      <stop offset="46%" stop-color="#e68a2e"/>
+      <stop offset="82%" stop-color="#ffe066"/>
+      <stop offset="100%" stop-color="#fffbe0"/>
     </linearGradient>
-    <linearGradient id="cap4" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#2c3966"/>
-      <stop offset="100%" stop-color="#131930"/>
-    </linearGradient>
+    <radialGradient id="h4Blush" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ff8599" stop-opacity="0.54"/>
+      <stop offset="100%" stop-color="#ff8599" stop-opacity="0"/>
+    </radialGradient>
   </defs>
-  <rect width="256" height="256" fill="url(#bg4)"/>
-  <g opacity="0.22" fill="#ffea28">
-    <path d="M128 128 L20 0 L80 0 Z M128 128 L256 10 L256 70 Z M128 128 L256 190 L210 256 Z M128 128 L0 190 L0 130 Z"/>
+
+  <rect width="260" height="260" fill="url(#h4Bg)"/>
+  <circle cx="42" cy="58" r="24" fill="#ffffff" opacity="0.52"/>
+  <circle cx="222" cy="192" r="26" fill="#ffe082" opacity="0.38"/>
+  <path d="M214 64 Q216 56 218 64 Q226 66 218 68 Q216 76 214 68 Q206 66 214 64 Z" fill="#ffbe3d"/>
+  <path d="M40 120 Q42 114 44 120 Q50 122 44 124 Q42 130 40 124 Q34 122 40 120 Z" fill="#70b8ff"/>
+
+  <g transform="rotate(-5 130 148)">
+    <!-- Fluffy Honey-Blonde Wave Locks -->
+    <path d="M72 114 C46 134 44 182 66 208 C80 212 90 192 90 166 Z" fill="#e89e40" stroke="#52332c" stroke-width="2.6" stroke-linejoin="round"/>
+    <path d="M188 114 C214 134 216 182 194 208 C180 212 170 192 170 166 Z" fill="#d98932" stroke="#52332c" stroke-width="2.6" stroke-linejoin="round"/>
+
+    <!-- Captain Cream Jacket + Navy-Gold Epaulettes -->
+    <path d="M68 264 C76 218 100 202 130 202 C160 202 184 218 192 264 Z" fill="#2e4075" stroke="#422c38" stroke-width="2.8" stroke-linejoin="round"/>
+    <path d="M100 202 L130 238 L160 202 C148 196 112 196 100 202 Z" fill="#fffdf8" stroke="#422c38" stroke-width="2.4" stroke-linejoin="round"/>
+    <path d="M122 224 L138 224 L135 250 L130 256 L125 250 Z" fill="#ff8599" stroke="#422c38" stroke-width="2"/>
+    <rect x="78" y="210" width="22" height="9" rx="4.5" fill="#ffd966" stroke="#422c38" stroke-width="2"/>
+    <rect x="160" y="210" width="22" height="9" rx="4.5" fill="#ffd966" stroke="#422c38" stroke-width="2"/>
+
+    <rect x="121" y="186" width="18" height="20" rx="8" fill="#f4c7bc" stroke="#52332c" stroke-width="2.4"/>
+    <ellipse cx="76" cy="144" rx="9" ry="11" fill="#ffe8dc" stroke="#52332c" stroke-width="2.5"/>
+    <ellipse cx="184" cy="144" rx="9" ry="11" fill="#f4cbc0" stroke="#52332c" stroke-width="2.5"/>
+
+    <!-- Plump Chibi Face -->
+    <path d="M78 130 C78 86 100 72 130 72 C160 72 182 86 182 130 C182 158 172 177 156 186 C146 192 137 194 130 194 C123 194 114 192 104 186 C88 177 78 158 78 130 Z" fill="url(#h4Skin)" stroke="#52332c" stroke-width="2.7" stroke-linejoin="round"/>
+    <ellipse cx="96" cy="162" rx="15" ry="8.5" fill="url(#h4Blush)"/>
+    <ellipse cx="164" cy="162" rx="15" ry="8.5" fill="url(#h4Blush)"/>
+
+    <!-- Confident Golden Starry Eyes -->
+    <g>
+      <ellipse cx="106" cy="146" rx="13.8" ry="15.5" fill="#fffdf9"/>
+      <ellipse cx="107" cy="148" rx="11.2" ry="13" fill="url(#h4Iris)"/>
+      <ellipse cx="107" cy="149" rx="4.5" ry="5.5" fill="#4f230a"/>
+      <path d="M103 142 L104.5 138 L106 142 L110 143.5 L106 145 L104.5 149 L103 145 L99 143.5 Z" fill="#ffffff"/>
+      <circle cx="113" cy="154" r="2.2" fill="#ffffff"/>
+      <path d="M89 142 C96 129 115 129 121 140 C114 134 97 134 92 145 Z" fill="#52332c"/>
+    </g>
+    <g>
+      <path d="M142 148 Q154 135 168 147" fill="none" stroke="#52332c" stroke-width="3.6" stroke-linecap="round"/>
+      <path d="M166 145 L172 141" stroke="#52332c" stroke-width="2.3" stroke-linecap="round"/>
+    </g>
+
+    <!-- Big Confident Grin -->
+    <path d="M121 167 Q130 170 139 167 Q138 178 130 178 Q122 178 121 167 Z" fill="#ff7d99" stroke="#52332c" stroke-width="2.2" stroke-linejoin="round"/>
+    <path d="M123 168 Q130 171 137 168" fill="none" stroke="#ffffff" stroke-width="2.2" stroke-linecap="round"/>
+
+    <!-- Honey-Blonde Fluffy Hair -->
+    <path d="M68 132 C66 76 94 52 130 52 C166 52 194 76 192 132 C190 156 182 182 170 194 C176 170 178 144 174 118 C166 134 156 138 146 120 C138 136 124 138 116 120 C108 136 96 136 88 120 C84 146 86 170 92 194 C78 182 70 156 68 132 Z" fill="url(#h4Hair)" stroke="#52332c" stroke-width="2.7" stroke-linejoin="round"/>
+    <path d="M96 86 Q116 76 134 83 Q116 83 98 90 Z" fill="#fffdf0" opacity="0.78"/>
+
+    <!-- Tilted Crisp White & Navy Captain Cap with Gold Anchor -->
+    <g transform="rotate(-8 130 50)">
+      <path d="M74 62 C78 30 108 20 130 22 C152 20 182 30 186 62 Z" fill="#fffdf8" stroke="#422c38" stroke-width="2.6" stroke-linejoin="round"/>
+      <path d="M80 58 Q130 50 180 58 L178 68 Q130 60 82 68 Z" fill="#2e4075" stroke="#422c38" stroke-width="2.4" stroke-linejoin="round"/>
+      <path d="M86 64 Q130 57 174 64" fill="none" stroke="#ffd966" stroke-width="2.6" stroke-linecap="round"/>
+      <path d="M82 51Q97 29 125 27Q103 33 99 52Z" fill="#f3e5d6"/>
+      <circle cx="130" cy="41" r="11" fill="#ffe585" stroke="#422c38" stroke-width="2"/>
+      <g stroke="#3c395c" fill="none" stroke-linecap="round" stroke-width="2.2">
+        <circle cx="130" cy="36" r="2.2"/>
+        <path d="M130 38V47M126 40H134M124 43Q130 52 136 43"/>
+      </g>
+    </g>
   </g>
-  <circle cx="46" cy="56" r="12" fill="#ffea28" opacity="0.38"/>
-  <circle cx="212" cy="70" r="14" fill="#ff6600" opacity="0.28"/>
 
-  <!-- Commander coat & flowing crimson scarf -->
-  <path d="M36 256 C44 204 78 184 128 184 C178 184 212 204 220 256 Z" fill="url(#cap4)" stroke="#110e1c" stroke-width="7"/>
-  <!-- Gold shoulder epaulettes -->
-  <rect x="44" y="196" width="34" height="16" rx="8" fill="url(#gold4)" stroke="#110e1c" stroke-width="5"/>
-  <rect x="178" y="196" width="34" height="16" rx="8" fill="url(#gold4)" stroke="#110e1c" stroke-width="5"/>
-  <!-- Red commander scarf -->
-  <path d="M84 176 Q128 202 172 176 L166 216 Q128 232 90 216 Z" fill="#ff2455" stroke="#110e1c" stroke-width="6" stroke-linejoin="round"/>
-  <path d="M104 212 L126 256 L146 218 Z" fill="#d91442" stroke="#110e1c" stroke-width="5" stroke-linejoin="round"/>
-
-  <!-- Golden tentacle side tufts -->
-  <path d="M62 114 C44 134 46 168 68 182 C78 164 76 138 74 118 Z" fill="url(#gold4)" stroke="#110e1c" stroke-width="6.5" stroke-linejoin="round"/>
-  <path d="M194 114 C212 134 210 168 188 182 C178 164 180 138 182 118 Z" fill="url(#gold4)" stroke="#110e1c" stroke-width="6.5" stroke-linejoin="round"/>
-
-  <!-- Face -->
-  <path d="M68 114 C68 70 92 56 128 56 C164 56 188 70 188 114 C188 158 164 182 128 182 C92 182 68 158 68 114 Z" fill="url(#skin4)" stroke="#110e1c" stroke-width="7"/>
-
-  <!-- Inkling hero eye mask + determined golden eyes -->
-  <path d="M78 128 C78 110 102 108 114 118 C122 125 134 125 142 118 C154 108 178 110 178 128 C178 144 154 148 140 138 C133 133 123 133 116 138 C102 148 78 144 78 128 Z" fill="#131020"/>
-  <ellipse cx="101" cy="128" rx="14.5" ry="14" fill="#ffffff"/>
-  <ellipse cx="155" cy="128" rx="14.5" ry="14" fill="#ffffff"/>
-  <circle cx="103" cy="129" r="9" fill="#ffae00"/>
-  <circle cx="153" cy="129" r="9" fill="#ffae00"/>
-  <circle cx="103" cy="129" r="4.8" fill="#130d1e"/>
-  <circle cx="153" cy="129" r="4.8" fill="#130d1e"/>
-  <circle cx="99" cy="124" r="3.6" fill="#ffffff"/>
-  <circle cx="149" cy="124" r="3.6" fill="#ffffff"/>
-  <!-- Confident eyebrows -->
-  <path d="M84 111 L115 117 M172 111 L141 117" stroke="#110e1c" stroke-width="6" stroke-linecap="round"/>
-
-  <!-- Heroic grin -->
-  <path d="M110 156 Q128 168 148 153" fill="none" stroke="#110e1c" stroke-width="5.5" stroke-linecap="round"/>
-
-  <!-- Sculpted Splatoon Captain Cap! -->
-  <path d="M46 84 C50 38 86 18 128 18 C170 18 206 38 210 84 Z" fill="url(#cap4)" stroke="#110e1c" stroke-width="7" stroke-linejoin="round"/>
-  <path d="M42 84 Q128 66 214 84 L204 102 Q128 88 52 102 Z" fill="url(#gold4)" stroke="#110e1c" stroke-width="6.5" stroke-linejoin="round"/>
-  <!-- Golden Star Emblem on Captain Cap -->
-  <polygon points="128,32 135,47 151,49 139,59 142,74 128,66 114,74 117,59 105,49 121,47" fill="url(#gold4)" stroke="#110e1c" stroke-width="4.5" stroke-linejoin="round"/>
-  <path d="M74 42 Q100 30 120 30" fill="none" stroke="#ffffff" stroke-width="5" stroke-linecap="round" opacity="0.45"/>
+  <path d="M81 215Q92 227 100 239L91 264H58Q34 241 48 216Z" fill="#3f518b" stroke="#422c38" stroke-width="2.6" stroke-linejoin="round"/>
+  <path d="M47 217Q57 211 76 212L83 227Q63 225 45 233Z" fill="#fff7de" stroke="#422c38" stroke-width="2.4"/>
+  <path d="M48 237Q66 230 83 231M49 243Q66 236 80 237" fill="none" stroke="#ffda69" stroke-linecap="round" stroke-width="3"/>
+  <g transform="translate(52, 190) rotate(-14)">
+    <path d="M-4 19Q-9 8-1 2L6-4 21-1 23 11Q23 23 11 26Q1 29-4 19Z" fill="#ffe8dc" stroke="#52332c" stroke-width="2.4"/>
+    <circle cx="8" cy="-14" r="18" fill="#ffe285" stroke="#52332c" stroke-width="2.5"/>
+    <circle cx="8" cy="-14" r="12" fill="#fff8d6" stroke="#d99426" stroke-width="1.6"/>
+    <polygon points="8,-24 11,-17 18,-14 11,-11 8,-4 5,-11 -2,-14 5,-17" fill="#ff9e44"/>
+    <path d="M21 15L15 6Q10-4 15-6Q19-8 22-3L27 8Q28 15 22 19" fill="#ffe8dc" stroke="#52332c" stroke-width="2.3" stroke-linecap="round"/>
+    <path d="M-5 9Q1 8 3 11M-4 16 2 17" fill="none" stroke="#b37769" stroke-width="2" stroke-linecap="round"/>
+  </g>
 </svg>

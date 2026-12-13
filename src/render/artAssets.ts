@@ -1,4 +1,4 @@
-import type { HeroId } from '../game/types';
+import type { EquipId, HeroId } from '../game/types';
 
 export type ArtAssetKey =
   | 'arena_court'
@@ -6,77 +6,52 @@ export type ArtAssetKey =
   | 'mob_slime'
   | 'mob_slime_orange'
   | 'mob_brute'
+  | 'mob_regen'
+  | 'mob_blitz'
   | 'mob_shark'
   | 'mob_boss'
-  | 'mob_bumper'
-  | 'hero_inkling_ace'
-  | 'hero_octo_punk'
-  | 'hero_reef_tech'
-  | 'hero_gold_captain'
-  | 'hero_abyss_valkyrie'
-  | 'hero_inferno_reaper';
+  | 'gadget_bumper'
+  | `hero_${HeroId}`;
 
-const ASSET_PATHS: Record<ArtAssetKey, string> = {
-  arena_court: './assets/art/arena_court.jpg',
-  mob_slime_lime: './assets/art/mob_slime_lime.svg',
-  mob_slime: './assets/art/mob_slime.svg',
-  mob_slime_orange: './assets/art/mob_slime_orange.svg',
-  mob_brute: './assets/art/mob_brute.svg',
-  mob_shark: './assets/art/mob_shark.svg',
-  mob_boss: './assets/art/mob_boss.svg',
-  mob_bumper: './assets/art/mob_bumper.png',
-  hero_inkling_ace: './assets/art/hero_inkling_ace.svg',
-  hero_octo_punk: './assets/art/hero_octo_punk.svg',
-  hero_reef_tech: './assets/art/hero_reef_tech.svg',
-  hero_gold_captain: './assets/art/hero_gold_captain.svg',
-  hero_abyss_valkyrie: './assets/art/hero_abyss_valkyrie.svg',
-  hero_inferno_reaper: './assets/art/hero_inferno_reaper.svg',
-};
+const artRoot = './assets/art/';
+const images = new Map<ArtAssetKey, HTMLImageElement | HTMLCanvasElement>();
 
-const loadedImages = new Map<ArtAssetKey, HTMLImageElement>();
-let initialized = false;
-
-function initArtAssets(): void {
-  if (initialized || typeof Image === 'undefined') return;
-  initialized = true;
-  for (const [key, src] of Object.entries(ASSET_PATHS) as Array<[ArtAssetKey, string]>) {
-    const img = new Image();
-    img.decoding = 'async';
+function loadImage(key: ArtAssetKey): void {
+  if (typeof Image === 'undefined' || images.has(key)) return;
+  const img = new Image();
+  images.set(key, img);
+  img.decoding = 'async';
+  if (key.startsWith('mob_') || key === 'gadget_bumper') {
+    // Reuse the painted SVG even when several copies bob, squash and scale at once.
     img.onload = () => {
-      loadedImages.set(key, img);
+      const sprite = document.createElement('canvas');
+      sprite.width = sprite.height = key === 'mob_boss' ? 288 : 144;
+      const ctx = sprite.getContext('2d');
+      if (!ctx) return;
+      ctx.drawImage(img, 0, 0, sprite.width, sprite.height);
+      images.set(key, sprite);
     };
-    img.src = src;
-    if (img.complete && img.naturalWidth > 0) {
-      loadedImages.set(key, img);
-    }
   }
+  img.src = artRoot + key + (key === 'arena_court' ? '.jpg' : '.svg?v=2');
 }
 
-export function getArtImage(key: ArtAssetKey): HTMLImageElement | null {
-  initArtAssets();
-  const img = loadedImages.get(key);
-  if (img && img.complete && img.naturalWidth > 0) {
-    return img;
-  }
-  return null;
+export function getArtImage(key: ArtAssetKey): HTMLImageElement | HTMLCanvasElement | null {
+  if (!images.has(key)) loadImage(key);
+  const img = images.get(key);
+  if (!img || ('complete' in img && (!img.complete || !img.naturalWidth))) return null;
+  return img;
 }
 
 export function getHeroArtKey(heroId: HeroId): ArtAssetKey {
-  switch (heroId) {
-    case 'octo_punk':
-      return 'hero_octo_punk';
-    case 'reef_tech':
-      return 'hero_reef_tech';
-    case 'gold_captain':
-      return 'hero_gold_captain';
-    case 'abyss_valkyrie':
-      return 'hero_abyss_valkyrie';
-    case 'inferno_reaper':
-      return 'hero_inferno_reaper';
-    default:
-      return 'hero_inkling_ace';
-  }
+  return `hero_${heroId}`;
 }
 
-// Kick off preloading immediately in browser environments
-initArtAssets();
+export function getEquipArtSrc(equipId: EquipId): string {
+  return `${artRoot}equip_${equipId}.svg`;
+}
+
+// Preload only the playfield. Portraits and inventory illustrations load on demand.
+for (const key of [
+  'arena_court', 'mob_slime_lime', 'mob_slime', 'mob_slime_orange', 'mob_brute', 'mob_regen',
+  'mob_blitz', 'mob_shark', 'mob_boss', 'gadget_bumper',
+] as const) loadImage(key);

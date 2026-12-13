@@ -77,7 +77,8 @@ button:focus-visible {
     0 0 36px rgba(0, 240, 255, 0.14),
     0 0 72px rgba(255, 46, 147, 0.08),
     inset 0 0 24px rgba(0, 240, 255, 0.06);
-  overflow: hidden;
+  /* Nested sheets scroll independently. Focusing a card must not move the board. */
+  overflow: clip;
 }
 
 @media (max-width: 520px) {
@@ -148,8 +149,6 @@ button:focus-visible {
   border-radius: 8px;
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
 }
 
@@ -216,8 +215,6 @@ button:focus-visible {
   font-size: 14px;
   background: var(--glass-bg);
   border: 1px solid var(--glass-border);
-  backdrop-filter: blur(10px);
-  -webkit-backdrop-filter: blur(10px);
   box-shadow: 0 2px 10px rgba(0, 0, 0, 0.35);
   transition: transform 120ms ease, border-color 150ms ease, box-shadow 150ms ease;
 }
@@ -719,6 +716,22 @@ button:focus-visible {
 }
 
 /* ---------- Perk Select Modal ---------- */
+.starter-modal .modal-card,
+.perk-modal .modal-card,
+.event-modal .modal-card {
+  max-height: 100%;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  touch-action: pan-y;
+  padding: 4px 2px 8px;
+}
+
+.perk-list,
+.perk-header,
+.reroll-btn {
+  flex-shrink: 0;
+}
+
 .perk-header {
   text-align: center;
   display: flex;
@@ -796,15 +809,17 @@ button:focus-visible {
 
 .perk-row {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 8px;
+  gap: 4px 8px;
 }
 
 .perk-name {
   font-size: 15px;
   font-weight: 800;
   color: #fff;
+  white-space: nowrap;
 }
 
 .perk-level {
@@ -1250,6 +1265,7 @@ button:focus-visible {
 }
 
 .sheet-close {
+  flex-shrink: 0;
   width: 30px;
   height: 30px;
   border-radius: 9px;
@@ -1632,15 +1648,9 @@ button:focus-visible {
 }
 
 /* ---------- First-Encounter Tutorial & Object Codex ---------- */
-.tutorial-subtitle {
-  font-size: 12px;
-  color: var(--text-dim);
-  line-height: 1.45;
-  margin-top: -4px;
-}
-
 .tutorial-list {
-  max-height: 350px;
+  max-height: min(60dvh, 460px);
+  min-height: 0;
   overflow-y: auto;
   touch-action: pan-y;
   display: flex;
@@ -1744,15 +1754,17 @@ button:focus-visible {
 
 .tutorial-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
+  gap: 3px 6px;
 }
 
 .tutorial-name {
   font-size: 13.5px;
   font-weight: 800;
   color: #f4f9ff;
+  white-space: nowrap;
 }
 
 .tutorial-tag {
@@ -2114,6 +2126,7 @@ button:focus-visible {
   max-width: 368px;
   max-height: 100%;
   overflow-y: auto;
+  touch-action: pan-y;
   scrollbar-width: none;
   gap: 10px;
 }
@@ -2183,18 +2196,27 @@ button:focus-visible {
 
 .hero-stage-top {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
   gap: 6px;
 }
 
 .hero-stage-name {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 7px;
   font-size: 13.5px;
   font-weight: 900;
   color: #ffffff;
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+}
+
+.hero-stage-title {
+  font-size: 11px;
+  color: #becce6;
+  font-weight: 600;
 }
 
 .hero-stage-lvl {
@@ -2216,6 +2238,9 @@ button:focus-visible {
 }
 
 .gear-sticker {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
   font-size: 10px;
   font-weight: 700;
   padding: 2px 6px;
@@ -2229,6 +2254,20 @@ button:focus-visible {
   text-overflow: ellipsis;
 }
 
+.equip-art {
+  width: 100%;
+  height: 100%;
+  display: block;
+  border-radius: 9px;
+}
+
+.gear-sticker .equip-art {
+  width: 18px;
+  height: 18px;
+  flex: none;
+  border-radius: 4px;
+}
+
 .hero-stage-foot {
   display: flex;
   align-items: center;
@@ -2238,12 +2277,13 @@ button:focus-visible {
 }
 
 .hero-stage-bonus {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 1px 7px;
   font-size: 10px;
   font-weight: 800;
   color: var(--cyan);
   white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
   min-width: 0;
 }
 
@@ -2370,7 +2410,7 @@ button:focus-visible {
 /* ---------- Meta Armory Modal (Heroes & Equipment) ---------- */
 .meta-sheet-panel {
   max-width: 374px;
-  max-height: calc(100dvh - 28px);
+  max-height: 100%;
 }
 
 .meta-wallet-pill {
@@ -2386,6 +2426,10 @@ button:focus-visible {
 }
 
 .meta-bonus-bar {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-evenly;
+  gap: 4px 10px;
   padding: 6px 10px;
   border-radius: 10px;
   font-size: 11px;
@@ -2398,7 +2442,7 @@ button:focus-visible {
 
 .meta-scroll {
   flex: 1;
-  min-height: 180px;
+  min-height: 0;
   max-height: min(60dvh, 430px);
   overflow-y: auto;
   touch-action: pan-y;
@@ -2472,8 +2516,8 @@ button:focus-visible {
 }
 
 .meta-equip-icon {
-  width: 48px;
-  height: 48px;
+  width: 54px;
+  height: 54px;
   border-radius: 12px;
   flex-shrink: 0;
   background: #111629;
@@ -2495,6 +2539,7 @@ button:focus-visible {
 
 .meta-card-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
   justify-content: space-between;
   gap: 6px;
@@ -2505,8 +2550,8 @@ button:focus-visible {
   align-items: center;
   flex-wrap: wrap;
   gap: 4px 6px;
-  flex: 1;
-  min-width: 0;
+  flex: 1 1 auto;
+  min-width: min-content;
 }
 
 .meta-card-name {
@@ -2550,6 +2595,7 @@ button:focus-visible {
 
 .meta-card-actions {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
   margin-top: 2px;
@@ -2747,26 +2793,97 @@ button:focus-visible {
   box-shadow: 0 3px 0 var(--ink-black), inset 0 1px 0 rgba(0, 240, 255, 0.26);
 }
 
-/* ---------- Diablo-Inspired Seasonal Meta Armory (Rarity, Affix, Kanai Cube, Paragon, Journey) ---------- */
+/* ---------- Seasonal workshop ---------- */
 .meta-tab-row {
-  gap: 5px;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 2px;
 }
 
 .meta-tab-row .tab-btn {
-  padding: 7px 6px;
-  font-size: 11.5px;
+  position: relative;
+  font-size: 12px;
   white-space: nowrap;
+}
+
+.meta-tab-row .has-alert::after {
+  content: '';
+  position: absolute;
+  top: 3px;
+  right: 3px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--gold);
+}
+
+@media (max-width: 360px), (max-height: 625px) {
+  .sheet-panel {
+    padding: 12px;
+    gap: 9px;
+  }
+
+  .sheet-title {
+    font-size: 15px;
+  }
+
+  .meta-wallet-pill {
+    padding: 4px 6px;
+    font-size: 10.5px;
+  }
+
+  .meta-bonus-bar {
+    gap: 3px 7px;
+    padding: 6px;
+    font-size: 10.5px;
+  }
+
+  .perk-card {
+    gap: 8px;
+    padding: 10px;
+  }
+
+  .perk-icon {
+    width: 34px;
+    height: 34px;
+    font-size: 18px;
+  }
+
+  .perk-name {
+    font-size: 14px;
+  }
+
+  .perk-level {
+    font-size: 10px;
+    padding: 2px 5px;
+  }
+
+  .stat-pill {
+    padding-inline: 3px;
+  }
+
+  .stat-pill.is-best {
+    min-width: 0;
+  }
+
+  .stat-pill.is-best .stat-value,
+  .stat-pill.is-shield .stat-value {
+    font-size: 10.5px;
+    letter-spacing: 0;
+  }
+
+  .hud-stats,
+  .hud-top .hud-actions {
+    gap: 2px;
+  }
+
+  .hud-top .icon-btn {
+    width: 28px;
+  }
 }
 
 .hero-armory-btn.has-alert {
   box-shadow: 0 0 14px rgba(255, 209, 102, 0.55);
   border-color: #ffd166;
-  animation: pulse-alert 1.8s ease-in-out infinite;
-}
-
-@keyframes pulse-alert {
-  0%, 100% { transform: scale(1); }
-  50% { transform: scale(1.03); }
 }
 
 .gear-sticker.is-seasonal,
@@ -3122,11 +3239,6 @@ button:focus-visible {
 }
 
 /* ---------- Blind Box Machine, Tactical Drinks, Skins & Overclock Boost ---------- */
-.meta-tab-row .tab-btn {
-  padding: 7px 4px;
-  font-size: 11px;
-}
-
 .paragon-head {
   flex-wrap: wrap;
 }

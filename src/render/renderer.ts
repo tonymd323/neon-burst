@@ -13,19 +13,20 @@ import {
   type Tile,
 } from '../game/types';
 import type { GameEngine } from '../game/engine';
+import { createMulberry32 } from '../game/waveGenerator';
 import { getArtImage } from './artAssets';
 import { createSpriteAtlas, type SpriteAtlas } from './sprites';
 import { drawInkSplat, drawTileArtwork, traceRoundedRect } from './tileArt';
 
-const MAX_PARTICLES = 1500;
-const MAX_SHARDS = 220;
-const MAX_SPLASHES = 56;
-const MAX_RINGS = 36;
-const MAX_ARCS = 28;
+const MAX_PARTICLES = 640;
+const MAX_SHARDS = 160;
+const MAX_SPLASHES = 36;
+const MAX_RINGS = 28;
+const MAX_ARCS = 24;
 const MAX_SWEEP_BARS = 10;
-const MAX_FLARES = 56;
-const MAX_LIGHT_FLASHES = 28;
-const STAR_MOTE_COUNT = 44;
+const MAX_FLARES = 40;
+const MAX_LIGHT_FLASHES = 20;
+const STAR_MOTE_COUNT = 36;
 
 const GRID_PIXEL_W = GRID_COLS * CELL_SIZE;
 const GRID_PIXEL_H = GRID_ROWS * CELL_SIZE;
@@ -137,13 +138,6 @@ function hash01(seed: number): number {
   return s - Math.floor(s);
 }
 
-/**
- * Splatfest Night-Electric Canvas 2D renderer:
- * - Clean brushed concrete skatepark court (`arena_court.jpg`) with zero muddy floor stains
- * - Crisp transient Splatoon liquid ink-splashes on every impact/burst (pop & evaporate!)
- * - Full electric-kinetic VFX: velocity light needles, comet orbs, dynamic arena lights,
- *   chromatic shockwaves, starburst lens flares, forked lightning & fever plasma rails!
- */
 export class NeonRenderer {
   private readonly canvas: HTMLCanvasElement;
   private readonly ctx: CanvasRenderingContext2D | null;
@@ -164,6 +158,14 @@ export class NeonRenderer {
   private splatSeed = 1;
   private arcSeedCounter = 1;
   private currentHeroHue = 84;
+  // Drawing fewer sparks must not consume a different set of gameplay rolls.
+  private readonly random = createMulberry32(Date.now());
+  private readonly lastImpact = new Float32Array(GRID_COLS * GRID_ROWS).fill(-1);
+  private hitsThisFrame = 0;
+  private arcsThisFrame = 0;
+  private denseSwarm = false;
+  private packedSwarm = false;
+  private vignetteGrad: CanvasGradient | null = null;
 
   // Pre-allocated zero-GC VFX pools
   private readonly particles: Particle[];
@@ -361,18 +363,35 @@ export class NeonRenderer {
 
   handleEvent(ev: GameEvent): void {
     const heroHue = this.currentHeroHue;
+    if (this.denseSwarm && (ev.type === 'brick_hit' || ev.type === 'bumper_hit' || ev.type === 'splitter_trigger')) {
+      const col = Math.floor((ev.x - GRID_OFFSET_X) / CELL_SIZE);
+      const row = Math.floor((ev.y - GRID_OFFSET_Y) / CELL_SIZE);
+      if (col >= 0 && col < GRID_COLS && row >= 0 && row < GRID_ROWS) {
+        const cell = row * GRID_COLS + col;
+        if (this.time - this.lastImpact[cell]! < (this.packedSwarm ? 0.08 : 0.04)) return;
+        this.lastImpact[cell] = this.time;
+      }
+    }
     switch (ev.type) {
       case 'brick_hit': {
+        this.hitsThisFrame++;
+        const hitCap = this.packedSwarm ? 4 : this.denseSwarm ? 8 : 16;
+        if (this.hitsThisFrame > hitCap + (ev.crit ? 4 : 0)) break;
+        const sparkScale = this.denseSwarm ? 0.5 : 1;
         if (ev.crit) {
           this.spawnImpactSplash(ev.x, ev.y, 24, 48, 0.34);
-          this.spawnRadialSparks(ev.x, ev.y, 12, 45, 130, 350, 2.8, 5.2, 0.2, 0.4, true);
+          this.spawnRadialSparks(ev.x, ev.y, Math.max(4, Math.round(10 * sparkScale)), 45, 130, 350, 2.8, 5.2, 0.2, 0.4, true);
           this.spawnFlare(ev.x, ev.y, 54, 0.24, 45);
           this.spawnLightFlash(ev.x, ev.y, 85, 0.22, 45, 0.68);
           this.addShake(3.2);
         } else {
-          this.spawnImpactSplash(ev.x, ev.y, 14 + Math.random() * 5, heroHue, 0.24);
-          this.spawnRadialSparks(ev.x, ev.y, 5, ev.hue, 90, 250, 2.0, 3.6, 0.16, 0.3, true);
-          this.spawnLightFlash(ev.x, ev.y, 48, 0.14, ev.hue, 0.36);
+          if (this.hitsThisFrame <= 6) {
+            this.spawnImpactSplash(ev.x, ev.y, 14 + this.random() * 5, heroHue, 0.24);
+          }
+          this.spawnRadialSparks(ev.x, ev.y, Math.max(2, Math.round(5 * sparkScale)), ev.hue, 90, 250, 2.0, 3.6, 0.16, 0.3, true);
+          if (this.hitsThisFrame <= 5) {
+            this.spawnLightFlash(ev.x, ev.y, 48, 0.14, ev.hue, 0.36);
+          }
           this.addShake(0.85);
         }
         break;
@@ -382,9 +401,9 @@ export class NeonRenderer {
         if (isBoss) {
           for (let k = 0; k < 4; k++) {
             this.spawnImpactSplash(
-              ev.x + (Math.random() - 0.5) * 64,
-              ev.y + (Math.random() - 0.5) * 64,
-              42 + Math.random() * 18,
+              ev.x + (this.random() - 0.5) * 64,
+              ev.y + (this.random() - 0.5) * 64,
+              42 + this.random() * 18,
               k % 2 === 0 ? heroHue : 48,
               0.46,
             );
@@ -400,7 +419,7 @@ export class NeonRenderer {
           this.flashAlpha = 0.5;
           this.addShake(12.2);
         } else {
-          this.spawnImpactSplash(ev.x, ev.y, 28 + Math.random() * 8, ev.hue, 0.36);
+          this.spawnImpactSplash(ev.x, ev.y, 28 + this.random() * 8, ev.hue, 0.36);
           this.spawnRadialSparks(ev.x, ev.y, 14, ev.hue, 140, 380, 2.4, 5.2, 0.2, 0.46, true);
           this.spawnRadialSparks(ev.x, ev.y, 12, heroHue, 60, 230, 2.6, 5.4, 0.24, 0.54, false);
           this.spawnCrystalShards(ev.x, ev.y, 8, ev.hue, 1.0);
@@ -489,8 +508,9 @@ export class NeonRenderer {
         break;
       }
       case 'lightning_arc': {
+        if (this.denseSwarm && ++this.arcsThisFrame > (this.packedSwarm ? 2 : 4)) break;
         this.spawnArc(ev.x1, ev.y1, ev.x2, ev.y2, 0.24);
-        this.spawnRadialSparks(ev.x2, ev.y2, 7, 185, 90, 240, 2.2, 4.2, 0.16, 0.3, true);
+        this.spawnRadialSparks(ev.x2, ev.y2, this.denseSwarm ? 2 : 7, 185, 90, 240, 2.2, 4.2, 0.16, 0.3, true);
         this.spawnLightFlash(ev.x2, ev.y2, 64, 0.18, 185, 0.52);
         break;
       }
@@ -564,15 +584,19 @@ export class NeonRenderer {
     }
   }
 
-  render(engine: GameEngine, dtSeconds: number): void {
+  render(engine: GameEngine, dtSeconds: number, precomputedSnapshot?: GameSnapshot): void {
     const ctx = this.ctx;
     if (!ctx) return;
 
     const dt = clamp(Number.isFinite(dtSeconds) ? dtSeconds : 0, 0, 0.05);
     this.time += dt;
+    this.hitsThisFrame = 0;
+    this.arcsThisFrame = 0;
     this.updateVfx(dt);
 
-    const snapshot = engine.getSnapshot();
+    const snapshot = precomputedSnapshot ?? engine.getSnapshot();
+    this.denseSwarm = snapshot.ballsInFlight >= (snapshot.fastForward ? 24 : 48);
+    this.packedSwarm = snapshot.ballsInFlight >= 110;
     this.currentHeroHue = Number.isFinite(snapshot.heroInkHue) ? snapshot.heroInkHue : 84;
 
     // Clear full backing store in cyber-void
@@ -581,8 +605,8 @@ export class NeonRenderer {
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
 
     // Apply fitted board transform + camera shake
-    const shakeX = this.shake > 0.08 ? (Math.random() * 2 - 1) * this.shake : 0;
-    const shakeY = this.shake > 0.08 ? (Math.random() * 2 - 1) * this.shake : 0;
+    const shakeX = this.shake > 0.08 ? (this.random() * 2 - 1) * this.shake : 0;
+    const shakeY = this.shake > 0.08 ? (this.random() * 2 - 1) * this.shake : 0;
     ctx.setTransform(
       this.scale * this.dpr,
       0,
@@ -646,17 +670,17 @@ export class NeonRenderer {
         p = this.particles[this.particleCursor % MAX_PARTICLES]!;
         this.particleCursor++;
       }
-      const angle = Math.random() * Math.PI * 2;
-      const speed = lerp(minSpeed, maxSpeed, Math.random());
-      const life = lerp(minLife, maxLife, Math.random());
+      const angle = this.random() * Math.PI * 2;
+      const speed = lerp(minSpeed, maxSpeed, this.random());
+      const life = lerp(minLife, maxLife, this.random());
       p.x = x;
       p.y = y;
       p.vx = Math.cos(angle) * speed;
       p.vy = Math.sin(angle) * speed;
       p.life = life;
       p.maxLife = life;
-      p.size = lerp(minSize, maxSize, Math.random());
-      p.hue = (baseHue + (Math.random() - 0.5) * 24 + 360) % 360;
+      p.size = lerp(minSize, maxSize, this.random());
+      p.hue = (baseHue + (this.random() - 0.5) * 24 + 360) % 360;
       p.streak = streak;
     }
   }
@@ -676,19 +700,19 @@ export class NeonRenderer {
         s = this.shards[this.shardCursor % MAX_SHARDS]!;
         this.shardCursor++;
       }
-      const angle = Math.random() * Math.PI * 2;
-      const speed = lerp(90, 290, Math.random()) * scaleMult;
-      const life = lerp(0.3, 0.65, Math.random());
-      s.x = x + (Math.random() - 0.5) * 14;
-      s.y = y + (Math.random() - 0.5) * 14;
+      const angle = this.random() * Math.PI * 2;
+      const speed = lerp(90, 290, this.random()) * scaleMult;
+      const life = lerp(0.3, 0.65, this.random());
+      s.x = x + (this.random() - 0.5) * 14;
+      s.y = y + (this.random() - 0.5) * 14;
       s.vx = Math.cos(angle) * speed;
       s.vy = Math.sin(angle) * speed - 45;
-      s.rot = Math.random() * Math.PI * 2;
-      s.vrot = (Math.random() - 0.5) * 16;
-      s.size = lerp(3.4, 6.8, Math.random()) * scaleMult;
+      s.rot = this.random() * Math.PI * 2;
+      s.vrot = (this.random() - 0.5) * 16;
+      s.size = lerp(3.4, 6.8, this.random()) * scaleMult;
       s.life = life;
       s.maxLife = life;
-      s.hue = (baseHue + (Math.random() - 0.5) * 22 + 360) % 360;
+      s.hue = (baseHue + (this.random() - 0.5) * 22 + 360) % 360;
     }
   }
 
@@ -764,7 +788,7 @@ export class NeonRenderer {
     f.life = life;
     f.maxLife = life;
     f.hue = hue;
-    f.rot = Math.random() * Math.PI * 0.5;
+    f.rot = this.random() * Math.PI * 0.5;
   }
 
   private spawnLightFlash(
@@ -1065,11 +1089,11 @@ export class NeonRenderer {
       const h = tile.heightCells * CELL_SIZE - 4;
       const cx = x + w * 0.5;
       const cy = y + h * 0.5;
-      const scale = Math.max(0.75, 1 + tile.squash);
+      const kick = tile.squash * (this.denseSwarm ? 0.14 : 0.36);
 
       ctx.save();
       ctx.translate(cx, cy);
-      if (scale !== 1) ctx.scale(scale, scale);
+      if (kick) ctx.scale(1 + kick, 1 - kick * 0.68);
       drawTileArtwork(ctx, tile, w, h, this.time, snapshot.bossTurnsLeft, this.atlas);
       ctx.restore();
     }
@@ -1352,8 +1376,12 @@ export class NeonRenderer {
     const heroHue = Number.isFinite(snapshot.heroInkHue) ? snapshot.heroInkHue : this.currentHeroHue;
     const phantomHue = (heroHue + 165) % 360;
 
-    // 1. Glowing Comet-Trail Balls & Pre-baked Neon Orbs
+    // Avoid washing out the playfield when hundreds of paths overlap.
     const balls = engine.balls;
+    const denseSwarm = this.denseSwarm;
+    if (denseSwarm) ctx.globalCompositeOperation = 'source-over';
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
     for (let i = 0; i < balls.length; i++) {
       const ball = balls[i]!;
       if (!ball.active) continue;
@@ -1361,7 +1389,7 @@ export class NeonRenderer {
       let skinHue = heroHue;
       switch (snapshot.ballSkin) {
         case 'prism_rainbow':
-          skinHue = (this.time * 240 + ball.id * 28) % 360;
+          skinHue = (Math.floor(this.time * 24 + ball.id * 3) * 10) % 360;
           break;
         case 'cyber_gold':
           skinHue = 46;
@@ -1382,63 +1410,64 @@ export class NeonRenderer {
       const hue = ball.isOverdrive ? 45 : ball.isPhantom ? phantomHue : skinHue;
       const n = Math.min(ball.trailCount, ball.trailX.length, ball.trailY.length);
 
+      ctx.globalAlpha = ball.isPhantom ? 0.82 : 1;
       if (n >= 2) {
-        const d0 =
-          (ball.x - ball.trailX[0]!) * (ball.x - ball.trailX[0]!) +
-          (ball.y - ball.trailY[0]!) * (ball.y - ball.trailY[0]!);
-        const dLast =
-          (ball.x - ball.trailX[n - 1]!) * (ball.x - ball.trailX[n - 1]!) +
-          (ball.y - ball.trailY[n - 1]!) * (ball.y - ball.trailY[n - 1]!);
-        const forward = dLast < d0;
-        const mid = Math.floor(n * 0.5);
+        if (denseSwarm) {
+          // Trail index 0 is the newest point. Keep bends visible after a rebound.
+          const tailIdx = Math.min(this.packedSwarm ? 2 : 4, n - 1);
+          ctx.beginPath();
+          ctx.moveTo(ball.trailX[tailIdx]!, ball.trailY[tailIdx]!);
+          for (let k = tailIdx - 1; k >= 0; k--) ctx.lineTo(ball.trailX[k]!, ball.trailY[k]!);
+          ctx.strokeStyle = `hsla(${hue}, 100%, 66%, ${this.packedSwarm ? 0.24 : 0.44})`;
+          ctx.lineWidth = ball.radius * (this.packedSwarm ? 0.72 : 1.12);
+          ctx.stroke();
+        } else {
+          const mid = Math.floor(n * 0.5);
 
-        ctx.lineCap = 'round';
-        ctx.lineJoin = 'round';
+          ctx.beginPath();
+          for (let k = 0; k <= mid; k++) {
+            const idx = n - 1 - k;
+            const px = ball.trailX[idx]!;
+            const py = ball.trailY[idx]!;
+            if (k === 0) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.strokeStyle = `hsla(${hue}, 100%, 66%, ${ball.isPhantom ? 0.18 : 0.3})`;
+          ctx.lineWidth = ball.radius * 0.9;
+          ctx.stroke();
 
-        ctx.beginPath();
-        for (let k = 0; k <= mid; k++) {
-          const idx = forward ? k : n - 1 - k;
-          const px = ball.trailX[idx]!;
-          const py = ball.trailY[idx]!;
-          if (k === 0) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
+          ctx.beginPath();
+          for (let k = mid; k < n; k++) {
+            const idx = n - 1 - k;
+            const px = ball.trailX[idx]!;
+            const py = ball.trailY[idx]!;
+            if (k === mid) ctx.moveTo(px, py);
+            else ctx.lineTo(px, py);
+          }
+          ctx.lineTo(ball.x, ball.y);
+          ctx.strokeStyle = `hsla(${hue}, 100%, 74%, ${ball.isPhantom ? 0.42 : 0.6})`;
+          ctx.lineWidth = ball.radius * 1.55;
+          ctx.stroke();
+
+          ctx.strokeStyle = `rgba(255, 255, 255, ${ball.isPhantom ? 0.32 : 0.65})`;
+          ctx.lineWidth = Math.max(1.3, ball.radius * 0.48);
+          ctx.stroke();
         }
-        ctx.strokeStyle = `hsla(${hue}, 100%, 66%, ${ball.isPhantom ? 0.18 : 0.3})`;
-        ctx.lineWidth = ball.radius * 0.9;
-        ctx.stroke();
-
-        ctx.beginPath();
-        for (let k = mid; k < n; k++) {
-          const idx = forward ? k : n - 1 - k;
-          const px = ball.trailX[idx]!;
-          const py = ball.trailY[idx]!;
-          if (k === mid) ctx.moveTo(px, py);
-          else ctx.lineTo(px, py);
-        }
-        ctx.lineTo(ball.x, ball.y);
-        ctx.strokeStyle = `hsla(${hue}, 100%, 74%, ${ball.isPhantom ? 0.42 : 0.6})`;
-        ctx.lineWidth = ball.radius * 1.55;
-        ctx.stroke();
-
-        ctx.strokeStyle = `rgba(255, 255, 255, ${ball.isPhantom ? 0.32 : 0.65})`;
-        ctx.lineWidth = Math.max(1.3, ball.radius * 0.48);
-        ctx.stroke();
       }
 
       const orb = this.atlas.getOrbSprite(hue);
       if (orb) {
-        const size = ball.radius * (ball.isOverdrive ? 6.8 : 5.4);
-        ctx.globalAlpha = ball.isPhantom ? 0.82 : 1;
+        const size = ball.radius * (this.packedSwarm ? 4.2 : ball.isOverdrive ? 6.8 : 5.4);
         ctx.drawImage(orb, ball.x - size * 0.5, ball.y - size * 0.5, size, size);
       } else {
-        ctx.globalAlpha = ball.isPhantom ? 0.82 : 1;
         ctx.beginPath();
         ctx.arc(ball.x, ball.y, ball.radius, 0, Math.PI * 2);
         ctx.fillStyle = `hsl(${hue}, 100%, 78%)`;
         ctx.fill();
       }
     }
-    ctx.globalAlpha = 1;
+    ctx.globalCompositeOperation = 'lighter';
+    ctx.globalAlpha = this.packedSwarm ? 0.48 : denseSwarm ? 0.75 : 1;
 
     // 2. Triple-core plasma LaserBeams
     const lasers = engine.lasers;
@@ -1537,7 +1566,8 @@ export class NeonRenderer {
     }
 
     // 6. Velocity-stretched neon light needles & pre-baked glowing embers
-    for (let i = 0; i < this.particleCount; i++) {
+    const particleStride = denseSwarm && this.particleCount > 320 ? 2 : 1;
+    for (let i = 0; i < this.particleCount; i += particleStride) {
       const p = this.particles[i]!;
       const alpha = clamp(p.life / Math.max(0.001, p.maxLife), 0, 1);
 
@@ -1549,19 +1579,21 @@ export class NeonRenderer {
         const ty = p.y - p.vy * inv * tailLen;
 
         ctx.globalAlpha = alpha;
-        ctx.strokeStyle = `hsla(${p.hue}, 100%, 72%, 0.88)`;
+        ctx.strokeStyle = `hsla(${Math.round(p.hue)}, 100%, 74%, 0.9)`;
         ctx.lineWidth = Math.max(1.2, p.size * 0.65 * alpha);
         ctx.beginPath();
         ctx.moveTo(tx, ty);
         ctx.lineTo(p.x, p.y);
         ctx.stroke();
 
-        ctx.strokeStyle = '#ffffff';
-        ctx.lineWidth = Math.max(0.8, p.size * 0.28 * alpha);
-        ctx.beginPath();
-        ctx.moveTo(lerp(tx, p.x, 0.45), lerp(ty, p.y, 0.45));
-        ctx.lineTo(p.x, p.y);
-        ctx.stroke();
+        if (!denseSwarm) {
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = Math.max(0.8, p.size * 0.28 * alpha);
+          ctx.beginPath();
+          ctx.moveTo(lerp(tx, p.x, 0.45), lerp(ty, p.y, 0.45));
+          ctx.lineTo(p.x, p.y);
+          ctx.stroke();
+        }
         continue;
       }
 
@@ -1604,18 +1636,21 @@ export class NeonRenderer {
     const fever = clamp((snapshot.combo - 10) / 30, 0, 1);
     const railHue = snapshot.combo >= 30 ? 45 : isBoss ? 345 : this.currentHeroHue;
 
-    // Subtle cinematic edge vignette
-    const vig = ctx.createRadialGradient(
-      BOARD_WIDTH * 0.5,
-      BOARD_HEIGHT * 0.48,
-      BOARD_WIDTH * 0.36,
-      BOARD_WIDTH * 0.5,
-      BOARD_HEIGHT * 0.5,
-      BOARD_HEIGHT * 0.76,
-    );
-    vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
-    vig.addColorStop(1, 'rgba(4, 6, 16, 0.36)');
-    ctx.fillStyle = vig;
+    // Cached subtle cinematic edge vignette
+    if (!this.vignetteGrad) {
+      const vig = ctx.createRadialGradient(
+        BOARD_WIDTH * 0.5,
+        BOARD_HEIGHT * 0.48,
+        BOARD_WIDTH * 0.36,
+        BOARD_WIDTH * 0.5,
+        BOARD_HEIGHT * 0.5,
+        BOARD_HEIGHT * 0.76,
+      );
+      vig.addColorStop(0, 'rgba(0, 0, 0, 0)');
+      vig.addColorStop(1, 'rgba(4, 6, 16, 0.36)');
+      this.vignetteGrad = vig;
+    }
+    ctx.fillStyle = this.vignetteGrad;
     ctx.fillRect(0, 0, BOARD_WIDTH, BOARD_HEIGHT);
 
     // Electric plasma rails running up the metal skatepark edges
@@ -1647,10 +1682,15 @@ export class NeonRenderer {
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.lineJoin = 'round';
+    ctx.lineWidth = 3.2;
 
-    for (let i = 0; i < texts.length; i++) {
+    let drawn = 0;
+    let lastFontSize = -1;
+    const maxVisible = this.packedSwarm ? 12 : this.denseSwarm ? 24 : 36;
+    for (let i = 0; i < texts.length && drawn < maxVisible; i++) {
       const ft = texts[i]!;
       if (!ft.active) continue;
+      drawn++;
 
       const maxLife = Math.max(0.001, ft.maxLife);
       const t = 1 - clamp(ft.life / maxLife, 0, 1);
@@ -1658,12 +1698,16 @@ export class NeonRenderer {
       const alpha = ft.life < maxLife * 0.35 ? clamp(ft.life / (maxLife * 0.35), 0, 1) : 1;
       const fontSize = Math.round(13.5 * ft.scale * pop);
 
-      ctx.font = `900 ${fontSize}px system-ui, -apple-system, sans-serif`;
-      ctx.lineWidth = 3.4;
-      ctx.strokeStyle = `rgba(5, 7, 18, ${(0.92 * alpha).toFixed(3)})`;
-      ctx.strokeText(ft.text, ft.x, ft.y);
+      if (fontSize !== lastFontSize) {
+        ctx.font = `900 ${fontSize}px system-ui, -apple-system, sans-serif`;
+        lastFontSize = fontSize;
+      }
+      if (drawn <= 18) {
+        ctx.strokeStyle = `rgba(5, 7, 18, ${(0.92 * alpha).toFixed(2)})`;
+        ctx.strokeText(ft.text, ft.x, ft.y);
+      }
 
-      ctx.fillStyle = `hsla(${ft.hue}, 100%, 80%, ${alpha.toFixed(3)})`;
+      ctx.fillStyle = `hsla(${ft.hue}, 100%, 80%, ${alpha.toFixed(2)})`;
       ctx.fillText(ft.text, ft.x, ft.y);
     }
 

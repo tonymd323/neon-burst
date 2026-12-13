@@ -1,0 +1,21 @@
+<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="honey" cx=".38" cy=".28" r=".79">
+      <stop stop-color="#fffbd9"/><stop offset=".56" stop-color="#ffdc7a"/><stop offset="1" stop-color="#ed985e"/>
+    </radialGradient>
+  </defs>
+  <g stroke="#533346" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round">
+    <!-- Swept-back ears and a windblown scarf. -->
+    <path fill="#ffd477" d="M62 85C13 65 4 17 28 23Q47 25 90 64M128 64C107 38 118 11 133 21Q155 34 159 82"/>
+    <path fill="#ff9b8d" stroke="none" d="M69 76Q27 53 25 34Q45 42 77 69M137 63Q121 48 127 32Q143 43 148 68"/>
+    <path fill="#f47783" d="M52 150C16 142 35 128 8 120Q18 150 9 162Q23 179 58 173"/>
+    <path fill="url(#honey)" d="M29 143C32 88 65 54 114 54C166 54 193 94 193 145C193 172 161 188 111 188C61 188 28 176 29 143Z"/>
+    <path fill="#fff1d7" stroke="none" d="M44 153Q69 156 84 135Q115 113 144 137Q163 152 184 150C172 192 58 197 44 153"/>
+    <path fill="#ff7b8c" d="M36 156Q96 180 185 157Q190 177 170 181C127 195 63 194 40 175Q31 171 36 156Z"/>
+    <path fill="#fff9bb" stroke-width="3" d="M123 65L100 89H114L103 104L136 81H120L133 65Z"/>
+    <path fill="none" stroke-width="5" d="M68 105Q78 105 88 113M161 102L140 111M105 138Q112 145 119 137"/>
+  </g>
+  <g fill="#472842"><ellipse cx="80" cy="124" rx="10" ry="13"/><ellipse cx="148" cy="122" rx="10" ry="13"/></g>
+  <g fill="#fff"><circle cx="77" cy="119" r="4"/><circle cx="145" cy="117" r="4"/></g>
+  <g stroke="#ef788a" stroke-width="4" stroke-linecap="round"><path d="M52 134L63 131M57 141L68 138M166 131L177 128M164 138L175 135"/></g>
+</svg>

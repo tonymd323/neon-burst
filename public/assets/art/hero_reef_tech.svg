@@ -1,69 +1,117 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<svg viewBox="0 0 260 260" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <radialGradient id="bg3" cx="50%" cy="42%" r="65%">
-      <stop offset="0%" stop-color="#0b5c6e"/>
-      <stop offset="55%" stop-color="#0d2638"/>
-      <stop offset="100%" stop-color="#0a1020"/>
+    <radialGradient id="h3Bg" cx="48%" cy="38%" r="72%">
+      <stop offset="0%" stop-color="#f2fbff"/>
+      <stop offset="56%" stop-color="#d8f3ff"/>
+      <stop offset="100%" stop-color="#d8ddff"/>
     </radialGradient>
-    <linearGradient id="hair3" x1="0" y1="0" x2="0.4" y2="1">
-      <stop offset="0%" stop-color="#96fff7"/>
-      <stop offset="48%" stop-color="#00e8d4"/>
-      <stop offset="100%" stop-color="#008fa6"/>
+    <radialGradient id="h3Skin" cx="48%" cy="40%" r="60%">
+      <stop offset="0%" stop-color="#fffaf5"/>
+      <stop offset="72%" stop-color="#ffe8dc"/>
+      <stop offset="100%" stop-color="#f4c8be"/>
+    </radialGradient>
+    <linearGradient id="h3Hair" x1="0.1" y1="0" x2="0.88" y2="1">
+      <stop offset="0%" stop-color="#c9f7ff"/>
+      <stop offset="48%" stop-color="#7cd4f5"/>
+      <stop offset="100%" stop-color="#538fe0"/>
     </linearGradient>
-    <linearGradient id="skin3" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#ffebd8"/>
-      <stop offset="75%" stop-color="#ffd5b8"/>
-      <stop offset="100%" stop-color="#efb48e"/>
+    <linearGradient id="h3Iris" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#1e3c78"/>
+      <stop offset="46%" stop-color="#3b9be8"/>
+      <stop offset="82%" stop-color="#8cf5e6"/>
+      <stop offset="100%" stop-color="#fff5b8"/>
     </linearGradient>
+    <radialGradient id="h3Blush" cx="50%" cy="50%" r="50%">
+      <stop offset="0%" stop-color="#ff85a8" stop-opacity="0.54"/>
+      <stop offset="100%" stop-color="#ff85a8" stop-opacity="0"/>
+    </radialGradient>
   </defs>
-  <rect width="256" height="256" fill="url(#bg3)"/>
-  <circle cx="128" cy="116" r="96" fill="none" stroke="#00e8d4" stroke-width="3" stroke-dasharray="14 10" opacity="0.35"/>
-  <circle cx="48" cy="56" r="12" fill="#00e8d4" opacity="0.35"/>
-  <circle cx="212" cy="188" r="16" fill="#ffea28" opacity="0.28"/>
 
-  <!-- Cute twin-tail turquoise tentacle buns -->
-  <path d="M52 110 C20 120 18 172 48 190 C64 190 74 162 72 136 Z" fill="url(#hair3)" stroke="#110e1c" stroke-width="7" stroke-linejoin="round"/>
-  <path d="M204 110 C236 120 238 172 208 190 C192 190 182 162 184 136 Z" fill="url(#hair3)" stroke="#110e1c" stroke-width="7" stroke-linejoin="round"/>
+  <rect width="260" height="260" fill="url(#h3Bg)"/>
+  <circle cx="44" cy="60" r="24" fill="#ffffff" opacity="0.52"/>
+  <circle cx="218" cy="194" r="28" fill="#b8e6ff" opacity="0.4"/>
+  <path d="M40 120 Q42 113 44 120 Q51 122 44 124 Q42 131 40 124 Q33 122 40 120 Z" fill="#70d6ff"/>
+  <path d="M218 76 Q220 70 222 76 Q228 78 222 80 Q220 86 218 80 Q212 78 218 76 Z" fill="#ffd166"/>
 
-  <!-- High-collar cyber vest -->
-  <path d="M40 256 C46 206 78 184 128 184 C178 184 210 206 216 256 Z" fill="#f2f7ff" stroke="#110e1c" stroke-width="7"/>
-  <path d="M84 188 L128 226 L172 188 L160 256 L96 256 Z" fill="#17243b" stroke="#110e1c" stroke-width="5"/>
-  <circle cx="128" cy="236" r="10" fill="#00e8d4" stroke="#110e1c" stroke-width="4"/>
-  <rect x="112" y="168" width="32" height="28" rx="12" fill="#eab28e" stroke="#110e1c" stroke-width="6"/>
+  <g transform="rotate(4 130 146)">
+    <!-- Fluffy Sky-Cyan Twin Buns -->
+    <circle cx="72" cy="86" r="24" fill="#63bde8" stroke="#3c3259" stroke-width="2.6"/>
+    <circle cx="188" cy="86" r="24" fill="#52a4db" stroke="#3c3259" stroke-width="2.6"/>
+    <path d="M72 118 C54 148 54 188 70 212 C84 206 90 184 92 158 Z" fill="#63bde8" stroke="#3c3259" stroke-width="2.5" stroke-linejoin="round"/>
+    <path d="M188 118 C206 148 206 188 190 212 C176 206 170 184 168 158 Z" fill="#52a4db" stroke="#3c3259" stroke-width="2.5" stroke-linejoin="round"/>
 
-  <!-- Chunky futuristic headphones -->
-  <path d="M56 120 C56 38 200 38 200 120" fill="none" stroke="#ffea28" stroke-width="14" stroke-linecap="round"/>
-  <rect x="42" y="106" width="24" height="48" rx="11" fill="#ffea28" stroke="#110e1c" stroke-width="6.5"/>
-  <rect x="190" y="106" width="24" height="48" rx="11" fill="#ffea28" stroke="#110e1c" stroke-width="6.5"/>
-  <rect x="47" y="118" width="10" height="24" rx="5" fill="#00e8d4"/>
-  <rect x="199" y="118" width="10" height="24" rx="5" fill="#00e8d4"/>
+    <!-- Cozy Tech-Hoodie + Cyan Collar Trim -->
+    <path d="M68 264 C76 218 100 202 130 202 C160 202 184 218 192 264 Z" fill="#fffdf8" stroke="#3c3259" stroke-width="2.8" stroke-linejoin="round"/>
+    <path d="M98 202 L130 232 L162 202 C152 194 108 194 98 202 Z" fill="#7cd4f5" stroke="#3c3259" stroke-width="2.5" stroke-linejoin="round"/>
+    <circle cx="130" cy="232" r="7" fill="#ffe285" stroke="#3c3259" stroke-width="2.2"/>
+    <path d="M126 232 L134 232 M130 228 L130 236" stroke="#3c3259" stroke-width="1.8" stroke-linecap="round"/>
 
-  <!-- Face -->
-  <path d="M68 116 C68 70 92 54 128 54 C164 54 188 70 188 116 C188 158 164 182 128 182 C92 182 68 158 68 116 Z" fill="url(#skin3)" stroke="#110e1c" stroke-width="7"/>
-  <ellipse cx="86" cy="148" rx="11" ry="6" fill="#ff7aa8" opacity="0.52"/>
-  <ellipse cx="170" cy="148" rx="11" ry="6" fill="#ff7aa8" opacity="0.52"/>
+    <rect x="121" y="186" width="18" height="20" rx="8" fill="#f5c9be" stroke="#3c3259" stroke-width="2.4"/>
+    <ellipse cx="76" cy="144" rx="9" ry="11" fill="#ffe8dc" stroke="#3c3259" stroke-width="2.5"/>
+    <ellipse cx="184" cy="144" rx="9" ry="11" fill="#f5cfc4" stroke="#3c3259" stroke-width="2.5"/>
 
-  <!-- Big joyful starry anime eyes -->
-  <ellipse cx="100" cy="128" rx="15" ry="16.5" fill="#ffffff" stroke="#110e1c" stroke-width="5"/>
-  <ellipse cx="156" cy="128" rx="15" ry="16.5" fill="#ffffff" stroke="#110e1c" stroke-width="5"/>
-  <ellipse cx="102" cy="130" rx="9.5" ry="11.5" fill="#00b8d4"/>
-  <ellipse cx="154" cy="130" rx="9.5" ry="11.5" fill="#00b8d4"/>
-  <circle cx="102" cy="130" r="5.2" fill="#0d1424"/>
-  <circle cx="154" cy="130" r="5.2" fill="#0d1424"/>
-  <circle cx="98" cy="124" r="4.4" fill="#ffffff"/>
-  <circle cx="150" cy="124" r="4.4" fill="#ffffff"/>
-  <circle cx="106" cy="136" r="2.2" fill="#ffea28"/>
-  <circle cx="158" cy="136" r="2.2" fill="#ffea28"/>
+    <!-- Soft Chibi Face -->
+    <path d="M78 130 C78 86 100 72 130 72 C160 72 182 86 182 130 C182 158 172 177 156 186 C146 192 137 194 130 194 C123 194 114 192 104 186 C88 177 78 158 78 130 Z" fill="url(#h3Skin)" stroke="#3c3259" stroke-width="2.7" stroke-linejoin="round"/>
+    <ellipse cx="96" cy="162" rx="15" ry="8.5" fill="url(#h3Blush)"/>
+    <ellipse cx="164" cy="162" rx="15" ry="8.5" fill="url(#h3Blush)"/>
+    <g stroke="#e67396" stroke-width="1.35" stroke-linecap="round" opacity="0.54">
+      <line x1="90" y1="164" x2="94" y2="159"/><line x1="96" y1="165" x2="100" y2="160"/>
+      <line x1="160" y1="165" x2="164" y2="160"/><line x1="166" y1="164" x2="170" y2="159"/>
+    </g>
 
-  <!-- Cheerful open smile -->
-  <path d="M112 154 Q128 174 144 154 Z" fill="#ff4c7c" stroke="#110e1c" stroke-width="4.5" stroke-linejoin="round"/>
-  <path d="M116 155 L140 155 L137 160 L119 160 Z" fill="#ffffff"/>
+    <!-- Curious Bright Aqua-Sapphire Eyes -->
+    <g>
+      <ellipse cx="106" cy="146" rx="13.8" ry="15.5" fill="#fffdf9"/>
+      <ellipse cx="107" cy="148" rx="11.2" ry="13" fill="url(#h3Iris)"/>
+      <ellipse cx="107" cy="149" rx="4.5" ry="5.6" fill="#182b5c"/>
+      <path d="M99 155 Q107 161 115 155 Q107 158 99 155 Z" fill="#fff6bd"/>
+      <ellipse cx="101" cy="142" rx="3.9" ry="4.6" fill="#ffffff" transform="rotate(-15 101 142)"/>
+      <circle cx="113" cy="154" r="2.2" fill="#ffffff"/>
+      <path d="M89 142 C96 129 115 129 121 140 C114 134 97 134 92 145 Z" fill="#3c3259"/>
+    </g>
+    <g>
+      <ellipse cx="154" cy="146" rx="13.8" ry="15.5" fill="#fffdf9"/>
+      <ellipse cx="153" cy="148" rx="11.2" ry="13" fill="url(#h3Iris)"/>
+      <ellipse cx="153" cy="149" rx="4.5" ry="5.6" fill="#182b5c"/>
+      <path d="M145 155 Q153 161 161 155 Q153 158 145 155 Z" fill="#fff6bd"/>
+      <ellipse cx="147" cy="142" rx="3.9" ry="4.6" fill="#ffffff" transform="rotate(-15 147 142)"/>
+      <circle cx="159" cy="154" r="2.2" fill="#ffffff"/>
+      <path d="M171 142 C164 129 145 129 139 140 C146 134 163 134 168 145 Z" fill="#3c3259"/>
+    </g>
 
-  <!-- Sculpted turquoise bangs -->
-  <path d="M58 114 C52 60 84 26 128 26 C172 26 204 60 198 114 C186 92 170 84 154 96 C142 82 114 82 102 96 C86 84 70 92 58 114 Z" fill="url(#hair3)" stroke="#110e1c" stroke-width="7" stroke-linejoin="round"/>
-  <path d="M88 46 Q128 32 168 46" fill="none" stroke="#ffffff" stroke-width="6.5" stroke-linecap="round" opacity="0.72"/>
+    <!-- Sweet Cat-Smile -->
+    <path d="M122 169 Q126 174 130 169 Q134 174 138 169" fill="none" stroke="#3c3259" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
 
-  <!-- Sleek glowing cyber visor perched cleanly on bangs -->
-  <path d="M74 60 Q128 48 182 60 L176 78 Q128 69 80 78 Z" fill="#00f0ff" fill-opacity="0.82" stroke="#110e1c" stroke-width="5.5" stroke-linejoin="round"/>
-  <path d="M90 62 L112 59 L102 72 L84 72 Z" fill="#ffffff" opacity="0.68"/>
+    <!-- Layered Sky-Cyan Front Hair -->
+    <path d="M68 132 C66 76 94 52 130 52 C166 52 194 76 192 132 C190 156 182 182 170 194 C176 170 178 144 174 118 C166 134 156 138 146 120 C138 136 126 138 116 120 C108 136 96 136 88 120 C84 146 86 170 92 194 C78 182 70 156 68 132 Z" fill="url(#h3Hair)" stroke="#3c3259" stroke-width="2.7" stroke-linejoin="round"/>
+    <path d="M96 86 Q116 76 134 83 Q116 83 98 90 Z" fill="#f5ffff" opacity="0.78"/>
+    <path d="M142 82 Q158 78 172 88 Q156 86 144 87 Z" fill="#f5ffff" opacity="0.72"/>
+    <path d="M84 92Q73 108 82 148M108 91Q102 111 111 120M167 89Q176 98 177 114" fill="none" stroke="#388fc2" opacity=".46" stroke-width="2.4" stroke-linecap="round"/>
+    <path d="M83 100l14-6m-12 12 14-6" stroke="#fff7ab" fill="none" stroke-width="3.2" stroke-linecap="round"/>
+
+    <!-- Cat-Ear Pastel Tech Headset + Goggles Band -->
+    <path d="M74 96 C80 42 180 42 186 96" fill="none" stroke="#5b4d8a" stroke-width="7.5" stroke-linecap="round"/>
+    <path d="M74 96 C80 42 180 42 186 96" fill="none" stroke="#9be8ff" stroke-width="2.4" stroke-linecap="round"/>
+    <polygon points="84,64 76,34 106,50" fill="#5b4d8a" stroke="#3c3259" stroke-width="2.4" stroke-linejoin="round"/>
+    <polygon points="86,58 82,42 98,52" fill="#8ceeff"/>
+    <polygon points="176,64 184,34 154,50" fill="#5b4d8a" stroke="#3c3259" stroke-width="2.4" stroke-linejoin="round"/>
+    <polygon points="174,58 178,42 162,52" fill="#8ceeff"/>
+    <g fill="#7565ac" stroke="#3c3259" stroke-width="2.5">
+      <rect x="57" y="106" width="17" height="36" rx="8.5" transform="rotate(5 65 124)"/>
+      <rect x="186" y="106" width="17" height="36" rx="8.5" transform="rotate(-5 194 124)"/>
+    </g>
+    <path d="M63 116v16m134-16v16" fill="none" stroke="#a5f7ff" stroke-width="4" stroke-linecap="round"/>
+  </g>
+
+  <g stroke="#3c3259" stroke-width="2.5" stroke-linejoin="round">
+    <path d="M163 223Q173 211 193 214Q211 247 190 267L154 265Q153 244 163 223Z" fill="#f6faff"/>
+    <path d="M164 211Q180 209 196 220L193 234Q179 224 158 225Z" fill="#7cd4f5"/>
+    <path d="M169 238Q174 237 184 242" fill="none" stroke="#bbcbe6" stroke-linecap="round"/>
+  </g>
+  <g transform="translate(186, 184) rotate(16)">
+    <rect x="-2" y="-12" width="10" height="44" rx="5" fill="#d4ebff" stroke="#3c3259" stroke-width="2.4"/>
+    <path d="M-5 -28-4 -19 3 -15 10 -20 10 -29C24 -20 13 -6 3 -6C-13 -6-15 -21-5 -28Z" fill="#ffe285" stroke="#3c3259" stroke-width="2.4" stroke-linejoin="round"/>
+    <path d="M-10 17C-10 8-2 7 2 11Q11 6 15 17C20 29 8 37-5 31Q-13 28-10 17Z" fill="#ffe8dc" stroke="#3c3259" stroke-width="2.4"/>
+    <path d="M12 18Q4 14 1 19Q-1 24 8 23M-4 12-5 17" fill="none" stroke="#aa6d78" stroke-width="1.8" stroke-linecap="round"/>
+  </g>
 </svg>

@@ -8,6 +8,10 @@ import {
   BossEventDef,
   BossEventId,
   CELL_SIZE,
+  GRID_COLS,
+  GRID_OFFSET_X,
+  GRID_OFFSET_Y,
+  GRID_ROWS,
   CapsuleReward,
   CubePowerId,
   DefeatReason,
@@ -205,7 +209,10 @@ export class GameEngine {
   private splitterClonesThisTurn = new Map<number, number>();
   private prismClonesThisTurn = 0;
   private blackHoleSwallowedThisTurn = 0;
-  private tileScratch: Tile[] = [];
+  private readonly spatialGrid: Array<Tile | null> = new Array<Tile | null>(GRID_COLS * GRID_ROWS).fill(null);
+  private frameBonuses: MetaBonuses | null = null;
+  private activePerkStats: ReturnType<typeof computePerkStats> | null = null;
+  private hitTextsThisFrame = 0;
   private suppressingOverdriveCharge = false;
   private meta: MetaState = loadMetaState();
   private lastRunCoinsEarned = 0;
@@ -961,6 +968,8 @@ export class GameEngine {
     }
 
     const stats = computePerkStats(this.perks);
+    this.hitTextsThisFrame = 0;
+    const metaBonuses = this.getMetaBonuses();
     const effectiveDt = dt * (this.fastForward ? 2.5 : 1);
     this.firingElapsed += effectiveDt;
 
@@ -970,27 +979,45 @@ export class GameEngine {
       this.launchQueueIndex < this.launchQueue.length &&
       this.spawnAccumulator >= LAUNCH_INTERVAL_SEC
     ) {
-      this.spawnAccumulator -= LAUNCH_INTERVAL_SEC;
       const spec = this.launchQueue[this.launchQueueIndex]!;
+      if (!this.spawnBallFromQueue(spec, frameSpawnOffset)) {
+        // A burst of clones can fill the pool. Keep the next real shot queued
+        // and resume at the usual cadence as soon as a slot becomes available.
+        this.spawnAccumulator = LAUNCH_INTERVAL_SEC;
+        break;
+      }
+      this.spawnAccumulator -= LAUNCH_INTERVAL_SEC;
       this.launchQueueIndex++;
-      this.spawnBallFromQueue(spec, frameSpawnOffset);
       frameSpawnOffset += 0.008;
     }
 
     const maxTravel = effectiveDt * BASE_BALL_SPEED * Math.max(1.45, stats.speedMultiplier * 1.25);
+    // Keep the same integration distance and hit timing at both playback speeds.
     const substeps = Math.max(4, Math.ceil(maxTravel / 8));
     const subDt = effectiveDt / substeps;
 
-    for (let step = 0; step < substeps; step++) {
-      this.stepPhysics(subDt, stats);
+    // During a volley positions are fixed. Dead tiles have hp 0, so chain
+    // explosions can invalidate any number of entries without a full rescan.
+    this.rebuildSpatialGrid();
+    this.activePerkStats = stats;
+    this.frameBonuses = metaBonuses;
+    try {
+      for (let step = 0; step < substeps; step++) {
+        this.stepPhysics(subDt, stats, metaBonuses);
+      }
+    } finally {
+      this.activePerkStats = null;
+      this.frameBonuses = null;
     }
 
-    for (const ball of this.ballPool.items) {
+    let activeBalls = 0;
+    for (let i = 0; i < this.ballPool.items.length; i++) {
+      const ball = this.ballPool.items[i]!;
       if (!ball.active) continue;
+      activeBalls++;
       this.recordTrail(ball);
     }
 
-    const activeBalls = this.ballPool.countActive((b) => b.active);
     const pendingBalls = this.launchQueue.length - this.launchQueueIndex;
     if (activeBalls === 0 && pendingBalls === 0) {
       this.finishTurn();
@@ -1031,6 +1058,8 @@ export class GameEngine {
     }
 
     const stats = computePerkStats(this.perks);
+    this.activePerkStats = stats;
+    this.hitTextsThisFrame = 0;
     const metaBonuses = this.getMetaBonuses();
     this.overdriveCharge = 0;
 
@@ -1073,6 +1102,7 @@ export class GameEngine {
       }
     } finally {
       this.suppressingOverdriveCharge = false;
+      this.activePerkStats = null;
     }
 
     const label = isThunderUlt
@@ -1170,7 +1200,6 @@ export class GameEngine {
 
   getSnapshot(): GameSnapshot {
     const stage = getStageInfo(this.wave);
-    const metaBonuses = this.getMetaBonuses();
     const activeModeBest =
       this.mode === 'roguelite' ? this.bestRogueliteScore : this.bestZenScore;
 
@@ -1221,7 +1250,7 @@ export class GameEngine {
       runDurationSec: Math.round(this.runDurationSec),
       topPerksSummary: summarizeTopPerks(this.perks, 3),
       heroId: this.meta.selectedHero,
-      heroInkHue: metaBonuses.heroHue,
+      heroInkHue: HERO_DEFS[this.meta.selectedHero].inkHue,
       ballSkin: this.meta.selectedBallSkin,
       inkCoins: this.meta.inkCoins,
       lastRunCoinsEarned: this.lastRunCoinsEarned,
@@ -1238,6 +1267,15 @@ export class GameEngine {
     hue: number,
     width = 8,
   ): void {
+    // Combo lasers can hit the same column several times per frame. Damage is
+    // already resolved, so refresh that beam without stacking identical glows.
+    for (const beam of this.laserPool.items) {
+      if (beam.active && beam.x1 === x1 && beam.x2 === x2 && beam.y1 === y1 && beam.y2 === y2 && beam.hue === hue) {
+        beam.life = beam.maxLife;
+        beam.width = width;
+        return;
+      }
+    }
     this.laserPool.acquire(
       (l) => l.active,
       (l) => {
@@ -1254,8 +1292,8 @@ export class GameEngine {
     );
   }
 
-  private spawnBallFromQueue(spec: QueuedLaunchBall, leadSeconds: number): void {
-    this.ballPool.acquire(
+  private spawnBallFromQueue(spec: QueuedLaunchBall, leadSeconds: number): boolean {
+    return this.ballPool.acquire(
       (b) => b.active,
       (b) => {
         const vx = Math.cos(spec.angle) * spec.speed;
@@ -1279,7 +1317,7 @@ export class GameEngine {
         b.horizontalBounces = 0;
         b.lastSplitterId = 0;
       },
-    );
+    ) !== null;
   }
 
   private spawnPhantomBall(
@@ -1360,11 +1398,32 @@ export class GameEngine {
     ball.trailCount = nextCount;
   }
 
+  private rebuildSpatialGrid(): void {
+    const grid = this.spatialGrid;
+    grid.fill(null);
+    const tiles = this.board.tiles;
+    for (let i = 0; i < tiles.length; i++) {
+      const t = tiles[i]!;
+      if (isSolidTile(t.kind) && t.hp <= 0) continue;
+      const rEnd = Math.min(GRID_ROWS, t.row + t.heightCells);
+      const cEnd = Math.min(GRID_COLS, t.col + t.widthCells);
+      for (let r = Math.max(0, t.row); r < rEnd; r++) {
+        const rowOff = r * GRID_COLS;
+        for (let c = Math.max(0, t.col); c < cEnd; c++) {
+          grid[rowOff + c] = t;
+        }
+      }
+    }
+  }
+
   private stepPhysics(
     subDt: number,
     stats: ReturnType<typeof computePerkStats>,
+    metaBonuses: MetaBonuses,
   ): void {
-    for (const ball of this.ballPool.items) {
+    const items = this.ballPool.items;
+    for (let bi = 0; bi < items.length; bi++) {
+      const ball = items[bi]!;
       if (!ball.active) continue;
 
       ball.x += ball.vx * subDt;
@@ -1416,218 +1475,190 @@ export class GameEngine {
         }
       }
 
-      this.resolveBallTileCollisions(ball, stats);
+      this.resolveBallTileCollisions(ball, stats, metaBonuses);
     }
   }
 
   private resolveBallTileCollisions(
     ball: Ball,
     stats: ReturnType<typeof computePerkStats>,
+    metaBonuses: MetaBonuses,
   ): void {
-    this.tileScratch.length = 0;
-    for (let i = 0; i < this.board.tiles.length; i++) {
-      this.tileScratch.push(this.board.tiles[i]!);
+
+    const r = ball.radius;
+    const minCol = Math.max(0, Math.floor((ball.x - r - GRID_OFFSET_X) / CELL_SIZE));
+    const maxCol = Math.min(GRID_COLS - 1, Math.floor((ball.x + r - GRID_OFFSET_X) / CELL_SIZE));
+    const minRow = Math.max(0, Math.floor((ball.y - r - GRID_OFFSET_Y) / CELL_SIZE));
+    const maxRow = Math.min(GRID_ROWS - 1, Math.floor((ball.y + r - GRID_OFFSET_Y) / CELL_SIZE));
+
+    if (minCol > maxCol || minRow > maxRow) {
+      return;
     }
 
     let bestReflectTile: Tile | null = null;
     let bestReflectHit: CollisionHit | null = null;
 
-    for (let i = 0; i < this.tileScratch.length; i++) {
-      const tile = this.tileScratch[i]!;
-      if (!this.board.tiles.includes(tile)) continue;
+    const grid = this.spatialGrid;
+    for (let row = minRow; row <= maxRow; row++) {
+      const rowOff = row * GRID_COLS;
+      for (let col = minCol; col <= maxCol; col++) {
+        const tile = grid[rowOff + col];
+        if (!tile) continue;
+        // Only visit the top-left cell of the intersection with a multi-cell boss.
+        if ((col > minCol && col > tile.col) || (row > minRow && row > tile.row)) continue;
 
-      if (isSolidTile(tile.kind)) {
-        if (tile.hp <= 0) continue;
-        const rect = tileRect(tile);
-        const hit =
-          tile.kind === 'tri_tl' ||
-          tile.kind === 'tri_tr' ||
-          tile.kind === 'tri_bl' ||
-          tile.kind === 'tri_br'
-            ? collideCircleTriangle(
-                ball.x,
-                ball.y,
-                ball.radius,
-                rect.x,
-                rect.y,
-                rect.w,
-                tile.kind,
-              )
-            : collideCircleAABB(
-                ball.x,
-                ball.y,
-                ball.radius,
-                rect.x,
-                rect.y,
-                rect.w,
-                rect.h,
-              );
+        let hit: CollisionHit | undefined;
+        if (isSolidTile(tile.kind)) {
+          if (tile.hp <= 0) continue;
+          const rx = GRID_OFFSET_X + tile.col * CELL_SIZE + 2;
+          const ry = GRID_OFFSET_Y + tile.row * CELL_SIZE + 2;
+          const rw = tile.widthCells * CELL_SIZE - 4;
+          const rh = tile.heightCells * CELL_SIZE - 4;
+          hit =
+            tile.kind === 'tri_tl' ||
+            tile.kind === 'tri_tr' ||
+            tile.kind === 'tri_bl' ||
+            tile.kind === 'tri_br'
+              ? collideCircleTriangle(ball.x, ball.y, r, rx, ry, rw, tile.kind)
+              : collideCircleAABB(ball.x, ball.y, r, rx, ry, rw, rh);
 
-        if (
-          hit.collided &&
-          (bestReflectHit === null || hit.penetration > bestReflectHit.penetration)
-        ) {
-          bestReflectHit = hit;
-          bestReflectTile = tile;
+        } else if (tile.kind === 'bumper') {
+          hit = collideCircleCircle(ball.x, ball.y, r,
+            GRID_OFFSET_X + (tile.col + 0.5) * CELL_SIZE,
+            GRID_OFFSET_Y + (tile.row + 0.5) * CELL_SIZE, CELL_SIZE * 0.34);
         }
-        continue;
-      }
-
-      const center = tileCenter(tile);
-      if (tile.kind === 'bumper') {
-        const hit = collideCircleCircle(
-          ball.x,
-          ball.y,
-          ball.radius,
-          center.x,
-          center.y,
-          CELL_SIZE * 0.34,
-        );
-        if (
-          hit.collided &&
-          (bestReflectHit === null || hit.penetration > bestReflectHit.penetration)
-        ) {
-          bestReflectHit = hit;
-          bestReflectTile = tile;
-        }
-        continue;
-      }
-
-      if (tile.kind === 'black_hole') {
-        const holeHit = collideCircleCircle(
-          ball.x,
-          ball.y,
-          ball.radius,
-          center.x,
-          center.y,
-          CELL_SIZE * 0.28,
-        );
-        if (!holeHit.collided) continue;
-
-        const maxPrimarySwallows = Math.max(1, Math.floor(this.totalBalls * 0.3));
-        if (ball.isPhantom || this.blackHoleSwallowedThisTurn < maxPrimarySwallows) {
-          if (!ball.isPhantom) {
-            this.blackHoleSwallowedThisTurn += 1;
+        if (hit) {
+          // At an exact seam, preserve the old insertion-order tie break.
+          if (
+            hit.collided &&
+            (bestReflectHit === null || hit.penetration > bestReflectHit.penetration ||
+              (hit.penetration === bestReflectHit.penetration && tile.id < bestReflectTile!.id))
+          ) {
+            bestReflectHit = hit;
+            bestReflectTile = tile;
           }
-          ball.active = false;
-          tile.hitFlash = 0.85;
-          tile.squash = 0.22;
-          this.emit({
-            type: 'black_hole_swallow',
-            x: center.x,
-            y: center.y,
-          });
-          return;
+          continue;
         }
-        continue;
-      }
 
-      const gizmoHit = collideCircleCircle(
-        ball.x,
-        ball.y,
-        ball.radius,
-        center.x,
-        center.y,
-        CELL_SIZE * 0.35,
-      );
-      if (!gizmoHit.collided) continue;
+        const cx = GRID_OFFSET_X + (tile.col + tile.widthCells * 0.5) * CELL_SIZE;
+        const cy = GRID_OFFSET_Y + (tile.row + tile.heightCells * 0.5) * CELL_SIZE;
+        if (tile.kind === 'black_hole') {
+          const holeHit = collideCircleCircle(ball.x, ball.y, r, cx, cy, CELL_SIZE * 0.28);
+          if (!holeHit.collided) continue;
 
-      if (tile.kind === 'add_ball') {
-        if (!tile.triggeredThisTurn) {
-          tile.triggeredThisTurn = true;
-          this.totalBalls += tile.value;
-          const idx = this.board.tiles.indexOf(tile);
-          if (idx >= 0) {
-            this.board.tiles.splice(idx, 1);
-          }
-
-          const bonusAngle = clampLaunchAngle(
-            -Math.PI / 2 + (Math.random() - 0.5) * 0.6,
-          );
-          this.spawnPhantomBall(
-            center.x,
-            center.y,
-            Math.cos(bonusAngle) * BASE_BALL_SPEED,
-            Math.sin(bonusAngle) * BASE_BALL_SPEED,
-            ball.damage,
-            135,
-          );
-
-          this.spawnFloatingText(
-            center.x,
-            center.y,
-            `+${tile.value}`,
-            135,
-            1.2,
-          );
-          this.emit({
-            type: 'pickup_ball',
-            x: center.x,
-            y: center.y,
-            amount: tile.value,
-          });
-        }
-      } else if (tile.kind === 'splitter') {
-        if (ball.lastSplitterId !== tile.id) {
-          ball.lastSplitterId = tile.id;
-          tile.triggeredThisTurn = true;
-          tile.hitFlash = 1;
-          tile.squash = 0.25;
-
-          const count = this.splitterClonesThisTurn.get(tile.id) ?? 0;
-          if (count < MAX_SPLITTER_CLONES_PER_TURN) {
-            this.splitterClonesThisTurn.set(tile.id, count + 1);
-            const sign = count % 2 === 0 ? -1 : 1;
-            const speed = Math.hypot(ball.vx, ball.vy) || BASE_BALL_SPEED;
-            const baseAng = Math.atan2(ball.vy, ball.vx);
-            const splitAng = baseAng + sign * DEG_24_RAD;
-            const phantomDmg = stats.hasPhantomSwarm
-              ? ball.damage
-              : Math.max(1, Math.floor(ball.damage * 0.75));
-            this.spawnPhantomBall(
-              center.x,
-              center.y,
-              Math.cos(splitAng) * speed,
-              Math.sin(splitAng) * speed,
-              phantomDmg,
-              185,
-              tile.id,
-            );
+          const maxPrimarySwallows = Math.max(1, Math.floor(this.totalBalls * 0.3));
+          if (ball.isPhantom || this.blackHoleSwallowedThisTurn < maxPrimarySwallows) {
+            if (!ball.isPhantom) {
+              this.blackHoleSwallowedThisTurn += 1;
+            }
+            ball.active = false;
+            tile.hitFlash = 0.85;
+            tile.squash = 0.22;
             this.emit({
-              type: 'splitter_trigger',
-              x: center.x,
-              y: center.y,
+              type: 'black_hole_swallow',
+              x: cx,
+              y: cy,
+            });
+            return;
+          }
+          continue;
+        }
+
+        const gizmoHit = collideCircleCircle(ball.x, ball.y, r, cx, cy, CELL_SIZE * 0.35);
+        if (!gizmoHit.collided) continue;
+
+        if (tile.kind === 'add_ball') {
+          if (!tile.triggeredThisTurn) {
+            tile.triggeredThisTurn = true;
+            this.totalBalls += tile.value;
+            const idx = this.board.tiles.indexOf(tile);
+            if (idx >= 0) {
+              this.board.tiles.splice(idx, 1);
+            }
+            grid[rowOff + col] = null;
+
+            const bonusAngle = clampLaunchAngle(
+              -Math.PI / 2 + (Math.random() - 0.5) * 0.6,
+            );
+            this.spawnPhantomBall(
+              cx,
+              cy,
+              Math.cos(bonusAngle) * BASE_BALL_SPEED,
+              Math.sin(bonusAngle) * BASE_BALL_SPEED,
+              ball.damage,
+              135,
+            );
+
+            this.spawnFloatingText(cx, cy, `+${tile.value}`, 135, 1.2);
+            this.emit({
+              type: 'pickup_ball',
+              x: cx,
+              y: cy,
+              amount: tile.value,
             });
           }
-        }
-      } else if (
-        tile.kind === 'laser_h' ||
-        tile.kind === 'laser_v' ||
-        tile.kind === 'laser_cross'
-      ) {
-        if (tile.hitFlash <= 0.4) {
-          tile.hitFlash = 1;
-          tile.squash = 0.25;
-          tile.triggeredThisTurn = true;
-          const laserDamage = Math.max(
-            1,
-            Math.round(ball.damage * (0.65 + this.wave * 0.06)),
-          );
-          const beams = this.board.fireLaser(
-            tile,
-            laserDamage,
-            this.handleBoardEvent,
-            {
-              empMult: stats.empBonusMult,
-              bossDamageBonus: stats.bossDamageBonus,
-              corrosionBonus: stats.corrosionBonusPerStack,
-              applyCryo: stats.hasCryoLock,
-              burnStacks: stats.burnStacksPerHit,
-              tacticalBreacher: stats.hasTacticalBreacher,
-            },
-          );
-          for (const beam of beams) {
-            this.spawnVisualLaser(beam.x1, beam.y1, beam.x2, beam.y2, beam.hue);
+        } else if (tile.kind === 'splitter') {
+          if (ball.lastSplitterId !== tile.id) {
+            ball.lastSplitterId = tile.id;
+            tile.triggeredThisTurn = true;
+            tile.hitFlash = 1;
+            tile.squash = 0.25;
+
+            const count = this.splitterClonesThisTurn.get(tile.id) ?? 0;
+            if (count < MAX_SPLITTER_CLONES_PER_TURN) {
+              this.splitterClonesThisTurn.set(tile.id, count + 1);
+              const sign = count % 2 === 0 ? -1 : 1;
+              const speed = Math.hypot(ball.vx, ball.vy) || BASE_BALL_SPEED;
+              const baseAng = Math.atan2(ball.vy, ball.vx);
+              const splitAng = baseAng + sign * DEG_24_RAD;
+              const phantomDmg = stats.hasPhantomSwarm
+                ? ball.damage
+                : Math.max(1, Math.floor(ball.damage * 0.75));
+              this.spawnPhantomBall(
+                cx,
+                cy,
+                Math.cos(splitAng) * speed,
+                Math.sin(splitAng) * speed,
+                phantomDmg,
+                185,
+                tile.id,
+              );
+              this.emit({
+                type: 'splitter_trigger',
+                x: cx,
+                y: cy,
+              });
+            }
+          }
+        } else if (
+          tile.kind === 'laser_h' ||
+          tile.kind === 'laser_v' ||
+          tile.kind === 'laser_cross'
+        ) {
+          if (tile.hitFlash <= 0.4) {
+            tile.hitFlash = 1;
+            tile.squash = 0.25;
+            tile.triggeredThisTurn = true;
+            const laserDamage = Math.max(
+              1,
+              Math.round(ball.damage * (0.65 + this.wave * 0.06)),
+            );
+            const beams = this.board.fireLaser(
+              tile,
+              laserDamage,
+              this.handleBoardEvent,
+              {
+                empMult: stats.empBonusMult,
+                bossDamageBonus: stats.bossDamageBonus,
+                corrosionBonus: stats.corrosionBonusPerStack,
+                applyCryo: stats.hasCryoLock,
+                burnStacks: stats.burnStacksPerHit,
+                tacticalBreacher: stats.hasTacticalBreacher,
+              },
+            );
+            for (const beam of beams) {
+              this.spawnVisualLaser(beam.x1, beam.y1, beam.x2, beam.y2, beam.hue);
+            }
           }
         }
       }
@@ -1636,7 +1667,7 @@ export class GameEngine {
     if (
       bestReflectTile &&
       bestReflectHit &&
-      this.board.tiles.includes(bestReflectTile)
+      (!isSolidTile(bestReflectTile.kind) || bestReflectTile.hp > 0)
     ) {
       if (bestReflectTile.kind === 'bumper') {
         this.handleBumperHit(
@@ -1652,6 +1683,7 @@ export class GameEngine {
           bestReflectTile,
           bestReflectHit,
           stats,
+          metaBonuses,
         );
       }
     }
@@ -1662,6 +1694,7 @@ export class GameEngine {
     tile: Tile,
     hit: CollisionHit,
     stats: ReturnType<typeof computePerkStats>,
+    metaBonuses: MetaBonuses,
   ): void {
     ball.lastSplitterId = 0;
     this.combo += 1;
@@ -1695,7 +1728,6 @@ export class GameEngine {
       }
     }
 
-    const metaBonuses = this.getMetaBonuses();
     if (metaBonuses.comboChargePulse && this.combo % 10 === 0) {
       this.chargeOverdrive(2.5, stats);
     }
@@ -1848,7 +1880,7 @@ export class GameEngine {
     tile.squash = 0.3;
     tile.triggeredThisTurn = true;
 
-    const nearest = this.findNearestSolidTile(center.x, center.y, new Set([tile.id]));
+    const nearest = this.findNearestSolidTile(center.x, center.y);
     if (nearest) {
       const targetCenter = tileCenter(nearest);
       this.combo += 1;
@@ -1914,7 +1946,7 @@ export class GameEngine {
     const maxTargets = Math.min(adjacent.length, stats.shrapnelCount);
     for (let i = 0; i < maxTargets; i++) {
       const target = adjacent[i]!;
-      if (target.hp > 0 && this.board.tiles.includes(target)) {
+      if (target.hp > 0) {
         this.board.damageTile(target, splashDamage, this.handleBoardEvent, false, {
           combo: this.combo,
           empMult: stats.empBonusMult,
@@ -1929,18 +1961,17 @@ export class GameEngine {
   private findNearestSolidTile(
     x: number,
     y: number,
-    excludeIds: Set<number>,
+    excludeIds?: Set<number>,
   ): Tile | null {
     let best: Tile | null = null;
     let bestDistSq = Infinity;
 
     for (const tile of this.board.tiles) {
-      if (excludeIds.has(tile.id) || !isSolidTile(tile.kind) || tile.hp <= 0) {
+      if (excludeIds?.has(tile.id) || !isSolidTile(tile.kind) || tile.hp <= 0) {
         continue;
       }
-      const center = tileCenter(tile);
-      const dx = center.x - x;
-      const dy = center.y - y;
+      const dx = GRID_OFFSET_X + (tile.col + tile.widthCells * 0.5) * CELL_SIZE - x;
+      const dy = GRID_OFFSET_Y + (tile.row + tile.heightCells * 0.5) * CELL_SIZE - y;
       const distSq = dx * dx + dy * dy;
       if (distSq < bestDistSq) {
         bestDistSq = distSq;
@@ -1984,10 +2015,10 @@ export class GameEngine {
     baseAmount: number,
     stats?: ReturnType<typeof computePerkStats>,
   ): void {
-    if (this.suppressingOverdriveCharge || baseAmount <= 0) {
+    if (this.suppressingOverdriveCharge || this.overdriveCharge >= 100 || baseAmount <= 0) {
       return;
     }
-    const metaBonuses = this.getMetaBonuses();
+    const metaBonuses = this.frameBonuses ?? this.getMetaBonuses();
     const gainMult = stats ? stats.overdriveGainMult : 1;
     this.overdriveCharge = Math.min(
       100,
@@ -2232,12 +2263,17 @@ export class GameEngine {
   }
 
   private handleBoardEvent = (ev: GameEvent): void => {
-    const stats = computePerkStats(this.perks);
+    const stats = this.activePerkStats ?? computePerkStats(this.perks);
 
     if (ev.type === 'brick_hit') {
       this.addScore(ev.damage);
       this.chargeOverdrive(1.45, stats);
-      if (ev.crit || ev.damage >= 2 || this.combo % 3 === 1) {
+      const maxHitTexts = this.fastForward ? 4 : 8;
+      if (
+        (ev.crit && this.hitTextsThisFrame < maxHitTexts + 4) ||
+        (this.hitTextsThisFrame < maxHitTexts && (ev.damage >= 2 || this.combo % 3 === 1))
+      ) {
+        this.hitTextsThisFrame += 1;
         const label = ev.crit ? `⚡-${ev.damage}` : `-${ev.damage}`;
         this.spawnFloatingText(
           ev.x,
@@ -2266,6 +2302,8 @@ export class GameEngine {
       this.addScore(ev.damage);
       this.spawnFloatingText(ev.x, ev.y - 8, `🔥-${ev.damage}`, 24, 1.0);
     } else if (ev.type === 'boss_phase') {
+      // A sovereign may add a gravity well in the middle of this physics step.
+      this.rebuildSpatialGrid();
       this.spawnFloatingText(ev.x, ev.y - 26, `⚠️ ${ev.name} 狂化!`, 350, 1.35);
     } else if (ev.type === 'bomb_explode') {
       this.chargeOverdrive(5, stats);

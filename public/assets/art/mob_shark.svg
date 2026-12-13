@@ -1,30 +1,33 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <linearGradient id="sharkBody" x1="0" y1="0" x2="1" y2="1">
-      <stop offset="0%" stop-color="#69f0ff"/>
-      <stop offset="55%" stop-color="#00b4e6"/>
-      <stop offset="100%" stop-color="#0066a8"/>
-    </linearGradient>
+    <radialGradient id="msBody" cx="44%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#e3f8ff"/>
+      <stop offset="56%" stop-color="#8cd8fa"/>
+      <stop offset="100%" stop-color="#609ee8"/>
+    </radialGradient>
   </defs>
-  <!-- Top-left right triangle shark body -->
-  <path d="M26 26 L230 26 Q238 26 232 34 L34 232 Q26 238 26 230 Z" fill="url(#sharkBody)" stroke="#120d1d" stroke-width="9" stroke-linejoin="round"/>
-  <!-- Glossy sheen -->
-  <ellipse cx="82" cy="54" rx="34" ry="10" fill="#ffffff" opacity="0.6"/>
-  <!-- Bright yellow bumper jaw trim along 45-deg hypotenuse -->
-  <line x1="216" y1="36" x2="36" y2="216" stroke="#ffea28" stroke-width="18" stroke-linecap="round"/>
-  <line x1="216" y1="36" x2="36" y2="216" stroke="#120d1d" stroke-width="6" stroke-linecap="round"/>
-  <!-- Crisp cartoon shark teeth biting along the hypotenuse! -->
-  <g fill="#ffffff" stroke="#120d1d" stroke-width="5.5" stroke-linejoin="round">
-    <polygon points="196,46 196,76 166,76"/>
-    <polygon points="160,82 160,112 130,112"/>
-    <polygon points="124,118 124,148 94,148"/>
-    <polygon points="88,154 88,184 58,184"/>
+  <!-- Cute round plush dorsal fin on top -->
+  <path d="M100 58 C108 26 134 26 132 58 Z" fill="#76c4f5" stroke="#3c3259" stroke-width="4" stroke-linejoin="round"/>
+  <!-- Cute side flipper fins -->
+  <path d="M40 132 C16 124 14 148 38 156 Z" fill="#76c4f5" stroke="#3c3259" stroke-width="3.8" stroke-linejoin="round"/>
+  <path d="M180 132 C204 124 206 148 182 156 Z" fill="#76c4f5" stroke="#3c3259" stroke-width="3.8" stroke-linejoin="round"/>
+  <!-- Plump triangular-rounded baby shark mochi body -->
+  <path d="M36 154 C38 96 72 56 110 56 C148 56 182 96 184 154 C184 180 156 190 110 190 C64 190 36 180 36 154 Z" fill="url(#msBody)" stroke="#3c3259" stroke-width="4.5" stroke-linejoin="round"/>
+  <!-- Soft snowy-white plush shark belly -->
+  <path d="M56 164 Q110 136 164 164 C156 184 134 189 110 189 C86 189 64 184 56 164 Z" fill="#fffdf9" opacity="0.88"/>
+  <!-- Sparkly wide-set cute shark eyes -->
+  <g>
+    <ellipse cx="80" cy="122" rx="10" ry="12" fill="#32234a"/>
+    <ellipse cx="78" cy="118" rx="3.6" ry="4.4" fill="#ffffff"/>
+    <circle cx="83" cy="127" r="2" fill="#c9f7ff"/>
   </g>
-  <!-- Fierce funny shark eye -->
-  <circle cx="88" cy="88" r="24" fill="#ffffff" stroke="#120d1d" stroke-width="7"/>
-  <circle cx="94" cy="92" r="11" fill="#120d1d"/>
-  <circle cx="88" cy="84" r="5" fill="#ffffff"/>
-  <path d="M62 66 L112 78" stroke="#120d1d" stroke-width="9" stroke-linecap="round"/>
-  <!-- Gill marks -->
-  <path d="M44 114 Q52 122 44 132 M56 106 Q64 114 56 124" fill="none" stroke="#004c80" stroke-width="5" stroke-linecap="round"/>
+  <g>
+    <ellipse cx="140" cy="122" rx="10" ry="12" fill="#32234a"/>
+    <ellipse cx="138" cy="118" rx="3.6" ry="4.4" fill="#ffffff"/>
+    <circle cx="143" cy="127" r="2" fill="#c9f7ff"/>
+  </g>
+  <ellipse cx="62" cy="136" rx="11" ry="6.5" fill="#ff94b8" opacity="0.56"/>
+  <ellipse cx="158" cy="136" rx="11" ry="6.5" fill="#ff94b8" opacity="0.56"/>
+  <!-- Cute tiny zig-zag plush baby shark smile -->
+  <path d="M96 137 L103 144 L110 137 L117 144 L124 137" fill="none" stroke="#3c3259" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>

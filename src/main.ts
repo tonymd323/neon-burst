@@ -580,8 +580,8 @@ function frame(now: number): void {
   if (!paused) {
     engine.update(dt);
   }
-  activeRenderer.render(engine, paused ? 0 : dt);
   const snap = engine.getSnapshot();
+  activeRenderer.render(engine, paused ? 0 : dt, snap);
   hud.sync(snap);
   hud.tickPreviews(now * 0.001);
   maybeShowFirstEncounterTutorial(snap);

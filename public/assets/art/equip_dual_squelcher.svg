@@ -1,0 +1,30 @@
+<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="eq3Bg" cx="50%" cy="46%" r="68%">
+      <stop offset="0%" stop-color="#f2fff9"/>
+      <stop offset="60%" stop-color="#d8f5ee"/>
+      <stop offset="100%" stop-color="#d6d8fa"/>
+    </radialGradient>
+  </defs>
+  <rect width="220" height="220" rx="28" fill="url(#eq3Bg)"/>
+  <circle cx="110" cy="110" r="74" fill="#ffffff" opacity="0.5"/>
+  <!-- Left Mini Blaster (Mint) -->
+  <g transform="translate(86, 114) rotate(-26)">
+    <rect x="-18" y="14" width="16" height="36" rx="7" fill="#5e4b8a" stroke="#4d2e3d" stroke-width="2.8"/>
+    <rect x="-36" y="-14" width="76" height="32" rx="15" fill="#fffdf8" stroke="#4d2e3d" stroke-width="3"/>
+    <rect x="-22" y="-5" width="46" height="14" rx="7" fill="#9cf0d4" stroke="#4d2e3d" stroke-width="2.2"/>
+    <rect x="-24" y="-36" width="42" height="24" rx="11" fill="#e8fff8" stroke="#4d2e3d" stroke-width="2.6"/>
+    <path d="M-21 -22 Q-2 -27 15 -22 L15 -14 L-21 -14 Z" fill="#6fd9c4"/>
+    <path d="M38 -8 L58 -15 L58 15 L38 8 Z" fill="#ffe082" stroke="#4d2e3d" stroke-width="2.8" stroke-linejoin="round"/>
+  </g>
+  <!-- Right Mini Blaster (Berry) -->
+  <g transform="translate(136, 118) rotate(24) scale(-1, 1)">
+    <rect x="-18" y="14" width="16" height="36" rx="7" fill="#5e4b8a" stroke="#4d2e3d" stroke-width="2.8"/>
+    <rect x="-36" y="-14" width="76" height="32" rx="15" fill="#fffdf8" stroke="#4d2e3d" stroke-width="3"/>
+    <rect x="-22" y="-5" width="46" height="14" rx="7" fill="#ff9ec0" stroke="#4d2e3d" stroke-width="2.2"/>
+    <rect x="-24" y="-36" width="42" height="24" rx="11" fill="#fff0f6" stroke="#4d2e3d" stroke-width="2.6"/>
+    <path d="M-21 -22 Q-2 -27 15 -22 L15 -14 L-21 -14 Z" fill="#f279a6"/>
+    <path d="M38 -8 L58 -15 L58 15 L38 8 Z" fill="#8ce6f5" stroke="#4d2e3d" stroke-width="2.8" stroke-linejoin="round"/>
+  </g>
+  <path d="M110 42 Q112 34 114 42 Q122 44 114 46 Q112 54 110 46 Q102 44 110 42 Z" fill="#ffd166"/>
+</svg>

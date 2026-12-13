@@ -1,65 +1,47 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <linearGradient id="bossHull" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#ff5ca8"/>
-      <stop offset="48%" stop-color="#d9146c"/>
-      <stop offset="100%" stop-color="#3c0e3d"/>
-    </linearGradient>
-    <linearGradient id="bossGold" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#fff58a"/>
-      <stop offset="50%" stop-color="#ffcf1f"/>
-      <stop offset="100%" stop-color="#d47200"/>
-    </linearGradient>
-    <clipPath id="bossClip">
-      <rect x="44" y="56" width="168" height="174" rx="40"/>
-    </clipPath>
+    <radialGradient id="mbPlush" cx="46%" cy="34%" r="68%">
+      <stop offset="0%" stop-color="#ffc7da"/>
+      <stop offset="56%" stop-color="#f284ab"/>
+      <stop offset="100%" stop-color="#c4568a"/>
+    </radialGradient>
   </defs>
-  <!-- Flexing armored robotic octopus tentacles on left & right -->
-  <path d="M48 122 C14 108 8 158 26 184 C10 202 28 228 56 206 Z" fill="#b80c58" stroke="#120d1d" stroke-width="8" stroke-linejoin="round"/>
-  <path d="M208 122 C242 108 248 158 230 184 C246 202 228 228 200 206 Z" fill="#b80c58" stroke="#120d1d" stroke-width="8" stroke-linejoin="round"/>
-  <circle cx="28" cy="148" r="8" fill="#ffea28" stroke="#120d1d" stroke-width="4"/>
-  <circle cx="228" cy="148" r="8" fill="#ffea28" stroke="#120d1d" stroke-width="4"/>
-  <circle cx="30" cy="196" r="7" fill="#ffea28" stroke="#120d1d" stroke-width="4"/>
-  <circle cx="226" cy="196" r="7" fill="#ffea28" stroke="#120d1d" stroke-width="4"/>
-
-  <!-- Jagged golden King Crown -->
-  <polygon points="74,64 64,20 100,44 128,10 156,44 192,20 182,64" fill="url(#bossGold)" stroke="#120d1d" stroke-width="8" stroke-linejoin="round"/>
-  <circle cx="128" cy="44" r="9" fill="#00f0ff" stroke="#120d1d" stroke-width="4"/>
-
-  <!-- Massive armored Octarian King chassis -->
-  <rect x="44" y="56" width="168" height="174" rx="40" fill="url(#bossHull)" stroke="#120d1d" stroke-width="9"/>
-  <g clip-path="url(#bossClip)">
-    <ellipse cx="96" cy="80" rx="34" ry="12" fill="#ffffff" opacity="0.45"/>
-    <!-- Caution stripe armored belt -->
-    <rect x="40" y="196" width="176" height="30" fill="#ffea28" stroke="#120d1d" stroke-width="5"/>
-    <g fill="#120d1d">
-      <polygon points="48,196 68,196 54,226 34,226"/>
-      <polygon points="88,196 108,196 94,226 74,226"/>
-      <polygon points="128,196 148,196 134,226 114,226"/>
-      <polygon points="168,196 188,196 174,226 154,226"/>
-      <polygon points="208,196 228,196 214,226 194,226"/>
-    </g>
+  <!-- Royal Berry Cape fluttering behind -->
+  <path d="M46 142 L22 178 Q110 200 198 178 L174 142 Z" fill="#5e4b8a" stroke="#4a2c3d" stroke-width="4" stroke-linejoin="round"/>
+  <!-- Curled chubby octopus tentacles -->
+  <circle cx="42" cy="172" r="16" fill="#e6739f" stroke="#4a2c3d" stroke-width="3.8"/>
+  <circle cx="178" cy="172" r="16" fill="#e6739f" stroke="#4a2c3d" stroke-width="3.8"/>
+  <!-- Chubby Plush Strawberry Octopus Prince Body -->
+  <path d="M42 138 C40 82 70 56 110 56 C150 56 180 82 178 138 C176 172 150 186 110 186 C70 186 44 172 42 138 Z" fill="url(#mbPlush)" stroke="#4a2c3d" stroke-width="4.4" stroke-linejoin="round"/>
+  <!-- Soft directional berry shadow on right -->
+  <path d="M162 90 C174 114 176 150 158 172 C142 182 120 185 98 184 C132 178 152 164 158 136 Z" fill="#8f2d61" opacity="0.28"/>
+  <!-- Fluffy white collar trim + golden star clasp -->
+  <path d="M54 160 Q82 172 110 170 Q138 172 166 160 Q160 182 110 186 Q60 182 54 160 Z" fill="#fffaf4" stroke="#4a2c3d" stroke-width="3.4"/>
+  <circle cx="110" cy="170" r="8.5" fill="#ffe082" stroke="#4a2c3d" stroke-width="2.8"/>
+  <!-- Tilted Soft Gold Crown with Pearl Tips -->
+  <g transform="rotate(8 110 44)">
+    <path d="M74 58 L68 24 L94 40 L110 18 L126 40 L152 24 L146 58 Z" fill="#ffe082" stroke="#4a2c3d" stroke-width="3.8" stroke-linejoin="round"/>
+    <circle cx="68" cy="23" r="5" fill="#fffdf8" stroke="#4a2c3d" stroke-width="2.4"/>
+    <circle cx="110" cy="17" r="5.5" fill="#fffdf8" stroke="#4a2c3d" stroke-width="2.4"/>
+    <circle cx="152" cy="23" r="5" fill="#fffdf8" stroke="#4a2c3d" stroke-width="2.4"/>
+    <circle cx="110" cy="42" r="5.5" fill="#8ee3f5" stroke="#4a2c3d" stroke-width="2.2"/>
   </g>
-  <rect x="44" y="56" width="168" height="174" rx="40" fill="none" stroke="#120d1d" stroke-width="9"/>
-
-  <!-- Fierce glowing Octarian boss goggles/eyes -->
-  <rect x="64" y="96" width="128" height="44" rx="22" fill="#120d1d" stroke="#ffea28" stroke-width="4.5"/>
-  <ellipse cx="96" cy="118" rx="20" ry="15" fill="#00f0ff"/>
-  <ellipse cx="160" cy="118" rx="20" ry="15" fill="#00f0ff"/>
-  <circle cx="100" cy="118" r="7.5" fill="#120d1d"/>
-  <circle cx="156" cy="118" r="7.5" fill="#120d1d"/>
-  <circle cx="92" cy="113" r="4.5" fill="#ffffff"/>
-  <circle cx="152" cy="113" r="4.5" fill="#ffffff"/>
-  <!-- Angry metallic brow plates -->
-  <path d="M64 94 L124 112 M192 94 L132 112" stroke="#ffea28" stroke-width="9" stroke-linecap="round"/>
-
-  <!-- Jagged roaring mechanical boss jaw -->
-  <path d="M74 152 Q128 144 182 152 L172 188 Q128 198 84 188 Z" fill="#14081c" stroke="#120d1d" stroke-width="6.5" stroke-linejoin="round"/>
-  <g fill="#ffffff" stroke="#120d1d" stroke-width="3.5" stroke-linejoin="round">
-    <polygon points="84,152 96,172 108,152"/>
-    <polygon points="114,150 128,172 142,150"/>
-    <polygon points="148,152 160,172 172,152"/>
-    <polygon points="98,188 110,170 122,188"/>
-    <polygon points="134,188 146,170 158,188"/>
+  <!-- Cute Pouty "凶萌" Boss Face -->
+  <g>
+    <ellipse cx="80" cy="124" rx="10.5" ry="13" fill="#4a2b3b"/>
+    <ellipse cx="78" cy="119" rx="3.8" ry="4.5" fill="#ffffff"/>
+    <circle cx="84" cy="129" r="2.2" fill="#ffe699"/>
+    <path d="M67 108 L93 115" stroke="#4a2c3d" stroke-width="4.2" stroke-linecap="round"/>
   </g>
+  <g>
+    <ellipse cx="140" cy="124" rx="10.5" ry="13" fill="#4a2b3b"/>
+    <ellipse cx="138" cy="119" rx="3.8" ry="4.5" fill="#ffffff"/>
+    <circle cx="144" cy="129" r="2.2" fill="#ffe699"/>
+    <path d="M153 108 L127 115" stroke="#4a2c3d" stroke-width="4.2" stroke-linecap="round"/>
+  </g>
+  <ellipse cx="58" cy="138" rx="12" ry="7" fill="#ff5c8a" opacity="0.48"/>
+  <ellipse cx="162" cy="138" rx="12" ry="7" fill="#ff5c8a" opacity="0.48"/>
+  <path d="M100 140 Q110 133 120 140" fill="none" stroke="#4a2c3d" stroke-width="3.6" stroke-linecap="round"/>
+  <!-- Cute manga pout puff -->
+  <path d="M168 68 Q177 61 182 70 Q191 68 186 80" fill="none" stroke="#ff94b8" stroke-width="3.2" stroke-linecap="round"/>
 </svg>

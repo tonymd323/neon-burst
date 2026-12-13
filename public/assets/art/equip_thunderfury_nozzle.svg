@@ -1,0 +1,36 @@
+<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="eq4Bg" cx="50%" cy="46%" r="68%">
+      <stop offset="0%" stop-color="#f2fbff"/>
+      <stop offset="58%" stop-color="#d6eeff"/>
+      <stop offset="100%" stop-color="#cbbef8"/>
+    </radialGradient>
+    <linearGradient id="eq4Gold" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#fff4b8"/>
+      <stop offset="100%" stop-color="#ffbd59"/>
+    </linearGradient>
+    <linearGradient id="eq4Arc" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#c4ffff"/>
+      <stop offset="100%" stop-color="#69b8ff"/>
+    </linearGradient>
+  </defs>
+  <rect width="220" height="220" rx="28" fill="url(#eq4Bg)"/>
+  <circle cx="110" cy="110" r="76" fill="#ffffff" opacity="0.5"/>
+  <g transform="translate(-8, 2) rotate(-16 116 112)">
+    <!-- Handle -->
+    <path d="M68 126 L88 126 L82 168 C80 176 68 177 62 170 L58 148 Z" fill="#4f4280" stroke="#3c2b4a" stroke-width="3" stroke-linejoin="round"/>
+    <!-- Ceramic Gold-Trimmed Rail Blaster Body -->
+    <rect x="48" y="84" width="114" height="44" rx="20" fill="#fffdf8" stroke="#3c2b4a" stroke-width="3.2"/>
+    <rect x="64" y="96" width="78" height="20" rx="10" fill="url(#eq4Arc)" stroke="#3c2b4a" stroke-width="2.4"/>
+    <!-- Lightning Coil Rings -->
+    <rect x="148" y="82" width="12" height="48" rx="6" fill="url(#eq4Gold)" stroke="#3c2b4a" stroke-width="2.6"/>
+    <rect x="166" y="88" width="12" height="36" rx="6" fill="url(#eq4Gold)" stroke="#3c2b4a" stroke-width="2.6"/>
+    <!-- Crystal Arc Core on Top -->
+    <polygon points="104,40 128,62 104,84 80,62" fill="url(#eq4Arc)" stroke="#3c2b4a" stroke-width="2.8" stroke-linejoin="round"/>
+    <!-- Stylized Pastel Lightning Bolt Emblem -->
+    <polygon points="108,48 96,64 105,64 101,76 114,60 105,60" fill="#fff9c4" stroke="#3c2b4a" stroke-width="1.5" stroke-linejoin="round"/>
+    <!-- Electric Muzzle Sparks -->
+    <path d="M184 96 L204 86 L195 104 L210 108 L188 122" fill="none" stroke="#ffd166" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="192" cy="106" r="7" fill="#9cf6ff" stroke="#3c2b4a" stroke-width="2.2"/>
+  </g>
+</svg>

@@ -1,23 +1,39 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <radialGradient id="slimeOrange" cx="38%" cy="30%" r="72%">
-      <stop offset="0%" stop-color="#ffe27a"/>
-      <stop offset="48%" stop-color="#ff8c00"/>
-      <stop offset="100%" stop-color="#bd3800"/>
+    <radialGradient id="moBody" cx="46%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#fff8de"/>
+      <stop offset="56%" stop-color="#ffc98a"/>
+      <stop offset="100%" stop-color="#f2946b"/>
     </radialGradient>
   </defs>
-  <path d="M96 50 L114 14 L132 40 L150 18 L158 50 Z" fill="#ffea28" stroke="#120d1d" stroke-width="7" stroke-linejoin="round"/>
-  <path d="M36 124 C36 66 66 44 128 44 C190 44 220 66 220 124 C220 186 196 220 128 220 C60 220 36 186 36 124 Z" fill="url(#slimeOrange)" stroke="#120d1d" stroke-width="9"/>
-  <path d="M46 158 C58 194 92 212 128 212 C164 212 198 194 210 158 C192 182 162 194 128 194 C94 194 64 182 46 158 Z" fill="#8c2400" opacity="0.58"/>
-  <ellipse cx="82" cy="76" rx="26" ry="11" transform="rotate(-18 82 76)" fill="#ffffff" opacity="0.68"/>
-  <ellipse cx="92" cy="122" rx="21" ry="23" fill="#ffffff" stroke="#120d1d" stroke-width="7"/>
-  <ellipse cx="164" cy="122" rx="21" ry="23" fill="#ffffff" stroke="#120d1d" stroke-width="7"/>
-  <circle cx="96" cy="124" r="11.5" fill="#120d1d"/>
-  <circle cx="160" cy="124" r="11.5" fill="#120d1d"/>
-  <circle cx="90" cy="116" r="5.5" fill="#ffffff"/>
-  <circle cx="154" cy="116" r="5.5" fill="#ffffff"/>
-  <path d="M72 98 L112 108 M184 98 L144 108" stroke="#120d1d" stroke-width="8.5" stroke-linecap="round"/>
-  <path d="M96 158 Q128 148 160 158 Q152 186 128 186 Q104 186 96 158 Z" fill="#2c0b16" stroke="#120d1d" stroke-width="6.5" stroke-linejoin="round"/>
-  <polygon points="106,158 116,172 125,157" fill="#ffffff" stroke="#120d1d" stroke-width="3"/>
-  <polygon points="150,158 140,172 131,157" fill="#ffffff" stroke="#120d1d" stroke-width="3"/>
+  <!-- Cute round tangerine ears -->
+  <circle cx="64" cy="70" r="18" fill="#ffc98a" stroke="#52323c" stroke-width="4"/>
+  <circle cx="65" cy="71" r="8.5" fill="#ffe8b8"/>
+  <circle cx="156" cy="70" r="18" fill="#ffc98a" stroke="#52323c" stroke-width="4"/>
+  <circle cx="155" cy="71" r="8.5" fill="#ffe8b8"/>
+  <!-- Plump tangerine-cheese mochi body -->
+  <path d="M34 142 C32 82 64 56 110 56 C156 56 188 82 186 142 C184 176 156 190 110 190 C64 190 36 176 34 142 Z" fill="url(#moBody)" stroke="#52323c" stroke-width="4.5" stroke-linejoin="round"/>
+  <path d="M168 94 C180 116 182 152 164 174 C148 186 124 189 100 188 C134 183 156 168 164 140 Z" fill="#d96a4e" opacity="0.28"/>
+  <ellipse cx="110" cy="160" rx="38" ry="20" fill="#fffaf0" opacity="0.72"/>
+  <!-- Citrus leaf + cute little stem on crown -->
+  <path d="M110 56 L110 38" stroke="#52323c" stroke-width="4" stroke-linecap="round"/>
+  <path d="M110 42 C122 26 142 32 136 46 C128 50 118 48 110 44 Z" fill="#92db9e" stroke="#52323c" stroke-width="3.4" stroke-linejoin="round"/>
+  <!-- Stubby paws -->
+  <ellipse cx="66" cy="158" rx="13" ry="9.5" fill="#ffc98a" stroke="#52323c" stroke-width="3.6" transform="rotate(-18 66 158)"/>
+  <ellipse cx="154" cy="158" rx="13" ry="9.5" fill="#ffc98a" stroke="#52323c" stroke-width="3.6" transform="rotate(18 154 158)"/>
+  <!-- Cheerful wide-set sparkly eyes -->
+  <g>
+    <ellipse cx="78" cy="124" rx="10.5" ry="13" fill="#4f2934"/>
+    <ellipse cx="75.5" cy="119" rx="3.8" ry="4.6" fill="#ffffff"/>
+    <circle cx="82" cy="129" r="2.2" fill="#fff5b8"/>
+  </g>
+  <g>
+    <ellipse cx="142" cy="124" rx="10.5" ry="13" fill="#4f2934"/>
+    <ellipse cx="139.5" cy="119" rx="3.8" ry="4.6" fill="#ffffff"/>
+    <circle cx="146" cy="129" r="2.2" fill="#fff5b8"/>
+  </g>
+  <ellipse cx="58" cy="138" rx="13" ry="7.5" fill="#ff738a" opacity="0.54"/>
+  <ellipse cx="162" cy="138" rx="13" ry="7.5" fill="#ff738a" opacity="0.54"/>
+  <!-- Cute cheerful open 'D' mouth -->
+  <path d="M99 133 Q110 137 121 133 Q119 148 110 148 Q101 148 99 133 Z" fill="#ff7396" stroke="#52323c" stroke-width="3" stroke-linejoin="round"/>
 </svg>

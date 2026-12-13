@@ -1,0 +1,38 @@
+<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="eq2Bg" cx="50%" cy="46%" r="68%">
+      <stop offset="0%" stop-color="#fff6fa"/>
+      <stop offset="60%" stop-color="#ffe0ee"/>
+      <stop offset="100%" stop-color="#dfd0fa"/>
+    </radialGradient>
+    <linearGradient id="eq2Roll" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#ffb8d4"/>
+      <stop offset="50%" stop-color="#ff8ab5"/>
+      <stop offset="100%" stop-color="#d468a6"/>
+    </linearGradient>
+  </defs>
+  <rect width="220" height="220" rx="28" fill="url(#eq2Bg)"/>
+  <circle cx="110" cy="110" r="74" fill="#ffffff" opacity="0.5"/>
+  <path d="M174 52 Q176 45 178 52 Q185 54 178 56 Q176 63 174 56 Q167 54 174 52 Z" fill="#ffe082"/>
+  <g transform="rotate(-24 110 112)">
+    <!-- Curved Metal Arm -->
+    <path d="M110 100 L110 132 L110 176" fill="none" stroke="#4d2e3d" stroke-width="9" stroke-linecap="round"/>
+    <path d="M110 100 L110 132" fill="none" stroke="#e6eef8" stroke-width="4" stroke-linecap="round"/>
+    <!-- Pastel Striped Handle -->
+    <rect x="97" y="128" width="26" height="58" rx="12" fill="#ffe285" stroke="#4d2e3d" stroke-width="3.2"/>
+    <path d="M99 144 L121 144 M99 158 L121 158" stroke="#ff8ab5" stroke-width="4"/>
+    <!-- Fluffy Foam Roller Cylinder -->
+    <rect x="40" y="54" width="140" height="54" rx="24" fill="url(#eq2Roll)" stroke="#4d2e3d" stroke-width="3.4"/>
+    <!-- Cream & Mint Paint Bands -->
+    <path d="M62 56 L84 56 L84 106 L62 106 Z" fill="#a8f0da" opacity="0.88"/>
+    <path d="M132 56 L154 56 L154 106 L132 106 Z" fill="#ffe899" opacity="0.88"/>
+    <!-- Soft matte highlight -->
+    <rect x="52" y="64" width="116" height="10" rx="5" fill="#fffdf8" opacity="0.52"/>
+    <!-- Cute End Caps -->
+    <rect x="34" y="64" width="12" height="34" rx="6" fill="#63538c" stroke="#4d2e3d" stroke-width="2.6"/>
+    <rect x="174" y="64" width="12" height="34" rx="6" fill="#63538c" stroke="#4d2e3d" stroke-width="2.6"/>
+    <!-- Pastel Paint Droplets -->
+    <circle cx="56" cy="40" r="6" fill="#a8f0da" stroke="#4d2e3d" stroke-width="2"/>
+    <circle cx="152" cy="36" r="5" fill="#ff94b8" stroke="#4d2e3d" stroke-width="2"/>
+  </g>
+</svg>

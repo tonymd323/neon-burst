@@ -1,33 +1,36 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <radialGradient id="slimeBody" cx="38%" cy="30%" r="72%">
-      <stop offset="0%" stop-color="#8afff8"/>
-      <stop offset="48%" stop-color="#00e0d4"/>
-      <stop offset="100%" stop-color="#0089a8"/>
+    <radialGradient id="maBody" cx="46%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#e8ffff"/>
+      <stop offset="56%" stop-color="#9cf0e8"/>
+      <stop offset="100%" stop-color="#6cc2d9"/>
     </radialGradient>
   </defs>
-  <!-- Cute head droplet swirl -->
-  <path d="M114 44 C118 18 144 12 154 28 C160 38 146 48 144 58 Z" fill="url(#slimeBody)" stroke="#120d1d" stroke-width="8" stroke-linejoin="round"/>
-  <!-- Plump chubby rounded-square jelly monster body -->
-  <path d="M36 122 C36 66 66 44 128 44 C190 44 220 66 220 122 C220 186 196 220 128 220 C60 220 36 186 36 122 Z" fill="url(#slimeBody)" stroke="#120d1d" stroke-width="9"/>
-  <!-- Soft underside cel-shadow crescent -->
-  <path d="M46 156 C58 194 92 212 128 212 C164 212 198 194 210 156 C192 182 162 194 128 194 C94 194 64 182 46 156 Z" fill="#006e8c" opacity="0.55"/>
-  <!-- Juicy glossy vinyl highlights -->
-  <ellipse cx="82" cy="76" rx="28" ry="12" transform="rotate(-18 82 76)" fill="#ffffff" opacity="0.72"/>
-  <circle cx="122" cy="64" r="6.5" fill="#ffffff" opacity="0.78"/>
-  <!-- Rosy cheeks -->
-  <ellipse cx="64" cy="144" rx="14" ry="8" fill="#ff5e9e" opacity="0.58"/>
-  <ellipse cx="192" cy="144" rx="14" ry="8" fill="#ff5e9e" opacity="0.58"/>
-  <!-- Big expressive Nintendo/Supercell eyes -->
-  <ellipse cx="92" cy="120" rx="22" ry="25" fill="#ffffff" stroke="#120d1d" stroke-width="7"/>
-  <ellipse cx="164" cy="120" rx="22" ry="25" fill="#ffffff" stroke="#120d1d" stroke-width="7"/>
-  <ellipse cx="96" cy="122" rx="12" ry="15" fill="#120d1d"/>
-  <ellipse cx="160" cy="122" rx="12" ry="15" fill="#120d1d"/>
-  <circle cx="90" cy="113" r="6.5" fill="#ffffff"/>
-  <circle cx="154" cy="113" r="6.5" fill="#ffffff"/>
-  <circle cx="101" cy="129" r="3" fill="#ffffff"/>
-  <circle cx="165" cy="129" r="3" fill="#ffffff"/>
-  <!-- Cheeky happy grin with single cute fang -->
-  <path d="M98 152 Q128 178 158 152 Q148 184 128 184 Q108 184 98 152 Z" fill="#ff3b74" stroke="#120d1d" stroke-width="6.5" stroke-linejoin="round"/>
-  <polygon points="109,156 120,168 128,158" fill="#ffffff" stroke="#120d1d" stroke-width="3.5" stroke-linejoin="round"/>
+  <!-- Floppy cute pastel bunny-droplet ears -->
+  <ellipse cx="52" cy="96" rx="16" ry="28" fill="#8ce8e2" stroke="#42324f" stroke-width="4" transform="rotate(24 52 96)"/>
+  <ellipse cx="168" cy="96" rx="16" ry="28" fill="#8ce8e2" stroke="#42324f" stroke-width="4" transform="rotate(-24 168 96)"/>
+  <!-- Squishy aqua-mint mochi body -->
+  <path d="M36 142 C34 84 66 56 110 56 C154 56 186 84 184 142 C182 178 154 190 110 190 C66 190 38 178 36 142 Z" fill="url(#maBody)" stroke="#42324f" stroke-width="4.5" stroke-linejoin="round"/>
+  <path d="M166 94 C178 116 180 152 162 174 C146 186 124 189 100 188 C132 183 154 168 162 142 Z" fill="#4e9cb8" opacity="0.3"/>
+  <ellipse cx="110" cy="160" rx="38" ry="20" fill="#f7ffff" opacity="0.72"/>
+  <!-- Cute droplet ahoge on crown -->
+  <path d="M110 56 C100 36 112 24 120 38 C124 46 118 52 112 56 Z" fill="#b8fcff" stroke="#42324f" stroke-width="3.4" stroke-linejoin="round"/>
+  <!-- Stubby paws -->
+  <ellipse cx="68" cy="158" rx="12" ry="9" fill="#9cf0e8" stroke="#42324f" stroke-width="3.6" transform="rotate(-16 68 158)"/>
+  <ellipse cx="152" cy="158" rx="12" ry="9" fill="#9cf0e8" stroke="#42324f" stroke-width="3.6" transform="rotate(16 152 158)"/>
+  <!-- Wide-set sparkling eyes -->
+  <g>
+    <ellipse cx="78" cy="124" rx="10.5" ry="13" fill="#3e284a"/>
+    <ellipse cx="75.5" cy="119" rx="3.8" ry="4.6" fill="#ffffff"/>
+    <circle cx="82" cy="129" r="2.2" fill="#c9ffff"/>
+  </g>
+  <g>
+    <ellipse cx="142" cy="124" rx="10.5" ry="13" fill="#3e284a"/>
+    <ellipse cx="139.5" cy="119" rx="3.8" ry="4.6" fill="#ffffff"/>
+    <circle cx="146" cy="129" r="2.2" fill="#c9ffff"/>
+  </g>
+  <ellipse cx="58" cy="138" rx="13" ry="7.5" fill="#ff94b8" opacity="0.6"/>
+  <ellipse cx="162" cy="138" rx="13" ry="7.5" fill="#ff94b8" opacity="0.6"/>
+  <!-- Sweet happy smile -->
+  <path d="M100 134 Q110 144 120 134" fill="none" stroke="#42324f" stroke-width="3.6" stroke-linecap="round"/>
 </svg>

@@ -1,40 +1,39 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <radialGradient id="bruteBody" cx="38%" cy="30%" r="72%">
-      <stop offset="0%" stop-color="#ff85c0"/>
-      <stop offset="48%" stop-color="#ff2474"/>
-      <stop offset="100%" stop-color="#a80048"/>
+    <radialGradient id="mbrBody" cx="46%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#ffd6ec"/>
+      <stop offset="56%" stop-color="#f28cb8"/>
+      <stop offset="100%" stop-color="#b85c9c"/>
     </radialGradient>
-    <linearGradient id="hornG" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#fff478"/>
-      <stop offset="100%" stop-color="#ff9900"/>
-    </linearGradient>
   </defs>
-  <!-- Curved yellow devil horns -->
-  <path d="M62 72 C34 48 34 22 58 18 C58 38 72 48 88 54 Z" fill="url(#hornG)" stroke="#120d1d" stroke-width="7.5" stroke-linejoin="round"/>
-  <path d="M194 72 C222 48 222 22 198 18 C198 38 184 48 168 54 Z" fill="url(#hornG)" stroke="#120d1d" stroke-width="7.5" stroke-linejoin="round"/>
-  <!-- Spiky punk hair tuft -->
-  <path d="M100 50 L114 14 L132 38 L152 18 L158 52 Z" fill="#ffea28" stroke="#120d1d" stroke-width="7" stroke-linejoin="round"/>
-  <!-- Plump tough monster body -->
-  <path d="M34 126 C34 68 64 46 128 46 C192 46 222 68 222 126 C222 190 198 222 128 222 C58 222 34 190 34 126 Z" fill="url(#bruteBody)" stroke="#120d1d" stroke-width="9"/>
-  <!-- Underside cel-shadow -->
-  <path d="M46 164 C60 198 92 214 128 214 C164 214 196 198 210 164 C190 186 160 198 128 198 C96 198 66 186 46 164 Z" fill="#7a0034" opacity="0.62"/>
-  <!-- Glossy highlights -->
-  <ellipse cx="82" cy="76" rx="24" ry="10" transform="rotate(-16 82 76)" fill="#ffffff" opacity="0.62"/>
-  <!-- Fierce eyes -->
-  <ellipse cx="92" cy="122" rx="21" ry="22" fill="#ffffff" stroke="#120d1d" stroke-width="7"/>
-  <ellipse cx="164" cy="122" rx="21" ry="22" fill="#ffffff" stroke="#120d1d" stroke-width="7"/>
-  <circle cx="96" cy="124" r="11" fill="#ffea28"/>
-  <circle cx="160" cy="124" r="11" fill="#ffea28"/>
-  <circle cx="96" cy="124" r="6" fill="#120d1d"/>
-  <circle cx="160" cy="124" r="6" fill="#120d1d"/>
-  <circle cx="91" cy="118" r="4.5" fill="#ffffff"/>
-  <circle cx="155" cy="118" r="4.5" fill="#ffffff"/>
-  <!-- Angry furrowed brows -->
-  <path d="M68 96 L116 112 M188 96 L140 112" stroke="#120d1d" stroke-width="11" stroke-linecap="round"/>
-  <!-- Snaggletooth fierce grin -->
-  <path d="M88 158 Q128 144 168 158 Q160 188 128 188 Q96 188 88 158 Z" fill="#2a0a1e" stroke="#120d1d" stroke-width="6.5" stroke-linejoin="round"/>
-  <polygon points="98,158 109,174 118,156" fill="#ffffff" stroke="#120d1d" stroke-width="3"/>
-  <polygon points="158,158 147,174 138,156" fill="#ffffff" stroke="#120d1d" stroke-width="3"/>
-  <polygon points="118,184 128,170 138,184" fill="#ffffff" stroke="#120d1d" stroke-width="3"/>
+  <!-- Cute stubby cream imp horns -->
+  <path d="M62 72 C46 44 64 28 84 56 Z" fill="#ffe899" stroke="#4a283d" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M158 72 C174 44 156 28 136 56 Z" fill="#ffe899" stroke="#4a283d" stroke-width="4" stroke-linejoin="round"/>
+  <!-- Sturdy chubby berry-imp mochi body -->
+  <path d="M32 142 C30 80 62 54 110 54 C158 54 190 80 188 142 C186 178 158 192 110 192 C62 192 34 178 32 142 Z" fill="url(#mbrBody)" stroke="#4a283d" stroke-width="4.6" stroke-linejoin="round"/>
+  <path d="M170 92 C182 116 184 154 166 176 C150 188 124 191 100 190 C134 184 156 168 164 140 Z" fill="#82346c" opacity="0.32"/>
+  <ellipse cx="110" cy="164" rx="40" ry="18" fill="#fff5fa" opacity="0.58"/>
+  <!-- Cute star band-aid on forehead -->
+  <rect x="96" y="72" width="28" height="11" rx="5" fill="#fff2c2" stroke="#4a283d" stroke-width="2.6" transform="rotate(-10 110 77)"/>
+  <!-- Chubby fists -->
+  <circle cx="58" cy="156" r="14" fill="#f28cb8" stroke="#4a283d" stroke-width="3.8"/>
+  <circle cx="162" cy="156" r="14" fill="#f28cb8" stroke="#4a283d" stroke-width="3.8"/>
+  <!-- Feisty-cute furrowed brows + sparkly eyes -->
+  <g>
+    <ellipse cx="78" cy="126" rx="10.5" ry="12.5" fill="#421d38"/>
+    <ellipse cx="75.5" cy="121" rx="3.8" ry="4.6" fill="#ffffff"/>
+    <circle cx="82" cy="131" r="2.2" fill="#ffe699"/>
+    <path d="M64 109 L91 116" stroke="#4a283d" stroke-width="4.4" stroke-linecap="round"/>
+  </g>
+  <g>
+    <ellipse cx="142" cy="126" rx="10.5" ry="12.5" fill="#421d38"/>
+    <ellipse cx="139.5" cy="121" rx="3.8" ry="4.6" fill="#ffffff"/>
+    <circle cx="146" cy="131" r="2.2" fill="#ffe699"/>
+    <path d="M156 109 L129 116" stroke="#4a283d" stroke-width="4.4" stroke-linecap="round"/>
+  </g>
+  <ellipse cx="58" cy="138" rx="12" ry="7" fill="#ff5c8a" opacity="0.48"/>
+  <ellipse cx="162" cy="138" rx="12" ry="7" fill="#ff5c8a" opacity="0.48"/>
+  <!-- Cute little fang pout -->
+  <path d="M98 142 Q110 134 122 142" fill="none" stroke="#4a283d" stroke-width="3.8" stroke-linecap="round"/>
+  <polygon points="103,140 106,147 109,139" fill="#ffffff" stroke="#4a283d" stroke-width="1.6" stroke-linejoin="round"/>
 </svg>

@@ -17,6 +17,8 @@ function hash01(seed: number): number {
 
 export function formatHp(hp: number): string {
   const val = hp <= 0 ? 0 : Math.ceil(hp);
+  if (val >= 1_000_000) return `${+(val / 1_000_000).toFixed(1)}M`;
+  if (val >= 100_000) return `${Math.floor(val / 1000)}k`;
   if (val >= 10000) {
     return `${(val / 1000).toFixed(1).replace(/\.0$/, '')}k`;
   }
@@ -53,6 +55,8 @@ export function computeBrickHue(tile: Tile): number {
     case 'tri_br':
       return 192;
     default: {
+      if (tile.fastStep) return 42;
+      if (tile.regenRate) return 144;
       if (tile.isElite || tile.maxHp > 48) return 336; // Hot Pink Brute
       if (tile.maxHp > 20) return 26; // Vivid Orange Imp
       if (tile.maxHp > 8) return 178; // Turquoise Slime
@@ -62,6 +66,8 @@ export function computeBrickHue(tile: Tile): number {
 }
 
 function pickSquareMonsterAsset(tile: Tile): ArtAssetKey {
+  if (tile.fastStep) return 'mob_blitz';
+  if (tile.regenRate) return 'mob_regen';
   if (tile.isElite || tile.maxHp > 48) return 'mob_brute';
   if (tile.maxHp > 20) return 'mob_slime_orange';
   if (tile.maxHp > 8) return 'mob_slime';
@@ -209,8 +215,8 @@ function drawHpPill(
   const size = label.length >= 4 ? Math.max(9, fontSize - 1.5) : fontSize;
   ctx.save();
   ctx.font = `900 ${size}px ui-monospace, SFMono-Regular, Menlo, monospace`;
-  const tw = ctx.measureText(label).width;
-  const pw = Math.max(20, tw + 9);
+  // All glyphs here are monospace. Keep the pill in its cell even in endless mode.
+  const pw = Math.min(CELL_SIZE - 6, Math.max(20, label.length * size * 0.61 + 9));
   const ph = size + 4.5;
 
   traceRoundedRect(ctx, x - pw * 0.5, y - ph * 0.5, pw, ph, ph * 0.5);
@@ -223,7 +229,7 @@ function drawHpPill(
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#ffffff';
-  ctx.fillText(label, x, y + 0.5);
+  ctx.fillText(label, x, y + 0.5, pw - 5);
   ctx.restore();
 }
 
@@ -254,8 +260,8 @@ function drawSquareMonsterTile(
   ctx.fill();
 
   if (img) {
-    const drawSize = Math.min(w, h) * 1.06;
-    ctx.drawImage(img, -drawSize * 0.5, -drawSize * 0.52 + bob, drawSize, drawSize);
+    const drawSize = Math.min(w, h) * 1.17;
+    ctx.drawImage(img, -drawSize * 0.5, -drawSize * 0.615 + bob, drawSize, drawSize);
   } else {
     // Clean fallback while image loads
     traceRoundedRect(ctx, -hw + 2, -hh + 2, w - 4, h - 4, 10);
@@ -266,18 +272,19 @@ function drawSquareMonsterTile(
     ctx.stroke();
   }
 
-  // Hit flash silhouette pulse
+  // A short rim pulse leaves the expression legible during sustained hits.
   if (flash > 0.02) {
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.65).toFixed(3)})`;
+    ctx.strokeStyle = `rgba(255, 250, 220, ${flash * 0.9})`;
+    ctx.lineWidth = 2;
+    ctx.lineCap = 'round';
     ctx.beginPath();
-    ctx.arc(0, bob, Math.min(hw, hh) * 0.88, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
+    ctx.arc(0, bob - 3, hw * 0.9, Math.PI * 1.02, Math.PI * 1.36);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.arc(0, bob - 3, hw * 0.9, -0.14, 0.42);
+    ctx.stroke();
   }
 
-  // Clean HP pill tucked at the lower edge so the monster's cute-fierce face is 100% unobstructed!
   drawHpPill(ctx, tile.hp, 0, hh - 5.5, hue, 10.5);
 }
 
@@ -296,44 +303,42 @@ function drawTriangleMonsterTile(
   drawBloomGlow(ctx, atlas, hue, Math.max(w, h) * 0.66, 0.3);
   const img = getArtImage('mob_shark');
 
+  // Reflect just the bank. Its bright edge follows the exact collision slope,
+  // while the shark and its health stay upright in all four orientations.
+  const left = kind === 'tri_tl' || kind === 'tri_bl';
+  const top = kind === 'tri_tl' || kind === 'tri_tr';
   ctx.save();
-  if (kind === 'tri_tr') {
-    ctx.scale(-1, 1);
-  } else if (kind === 'tri_bl') {
-    ctx.scale(1, -1);
-  } else if (kind === 'tri_br') {
-    ctx.scale(-1, -1);
-  }
-
-  if (img) {
-    ctx.drawImage(img, -hw - 1, -hh - 1, w + 2, h + 2);
-  } else {
-    ctx.beginPath();
-    ctx.moveTo(-hw, -hh);
-    ctx.lineTo(hw, -hh);
-    ctx.lineTo(-hw, hh);
-    ctx.closePath();
-    ctx.fillStyle = `hsl(${hue}, 95%, 52%)`;
-    ctx.fill();
-    ctx.strokeStyle = INK_OUTLINE;
-    ctx.lineWidth = 2.4;
-    ctx.stroke();
-  }
-
-  if (flash > 0.02) {
-    ctx.beginPath();
-    ctx.moveTo(-hw, -hh);
-    ctx.lineTo(hw, -hh);
-    ctx.lineTo(-hw, hh);
-    ctx.closePath();
-    ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.7).toFixed(3)})`;
-    ctx.fill();
-  }
+  ctx.scale(left ? 1 : -1, top ? 1 : -1);
+  ctx.lineJoin = 'round';
+  ctx.beginPath();
+  ctx.moveTo(-hw + 1, -hh + 7);
+  ctx.quadraticCurveTo(-hw + 1, -hh + 1, -hw + 7, -hh + 1);
+  ctx.lineTo(hw - 1, -hh + 1);
+  ctx.lineTo(-hw + 1, hh - 1);
+  ctx.closePath();
+  ctx.fillStyle = flash > 0.45 ? '#7ab8dc' : '#4176b5';
+  ctx.fill();
+  ctx.strokeStyle = '#81d4f7';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
+  ctx.beginPath();
+  ctx.moveTo(hw - 1, -hh + 1);
+  ctx.lineTo(-hw + 1, hh - 1);
+  ctx.strokeStyle = '#382c50';
+  ctx.lineWidth = 5;
+  ctx.stroke();
+  ctx.strokeStyle = '#ffe393';
+  ctx.lineWidth = 2.7;
+  ctx.stroke();
   ctx.restore();
 
-  const cxOff = kind === 'tri_tl' || kind === 'tri_bl' ? -w * 0.2 : w * 0.2;
-  const cyOff = kind === 'tri_tl' || kind === 'tri_tr' ? -h * 0.14 : h * 0.16;
-  drawHpPill(ctx, tile.hp, cxOff, cyOff, hue, 9.5);
+  if (img) {
+    const size = w * 0.84;
+    const x = (left ? -1 : 1) * w * 0.147;
+    const y = top ? -h * 0.17 : -h * 0.075;
+    ctx.drawImage(img, x - size / 2, y - size / 2, size, size);
+  }
+  drawHpPill(ctx, tile.hp, 0, hh - 5.5, hue, 10);
 }
 
 function drawBossMonsterTile(
@@ -371,11 +376,11 @@ function drawBossMonsterTile(
   ctx.setLineDash([]);
   ctx.restore();
 
-  // Boss Mech-King illustrated sprite
+  // Keep the crown and expression clear of the health bar.
   const img = getArtImage('mob_boss');
   const bob = Math.sin(time * 4.5) * 1.6;
   if (img) {
-    ctx.drawImage(img, -hw - 4, -hh - 2 + bob, w + 8, h + 6);
+    ctx.drawImage(img, -hw - 2, -hh - 5 + bob, w + 4, h + 4);
   } else {
     traceChamferRect(ctx, -hw, -hh, w, h, 14);
     ctx.fillStyle = `hsl(${activeHue}, 92%, 44%)`;
@@ -397,69 +402,42 @@ function drawBossMonsterTile(
   }
 
   if (flash > 0.02) {
-    ctx.save();
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.65).toFixed(3)})`;
+    ctx.strokeStyle = `rgba(255, 234, 174, ${flash * 0.86})`;
+    ctx.lineWidth = 2.5;
     ctx.beginPath();
-    ctx.arc(0, bob, hw * 0.9, 0, Math.PI * 2);
-    ctx.fill();
-    ctx.restore();
-  }
-
-  // Top Boss Nameplate Sticker + Dual-Layer Fighting-Game HP Bar
-  if (tile.bossName) {
-    traceRoundedRect(ctx, -34, -hh - 5, 68, 13, 6);
-    ctx.fillStyle = INK_OUTLINE;
-    ctx.fill();
-    ctx.strokeStyle = enraged ? '#ff3b6b' : '#ffea28';
-    ctx.lineWidth = 1.4;
+    ctx.arc(0, bob, hw * 0.92, Math.PI * 0.77, Math.PI * 2.23);
     ctx.stroke();
-
-    ctx.font = '900 9px system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = enraged ? '#ff82a4' : '#ffea28';
-    ctx.fillText(enraged ? `⚡${tile.bossName}` : tile.bossName, 0, -hh + 1.8);
   }
 
-  const barW = w - 12;
-  const barH = 7;
-  const barX = -barW * 0.5;
-  const barY = -hh + 10;
+  // The HUD already shows the name and turn timer. Keep hit points and
+  // trailing damage in a single bar entirely inside the boss footprint.
+  const barW = w - 14;
+  const barX = -barW / 2;
+  const barY = hh - 16;
   const ratio = clamp(tile.hp / Math.max(1, tile.maxHp), 0, 1);
   const displayRatio = clamp((tile.displayHp ?? tile.hp) / Math.max(1, tile.maxHp), ratio, 1);
-
-  traceRoundedRect(ctx, barX, barY, barW, barH, 3.5);
-  ctx.fillStyle = 'rgba(10, 12, 24, 0.9)';
+  traceRoundedRect(ctx, barX, barY, barW, 15, 7.5);
+  ctx.fillStyle = '#140f27';
   ctx.fill();
-  if (displayRatio > ratio) {
-    traceRoundedRect(ctx, barX + 1, barY + 1, Math.max(3, (barW - 2) * displayRatio), barH - 2, 2.5);
-    ctx.fillStyle = '#ffffff';
-    ctx.fill();
-  }
-  if (ratio > 0) {
-    traceRoundedRect(ctx, barX + 1, barY + 1, Math.max(3, (barW - 2) * ratio), barH - 2, 2.5);
-    ctx.fillStyle = ratio > 0.5 ? '#c4ff17' : ratio > 0.25 ? '#ff9900' : '#ff2455';
-    ctx.fill();
-  }
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(-0.6, barY, 1.2, barH);
-
-  // Bottom HP pill + turn countdown
-  drawHpPill(ctx, tile.hp, 0, hh - 13, 45, 12);
-  if (bossTurnsLeft !== null) {
-    traceRoundedRect(ctx, -26, hh - 2, 52, 13, 6);
-    ctx.fillStyle = urgent ? '#ff2455' : INK_OUTLINE;
-    ctx.fill();
-    ctx.strokeStyle = urgent ? '#ffffff' : '#ffea28';
-    ctx.lineWidth = 1.2;
-    ctx.stroke();
-    ctx.font = '900 9px system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = urgent ? '#ffffff' : '#ffea28';
-    ctx.fillText(`⏱ ${bossTurnsLeft}回合`, 0, hh + 4.8);
-  }
+  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = urgent ? '#ff5c78' : '#ffdb82';
+  ctx.stroke();
+  ctx.save();
+  traceRoundedRect(ctx, barX + 2, barY + 2, barW - 4, 11, 5.5);
+  ctx.clip();
+  ctx.fillStyle = '#ffdfbf';
+  ctx.fillRect(barX + 2, barY + 2, (barW - 4) * displayRatio, 11);
+  ctx.fillStyle = ratio > 0.5 ? '#329a82' : ratio > 0.25 ? '#e5863a' : '#e33b65';
+  ctx.fillRect(barX + 2, barY + 2, (barW - 4) * ratio, 11);
+  ctx.restore();
+  ctx.font = '900 11px ui-monospace, Menlo, monospace';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.strokeStyle = INK_OUTLINE;
+  ctx.lineWidth = 2.6;
+  ctx.strokeText(formatHp(tile.hp), 0, barY + 8);
+  ctx.fillStyle = '#fff';
+  ctx.fillText(formatHp(tile.hp), 0, barY + 8);
 }
 
 // ==================== TACTICAL GADGETS & HAZARDS (Cyber-Splatoon Hardware — NO Monster Faces!) ====================
@@ -477,31 +455,34 @@ function drawAddBallGadget(
 
   drawBloomGlow(ctx, atlas, hue, 28 * pulse, 0.62);
 
-  // Rotating electric orbit ring (pure pickup readability!)
+  // Orbit the matte mint capsule in the same ivory-and-gold mount as the prism.
   ctx.save();
   ctx.rotate(rot);
   ctx.beginPath();
   ctx.setLineDash([7, 5]);
   ctx.arc(0, 0, 16.5 * pulse, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(196, 255, 23, 0.85)';
+  ctx.strokeStyle = '#b6f799';
   ctx.lineWidth = 2;
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.restore();
 
-  // Glowing emerald-lime energy capsule orb
-  const orbGrad = ctx.createRadialGradient(-4, -4, 1.5, 0, 0, 12.5);
-  orbGrad.addColorStop(0, '#ffffff');
-  orbGrad.addColorStop(0.32, '#c4ff17');
-  orbGrad.addColorStop(0.78, '#28c740');
-  orbGrad.addColorStop(1, '#0c4f24');
-
   ctx.beginPath();
-  ctx.arc(0, 0, 12.5, 0, Math.PI * 2);
-  ctx.fillStyle = orbGrad;
+  ctx.arc(0, 0, 13.5, 0, Math.PI * 2);
+  ctx.fillStyle = '#fff8db';
   ctx.fill();
-  ctx.strokeStyle = '#e8ff9c';
-  ctx.lineWidth = 2;
+  ctx.strokeStyle = '#49334c';
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+  const mint = ctx.createLinearGradient(0, -11, 0, 11);
+  mint.addColorStop(0, '#c1f9ac');
+  mint.addColorStop(1, '#64d4ac');
+  ctx.beginPath();
+  ctx.arc(0, 0, 10.9, 0, Math.PI * 2);
+  ctx.fillStyle = mint;
+  ctx.fill();
+  ctx.strokeStyle = '#459877';
+  ctx.lineWidth = 1;
   ctx.stroke();
 
   if (flash > 0.02) {
@@ -515,8 +496,7 @@ function drawAddBallGadget(
   ctx.lineWidth = 3;
   ctx.strokeStyle = INK_OUTLINE;
   const txt = `+${Math.max(1, tile.value || 1)}`;
-  ctx.strokeText(txt, 0, 0.8);
-  ctx.fillStyle = '#ffffff';
+  ctx.fillStyle = '#163c3e';
   ctx.fillText(txt, 0, 0.5);
 }
 
@@ -527,59 +507,87 @@ function drawSplitterGadget(
   time: number,
   atlas?: SpriteAtlas | null,
 ): void {
-  const rot = time * 2.4;
+  const rot = time * 1.8;
 
-  drawBloomGlow(ctx, atlas, hue, 30, 0.65);
+  drawBloomGlow(ctx, atlas, hue, 30, 0.62);
 
-  // Outer counter-rotating holographic tech ring
+  // V2 Magical-Pastel Compass Ring (Ivory-Gold Filigree — unmistakably non-living!)
   ctx.save();
-  ctx.rotate(-rot * 0.85);
+  ctx.rotate(-rot * 0.45);
   ctx.beginPath();
-  ctx.setLineDash([8, 5]);
-  ctx.arc(0, 0, 17, 0, Math.PI * 2);
-  ctx.strokeStyle = '#00f0ff';
-  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 4]);
+  ctx.arc(0, 0, 17.8, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(180, 155, 255, 0.85)';
+  ctx.lineWidth = 1.6;
   ctx.stroke();
   ctx.setLineDash([]);
+
+  // 4 Creamy-Gold Compass Nodes
+  ctx.fillStyle = '#ffe494';
+  ctx.strokeStyle = '#4d3245';
+  ctx.lineWidth = 1.6;
+  for (let i = 0; i < 4; i++) {
+    const a = (i * Math.PI) / 2;
+    ctx.beginPath();
+    ctx.arc(Math.cos(a) * 16.5, Math.sin(a) * 16.5, 2.9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.stroke();
+  }
   ctx.restore();
 
-  // Dark metallic core socket
+  // Ivory & Lavender Filigree Ring
   ctx.beginPath();
   ctx.arc(0, 0, 14, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(10, 18, 38, 0.92)';
+  ctx.fillStyle = '#fffdf8';
   ctx.fill();
-  ctx.strokeStyle = 'rgba(0, 240, 255, 0.55)';
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = '#4d3245';
+  ctx.lineWidth = 2.1;
   ctx.stroke();
 
-  // Spinning 4-blade prismatic splitter crystal
+  ctx.beginPath();
+  ctx.arc(0, 0, 11.2, 0, Math.PI * 2);
+  ctx.fillStyle = '#ebe6ff';
+  ctx.fill();
+  ctx.strokeStyle = '#a693de';
+  ctx.lineWidth = 1.1;
+  ctx.stroke();
+
+  // Rotating Frosted Watercolor Star-Crystal Prism Core
   ctx.save();
   ctx.rotate(rot);
-  const starGrad = ctx.createRadialGradient(0, 0, 1, 0, 0, 15.5);
-  starGrad.addColorStop(0, '#ffffff');
-  starGrad.addColorStop(0.38, '#00f0ff');
-  starGrad.addColorStop(0.82, '#ff24a8');
-  starGrad.addColorStop(1, 'rgba(0, 240, 255, 0.4)');
+  const gemGrad = ctx.createLinearGradient(-10, -10, 10, 10);
+  gemGrad.addColorStop(0, '#e0ffff');
+  gemGrad.addColorStop(0.5, '#8ee6f5');
+  gemGrad.addColorStop(1, '#b49bff');
 
   ctx.beginPath();
-  for (let i = 0; i < 8; i++) {
-    const a = (i * Math.PI) / 4;
-    const r = i % 2 === 0 ? 15.8 : 4.8;
-    const px = Math.cos(a) * r;
-    const py = Math.sin(a) * r;
-    if (i === 0) ctx.moveTo(px, py);
-    else ctx.lineTo(px, py);
-  }
+  ctx.moveTo(0, -11.5);
+  ctx.lineTo(9.5, 0);
+  ctx.lineTo(0, 11.5);
+  ctx.lineTo(-9.5, 0);
   ctx.closePath();
-  ctx.fillStyle = starGrad;
+  ctx.fillStyle = gemGrad;
   ctx.fill();
-  ctx.strokeStyle = '#ffffff';
-  ctx.lineWidth = 1.5;
+  ctx.strokeStyle = '#4d3245';
+  ctx.lineWidth = 1.8;
   ctx.stroke();
 
+  // Faceted pastel highlight + 4-point star glint
   ctx.beginPath();
-  ctx.arc(0, 0, 3.8, 0, Math.PI * 2);
-  ctx.fillStyle = '#ffffff';
+  ctx.moveTo(0, -11.5);
+  ctx.lineTo(9.5, 0);
+  ctx.lineTo(0, 0);
+  ctx.closePath();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.52)';
+  ctx.fill();
+
+  ctx.beginPath();
+  ctx.moveTo(0, -5);
+  ctx.quadraticCurveTo(0.8, -0.8, 5, 0);
+  ctx.quadraticCurveTo(0.8, 0.8, 0, 5);
+  ctx.quadraticCurveTo(-0.8, 0.8, -5, 0);
+  ctx.quadraticCurveTo(-0.8, -0.8, 0, -5);
+  ctx.fillStyle = '#fffdf5';
   ctx.fill();
   ctx.restore();
 
@@ -603,12 +611,19 @@ function drawLaserGadget(
 
   drawBloomGlow(ctx, atlas, hue, 30, 0.62);
 
-  // Dark metallic octagonal cyber emitter pad
+  // V2 Ivory-Gold Octagonal Crystal Emitter Frame (distinct hardware!)
   traceChamferRect(ctx, -14.5, -14.5, 29, 29, 7);
-  ctx.fillStyle = '#14102c';
+  ctx.fillStyle = '#fffdf8';
   ctx.fill();
-  ctx.strokeStyle = `hsl(${hue}, 100%, 72%)`;
+  ctx.strokeStyle = '#4d3245';
   ctx.lineWidth = 2.2;
+  ctx.stroke();
+
+  traceChamferRect(ctx, -11.5, -11.5, 23, 23, 5.5);
+  ctx.fillStyle = '#241c45';
+  ctx.fill();
+  ctx.strokeStyle = '#c4a8ff';
+  ctx.lineWidth = 1.4;
   ctx.stroke();
 
   const drawBeamAxis = (horizontal: boolean) => {
@@ -616,8 +631,8 @@ function drawLaserGadget(
     if (!horizontal) ctx.rotate(Math.PI * 0.5);
 
     ctx.lineCap = 'round';
-    ctx.strokeStyle = `hsla(${hue}, 100%, 66%, ${(0.65 * pulse).toFixed(3)})`;
-    ctx.lineWidth = 7.5;
+    ctx.strokeStyle = `hsla(${hue}, 100%, 70%, ${(0.68 * pulse).toFixed(3)})`;
+    ctx.lineWidth = 7.2;
     ctx.beginPath();
     ctx.moveTo(-16, 0);
     ctx.lineTo(16, 0);
@@ -630,15 +645,18 @@ function drawLaserGadget(
     ctx.lineTo(15.5, 0);
     ctx.stroke();
 
-    // High-contrast glowing yellow arrowheads
-    ctx.fillStyle = '#ffea28';
+    // Warm honey-gold directional emitter arrowheads
+    ctx.fillStyle = '#ffe082';
+    ctx.strokeStyle = '#4d3245';
+    ctx.lineWidth = 1.2;
     for (const dir of [-1, 1]) {
       ctx.beginPath();
       ctx.moveTo(dir * 19.5, 0);
-      ctx.lineTo(dir * 13, -4);
-      ctx.lineTo(dir * 13, 4);
+      ctx.lineTo(dir * 12.5, -4.4);
+      ctx.lineTo(dir * 12.5, 4.4);
       ctx.closePath();
       ctx.fill();
+      ctx.stroke();
     }
     ctx.restore();
   };
@@ -647,11 +665,14 @@ function drawLaserGadget(
   if (kind === 'laser_v' || kind === 'laser_cross') drawBeamAxis(false);
 
   ctx.beginPath();
-  ctx.arc(0, 0, 5.5, 0, Math.PI * 2);
-  ctx.fillStyle = '#00f0ff';
+  ctx.arc(0, 0, 5.8, 0, Math.PI * 2);
+  ctx.fillStyle = '#8ee6f5';
   ctx.fill();
+  ctx.strokeStyle = '#4d3245';
+  ctx.lineWidth = 1.6;
+  ctx.stroke();
   ctx.beginPath();
-  ctx.arc(0, 0, 3, 0, Math.PI * 2);
+  ctx.arc(0, 0, 2.8, 0, Math.PI * 2);
   ctx.fillStyle = '#ffffff';
   ctx.fill();
 
@@ -678,34 +699,34 @@ function drawBombGadget(
 
   drawBloomGlow(ctx, atlas, 15, Math.max(w, h) * 0.96, 0.65 + pulse * 0.25);
 
-  // Industrial dark-steel chamfered Splat-Bomb crate
-  traceChamferRect(ctx, -hw, -hh, w, h, 8);
-  const bg = ctx.createRadialGradient(0, 0, 2, 0, 0, hw * 1.2);
-  bg.addColorStop(0, '#6b180e');
-  bg.addColorStop(0.65, '#2a0b10');
-  bg.addColorStop(1, '#14060b');
+  // V2 Matte Ceramic Coral-Gold Splat-Bomb Canister (unmistakably non-living!)
+  traceChamferRect(ctx, -hw, -hh, w, h, 9);
+  const bg = ctx.createRadialGradient(0, -3, 2, 0, 0, hw * 1.25);
+  bg.addColorStop(0, '#ff8e72');
+  bg.addColorStop(0.58, '#c94358');
+  bg.addColorStop(1, '#5e1d36');
   ctx.fillStyle = bg;
   ctx.fill();
 
-  // Industrial yellow-black caution tape bars top & bottom
+  // Warm Honey-Gold & Cocoa Caution Bars Top & Bottom
   ctx.save();
   ctx.clip();
-  ctx.fillStyle = '#ffea28';
-  ctx.fillRect(-hw, -hh, w, 6);
-  ctx.fillRect(-hw, hh - 6, w, 6);
-  ctx.fillStyle = INK_OUTLINE;
-  for (let sx = -w; sx < w; sx += 9) {
+  ctx.fillStyle = '#ffe285';
+  ctx.fillRect(-hw, -hh, w, 6.2);
+  ctx.fillRect(-hw, hh - 6.2, w, 6.2);
+  ctx.fillStyle = '#4d2838';
+  for (let sx = -w; sx < w; sx += 9.5) {
     ctx.beginPath();
     ctx.moveTo(sx, -hh);
     ctx.lineTo(sx + 4.5, -hh);
-    ctx.lineTo(sx + 1, -hh + 6);
-    ctx.lineTo(sx - 3.5, -hh + 6);
+    ctx.lineTo(sx + 1, -hh + 6.2);
+    ctx.lineTo(sx - 3.5, -hh + 6.2);
     ctx.closePath();
     ctx.fill();
 
     ctx.beginPath();
-    ctx.moveTo(sx, hh - 6);
-    ctx.lineTo(sx + 4.5, hh - 6);
+    ctx.moveTo(sx, hh - 6.2);
+    ctx.lineTo(sx + 4.5, hh - 6.2);
     ctx.lineTo(sx + 1, hh);
     ctx.lineTo(sx - 3.5, hh);
     ctx.closePath();
@@ -713,41 +734,41 @@ function drawBombGadget(
   }
   ctx.restore();
 
-  // Pulsing incandescent plasma fusion core
-  const coreR = 12 + pulse * 2.4;
+  // Pulsing Honey-Amber Fusion Star Core
+  const coreR = 11.5 + pulse * 2.2;
   const coreGrad = ctx.createRadialGradient(0, 0, 1, 0, 0, coreR);
-  coreGrad.addColorStop(0, 'rgba(255, 252, 215, 0.95)');
-  coreGrad.addColorStop(0.42, 'rgba(255, 132, 24, 0.78)');
-  coreGrad.addColorStop(0.85, 'rgba(255, 36, 24, 0.32)');
-  coreGrad.addColorStop(1, 'rgba(255, 30, 10, 0)');
+  coreGrad.addColorStop(0, 'rgba(255, 253, 224, 0.96)');
+  coreGrad.addColorStop(0.45, 'rgba(255, 178, 72, 0.82)');
+  coreGrad.addColorStop(0.85, 'rgba(255, 86, 64, 0.35)');
+  coreGrad.addColorStop(1, 'rgba(255, 60, 40, 0)');
   ctx.fillStyle = coreGrad;
   ctx.beginPath();
   ctx.arc(0, 0, coreR, 0, Math.PI * 2);
   ctx.fill();
 
-  // Rotating electric containment ring
+  // Rotating Ivory-Gold Containment Ring
   ctx.save();
-  ctx.rotate(time * 2.6 + tile.id);
+  ctx.rotate(time * 2.4 + tile.id);
   ctx.setLineDash([6, 4]);
   ctx.beginPath();
-  ctx.arc(0, 0, 13.5 + pulse * 1.4, 0, Math.PI * 2);
-  ctx.strokeStyle = '#ffea28';
-  ctx.lineWidth = 1.8;
+  ctx.arc(0, 0, 13.5 + pulse * 1.3, 0, Math.PI * 2);
+  ctx.strokeStyle = '#fff3b8';
+  ctx.lineWidth = 1.9;
   ctx.stroke();
   ctx.setLineDash([]);
   ctx.restore();
 
-  // Glowing electric orange rim
-  traceChamferRect(ctx, -hw, -hh, w, h, 8);
-  ctx.strokeStyle = `hsla(${hue}, 100%, 60%, 0.45)`;
-  ctx.lineWidth = 4.6;
+  // Crisp Warm Cocoa-Plum & Glowing Coral Rim
+  traceChamferRect(ctx, -hw, -hh, w, h, 9);
+  ctx.strokeStyle = `hsla(${hue}, 100%, 66%, 0.45)`;
+  ctx.lineWidth = 4.4;
   ctx.stroke();
-  ctx.strokeStyle = '#ff6a1a';
-  ctx.lineWidth = 2.2;
+  ctx.strokeStyle = '#ffe082';
+  ctx.lineWidth = 2;
   ctx.stroke();
 
   if (flash > 0.02) {
-    traceChamferRect(ctx, -hw, -hh, w, h, 8);
+    traceChamferRect(ctx, -hw, -hh, w, h, 9);
     ctx.fillStyle = `rgba(255, 255, 255, ${(flash * 0.85).toFixed(3)})`;
     ctx.fill();
   }
@@ -768,14 +789,14 @@ function drawBumperGadget(
 
   drawBloomGlow(ctx, atlas, 185, r * 2.4, 0.6);
 
-  // Crackling electric cyan pinball shock-ring framing the bouncy puffer bumper!
+  // The outer ring expands on impact.
   ctx.beginPath();
   ctx.arc(0, 0, r * 1.24 * pulse, 0, Math.PI * 2);
   ctx.strokeStyle = 'rgba(0, 240, 255, 0.72)';
   ctx.lineWidth = 2.2;
   ctx.stroke();
 
-  const img = getArtImage('mob_bumper');
+  const img = getArtImage('gadget_bumper');
   if (img) {
     const drawSize = r * 2.35;
     ctx.drawImage(img, -drawSize * 0.5, -drawSize * 0.5, drawSize, drawSize);
@@ -809,14 +830,18 @@ function drawBlackHoleHazard(
 
   drawBloomGlow(ctx, atlas, 275, r * 2.6, 0.72);
 
-  // Tilted glowing cosmic accretion disk
+  // Tilted lilac orbit and its golden satellite
   ctx.save();
   ctx.rotate(rot * 0.38);
-  ctx.strokeStyle = 'rgba(196, 88, 255, 0.6)';
-  ctx.lineWidth = 3.4;
+  ctx.strokeStyle = '#d4b8ff';
+  ctx.lineWidth = 2.2;
   ctx.beginPath();
-  ctx.ellipse(0, 0, r * 1.26, r * 0.55, 0, 0, Math.PI * 2);
+  ctx.ellipse(0, 0, r * 1.19, r * 0.58, 0, 0, Math.PI * 2);
   ctx.stroke();
+  ctx.beginPath();
+  ctx.arc(r * 1.19, 0, 2.7, 0, Math.PI * 2);
+  ctx.fillStyle = '#ffe4a1';
+  ctx.fill();
   ctx.restore();
 
   // Rapidly swirling violet-magenta plasma arcs
@@ -826,7 +851,7 @@ function drawBlackHoleHazard(
     const a0 = (k * Math.PI * 2) / 3;
     ctx.beginPath();
     ctx.arc(0, 0, r * 0.92, a0, a0 + Math.PI * 0.5);
-    ctx.strokeStyle = k === 0 ? '#ff6be6' : '#b26bff';
+    ctx.strokeStyle = k === 0 ? '#ffabcf' : '#a180ff';
     ctx.lineWidth = 2.4;
     ctx.lineCap = 'round';
     ctx.stroke();
@@ -1271,7 +1296,7 @@ export function renderHeroPortrait(
     ctx.translate(cssSize * 0.5, cssSize * 0.52);
     ctx.scale(breathe, breathe);
     if (locked) {
-      ctx.filter = 'brightness(0.32) saturate(0.25)';
+      ctx.globalAlpha = 0.83;
     }
     ctx.drawImage(img, -cssSize * 0.5, -cssSize * 0.52, cssSize, cssSize);
     ctx.restore();
@@ -1283,22 +1308,5 @@ export function renderHeroPortrait(
     ctx.fillRect(0, 0, cssSize, cssSize);
   }
 
-  if (locked) {
-    ctx.save();
-    ctx.fillStyle = 'rgba(8, 10, 20, 0.35)';
-    ctx.fillRect(0, 0, cssSize, cssSize);
-    ctx.font = `900 ${Math.round(cssSize * 0.34)}px system-ui, sans-serif`;
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.88)';
-    ctx.fillText('🔒', cssSize * 0.5, cssSize * 0.54);
-    ctx.restore();
-  } else {
-    // Subtle luminous electric hero rim gleam
-    ctx.save();
-    ctx.strokeStyle = `hsla(${def.inkHue}, 100%, 66%, 0.65)`;
-    ctx.lineWidth = 2.5;
-    ctx.strokeRect(1.25, 1.25, cssSize - 2.5, cssSize - 2.5);
-    ctx.restore();
-  }
+  // The card already indicates the lock. Leave the illustration visible.
 }

@@ -1,26 +1,40 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg">
   <defs>
-    <radialGradient id="slimeLime" cx="38%" cy="30%" r="72%">
-      <stop offset="0%" stop-color="#eeff88"/>
-      <stop offset="48%" stop-color="#9be800"/>
-      <stop offset="100%" stop-color="#3c8a00"/>
+    <radialGradient id="mlBody" cx="46%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#faffde"/>
+      <stop offset="56%" stop-color="#c9f29b"/>
+      <stop offset="100%" stop-color="#8bd697"/>
     </radialGradient>
   </defs>
-  <path d="M114 44 C118 18 144 12 154 28 C160 38 146 48 144 58 Z" fill="url(#slimeLime)" stroke="#120d1d" stroke-width="8" stroke-linejoin="round"/>
-  <path d="M36 122 C36 66 66 44 128 44 C190 44 220 66 220 122 C220 186 196 220 128 220 C60 220 36 186 36 122 Z" fill="url(#slimeLime)" stroke="#120d1d" stroke-width="9"/>
-  <path d="M46 156 C58 194 92 212 128 212 C164 212 198 194 210 156 C192 182 162 194 128 194 C94 194 64 182 46 156 Z" fill="#2c6b00" opacity="0.55"/>
-  <ellipse cx="82" cy="76" rx="28" ry="12" transform="rotate(-18 82 76)" fill="#ffffff" opacity="0.72"/>
-  <circle cx="122" cy="64" r="6.5" fill="#ffffff" opacity="0.78"/>
-  <ellipse cx="64" cy="144" rx="14" ry="8" fill="#ff5e9e" opacity="0.58"/>
-  <ellipse cx="192" cy="144" rx="14" ry="8" fill="#ff5e9e" opacity="0.58"/>
-  <ellipse cx="92" cy="120" rx="22" ry="25" fill="#ffffff" stroke="#120d1d" stroke-width="7"/>
-  <ellipse cx="164" cy="120" rx="22" ry="25" fill="#ffffff" stroke="#120d1d" stroke-width="7"/>
-  <ellipse cx="96" cy="122" rx="12" ry="15" fill="#120d1d"/>
-  <ellipse cx="160" cy="122" rx="12" ry="15" fill="#120d1d"/>
-  <circle cx="90" cy="113" r="6.5" fill="#ffffff"/>
-  <circle cx="154" cy="113" r="6.5" fill="#ffffff"/>
-  <circle cx="101" cy="129" r="3" fill="#ffffff"/>
-  <circle cx="165" cy="129" r="3" fill="#ffffff"/>
-  <path d="M98 152 Q128 178 158 152 Q148 184 128 184 Q108 184 98 152 Z" fill="#ff3b74" stroke="#120d1d" stroke-width="6.5" stroke-linejoin="round"/>
-  <polygon points="109,156 120,168 128,158" fill="#ffffff" stroke="#120d1d" stroke-width="3.5" stroke-linejoin="round"/>
+  <!-- Fluffy bear-mochi ears -->
+  <circle cx="62" cy="70" r="19" fill="#c9f29b" stroke="#4f3240" stroke-width="4"/>
+  <circle cx="63" cy="71" r="9" fill="#ffb8cc" opacity="0.7"/>
+  <circle cx="158" cy="70" r="19" fill="#c9f29b" stroke="#4f3240" stroke-width="4"/>
+  <circle cx="157" cy="71" r="9" fill="#ffb8cc" opacity="0.7"/>
+  <!-- Squishy matte mochi pudding body -->
+  <path d="M34 140 C32 82 64 56 110 56 C156 56 188 82 186 140 C184 176 156 190 110 190 C64 190 36 176 34 140 Z" fill="url(#mlBody)" stroke="#4f3240" stroke-width="4.5" stroke-linejoin="round"/>
+  <!-- Soft pastel shadow rim along right underside -->
+  <path d="M168 92 C180 114 182 150 164 172 C148 184 126 188 100 187 C134 182 156 168 164 140 C168 122 168 106 168 92 Z" fill="#63b585" opacity="0.34"/>
+  <!-- Creamy soft belly patch -->
+  <ellipse cx="110" cy="160" rx="38" ry="20" fill="#fffef2" opacity="0.68"/>
+  <!-- Stubby tucked paws -->
+  <ellipse cx="66" cy="158" rx="13" ry="9.5" fill="#c9f29b" stroke="#4f3240" stroke-width="3.6" transform="rotate(-18 66 158)"/>
+  <ellipse cx="154" cy="158" rx="13" ry="9.5" fill="#c9f29b" stroke="#4f3240" stroke-width="3.6" transform="rotate(18 154 158)"/>
+  <!-- Leafy sprout on crown -->
+  <path d="M110 56 C103 34 120 26 128 38 C120 44 114 50 111 56 Z" fill="#92db9e" stroke="#4f3240" stroke-width="3.6" stroke-linejoin="round"/>
+  <!-- Wide-set Chiikawa-style sparkly dark-plum eyes -->
+  <g>
+    <ellipse cx="78" cy="124" rx="10.5" ry="13" fill="#4a2b3b"/>
+    <ellipse cx="75.5" cy="119" rx="3.8" ry="4.6" fill="#ffffff"/>
+    <circle cx="82" cy="129" r="2.2" fill="#fff5b8"/>
+  </g>
+  <g>
+    <ellipse cx="142" cy="124" rx="10.5" ry="13" fill="#4a2b3b"/>
+    <ellipse cx="139.5" cy="119" rx="3.8" ry="4.6" fill="#ffffff"/>
+    <circle cx="146" cy="129" r="2.2" fill="#fff5b8"/>
+  </g>
+  <!-- Rosy watercolor cheeks + ω mouth -->
+  <ellipse cx="58" cy="138" rx="13" ry="7.5" fill="#ff94b2" opacity="0.62"/>
+  <ellipse cx="162" cy="138" rx="13" ry="7.5" fill="#ff94b2" opacity="0.62"/>
+  <path d="M99 133 Q104.5 141 110 133 Q115.5 141 121 133" fill="none" stroke="#4f3240" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
 </svg>
