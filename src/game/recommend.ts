@@ -104,7 +104,7 @@ export function recommendRemodel(s: GameSnapshot): Advice<WeaponRemodelId> | und
 }
 
 export function recommendEvent(s: GameSnapshot): BossEventId | undefined {
-  const weak = s.coreHealth < s.maxCoreHealth || s.coreShield <= 1;
+  const weak = (!s.endlessAbyss && s.coreHealth < s.maxCoreHealth) || s.coreShield <= 1;
   const upgrades = s.circuitSlots.filter(id => id && s.perks[id] < PERK_DEFS[id].maxStacks).length;
   const priorities: BossEventId[] = [];
   if (weak) priorities.push('nano_repair');

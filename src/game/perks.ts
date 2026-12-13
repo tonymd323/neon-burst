@@ -1,5 +1,8 @@
 import type {
   BoonChamberInfo,
+  BossCurse,
+  TrialObjective,
+  Tile,
   BossEventDef,
   CircuitRole,
   CrisisTierConfig,
@@ -601,7 +604,7 @@ export const BOSS_EVENTS: BossEventDef[] = [
     id: 'nano_repair',
     name: '纳米维修站',
     icon: '🛠️',
-    description: '修复 1 点生命与 2 点护盾，溢盾转为 35% 超载，刷新 +1',
+    description: '缺血时回 1 点生命，满血时改回 1 点护盾。刷新 +1',
   },
   {
     id: 'core_expand',
@@ -642,10 +645,39 @@ export function rollBossEventChoices(
   return picked;
 }
 
+export const BOSS_CURSES = {
+  drain: { label: '充能', early: 35, deep: 50 },
+  weaken: { label: '弹伤', early: 12, deep: 20 },
+  shortage: { label: '主球', early: 15, deep: 22 },
+} satisfies Record<BossCurse, {label: string; early: number; deep: number}>;
+
+export function cursePenalty(id: BossCurse, wave: number): number {
+  return wave >= 30 ? BOSS_CURSES[id].deep : BOSS_CURSES[id].early;
+}
+
+export function rollBossCurse(previous: BossCurse | null, rng = Math.random): BossCurse {
+  const choices = (Object.keys(BOSS_CURSES) as BossCurse[]).filter(id => id !== previous);
+  return choices[Math.floor(rng() * choices.length)]!;
+}
+
+// Freeze the objective when the wave spawns. Destroying targets must never move the goalposts.
+export function planTrial(wave: number, tiles: Tile[], balls: number): TrialObjective | null {
+  if (wave <= 15 || wave % 5 === 0) return null;
+  const enemies = tiles.filter(t => t.hp > 0 && (t.kind === 'square' || t.kind.startsWith('tri_')));
+  if (!enemies.length) return null;
+  const theme = abyssTrial(wave).id;
+  const elites = enemies.filter(t => t.isElite).length;
+  if (theme === 'elite' && elites) return {id: 'elite', target: wave >= 41 && elites >= 4 ? 2 : 1};
+  if (theme === 'combo' && enemies.length >= 3) {
+    return {id: 'combo', target: Math.min(wave >= 36 ? 24 : 18, enemies.length * 3, Math.max(4, balls))};
+  }
+  return {id: 'hunt', target: Math.min(wave >= 31 ? 4 : 3, Math.ceil(enemies.length / 2))};
+}
+
 export const ABYSS_TRIALS = [
-  { id: 'hunt', goal: '击杀 3 敌' },
-  { id: 'combo', goal: '达成 18 连击' },
-  { id: 'elite', goal: '清除精英' },
+  { id: 'hunt' },
+  { id: 'combo' },
+  { id: 'elite' },
 ] as const;
 
 export function abyssTrial(wave: number) {
@@ -658,7 +690,7 @@ export const ABYSS_POWERS: BossEventDef[] = [
     id: 'nano_repair',
     name: '反击壁垒',
     icon: '🛡️',
-    description: '立即修复 1 生命并补 2 盾。28 连击回 1 盾（每 2 波限 1 次），护盾承伤 +35% 超载',
+    description: '切换到壁垒补 1 盾，续用不补。28 连击可回 1 盾，每 5 波限一次，与击杀修盾共用两波冷却。护盾承伤 +35% 超载',
   },
   {
     id: 'core_expand',

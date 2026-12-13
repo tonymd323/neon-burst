@@ -350,7 +350,7 @@ export const CUBE_POWER_DEFS: Record<CubePowerId, CubePowerDef> = {
     name: '破阵回盾模块',
     icon: '🛡️',
     unlockCost: 140,
-    desc: '击败任意波次首领后立即回复 +1 点核心护盾',
+    desc: '击败首领回 1 盾，与前两次首领的基础奖励不叠加',
   },
   cube_reroll_tome: {
     id: 'cube_reroll_tome',
@@ -477,7 +477,7 @@ export const TACTICAL_DRINK_DEFS: Record<TacticalDrinkId, TacticalDrinkDef> = {
     name: '纳米气泡护盾水',
     icon: '🛡️',
     cost: 80,
-    desc: '护盾上限 +1，每次击败首领后重置一次免死，保留 1 生命',
+    desc: '护盾上限 +1，每局免死一次，保留 1 生命',
   },
   drink_lucky_fizz: {
     id: 'drink_lucky_fizz',

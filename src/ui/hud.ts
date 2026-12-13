@@ -2,8 +2,9 @@ import { coreAdvice, levelsToAwaken, nextPerks, perkRoutes, recommendEvent, reco
 import { ABYSS_TEXT, CORE_TEXT, EVENT_TEXT, PERK_TEXT, REMODEL_TEXT, WEAPON_TEXT } from './choiceText';
 import {
   ABYSS_POWERS,
+  BOSS_CURSES,
+  cursePenalty,
   BOSS_EVENTS,
-  abyssTrial,
   CIRCUIT_ROLE_LABELS,
   CRISIS_TIERS,
   PERK_DEFS,
@@ -2390,13 +2391,22 @@ export class GameHUD {
     }
     const basics = group('核心、护盾与深渊');
     for (const c of Object.values(STARTER_CORES)) entry(basics, badge(c.id, c.name), [c.description, c.ultimateDesc]);
+    entry(basics, badge('emp_breaker', '首领压制'), [
+      '第 10 波起，首领随机削弱充能、弹伤或主球数量，相邻两战不会重复。',
+      '第 10、20、30 波起分别持续 1、2、3 轮。第 30 波起减益加强。打到半血，下轮提前解除。',
+    ]);
+    entry(basics, badge('heavy_impact', '怪物强化'), [
+      '甲 · 前 3 次直接受击减伤 40%，精英为 5 次。',
+      '盾 · 撑过第一轮就获得 1 层护盾。',
+      '怒 · 触底多扣 1 点。每波最多新增一只，不与疾行叠加。',
+    ]);
     entry(basics, badge('shield', '生存与充能'), [
       '红色向下箭头表示本轮触底。普通怪扣 1，精英扣 2，首领扣 4。首领撞击当轮不会再狂暴。',
       '第 17 波起，闪电怪会蓄力。黄色数字是剩余轮数，红色闪电是本轮伤害。打碎它就能阻止攻击。',
       '第 25、45 波起，首领狂暴倒计时各缩短一轮，最少 3 轮。',
-      '先扣护盾，再扣生命。破盾回能 50%，击败首领回 1 盾。累计击杀也能修盾，每两波最多 1 次。',
+      '先扣盾再扣血。第 5、10 波击败首领回 1 盾，此后需要装备破阵回盾模块。击杀修盾每两波最多一次。',
       '肉鸽每轮可以放一次大招。再充满时，能量会留到下一轮。',
-      '第 15 波后可进深渊，每 5 波更换战术。主弹超过 120 颗的部分会折算成伤害。',
+      '深渊试炼按场上怪物设目标。清光怪物也算成功，炸弹不计。触底或闪电造成伤害时，试炼不会重复扣血。',
     ]);
     for (const e of [...BOSS_EVENTS, ...ABYSS_POWERS]) entry(basics, badge(e.id, e.name), [e.description]);
   }
@@ -2918,16 +2928,25 @@ export class GameHUD {
       this.shieldPill.classList.toggle('is-critical', snapshot.coreHealth <= 1 && !snapshot.coreShield);
     }
 
-    const stageKey = `${snapshot.wave}:${snapshot.abyssPower}:${!!snapshot.chargeTurns}:${snapshot.mode}:${snapshot.stageName}:${snapshot.crisisTier}:${snapshot.endlessAbyss}`;
+    const progress = Math.min(snapshot.trialProgress, snapshot.trial?.target ?? 0);
+    const stageKey = `${snapshot.bossCurse}:${snapshot.curseTurns}:${progress}:${snapshot.wave}:${snapshot.abyssPower}:${!!snapshot.chargeTurns}:${snapshot.mode}:${snapshot.stageName}:${snapshot.crisisTier}:${snapshot.endlessAbyss}`;
     if (stageKey !== this.prevStageKey) {
       this.prevStageKey = stageKey;
+      this.stageBadge.classList.toggle('is-curse', !!snapshot.bossCurse);
       if (snapshot.mode === 'zen') {
         this.stageBadge.textContent = '🫧 禅意无尽 · 自由解压';
       } else {
         const stance = ABYSS_POWERS.find(p => p.id === snapshot.abyssPower);
-        const goal = abyssTrial(snapshot.wave).goal + ' 或清场，否则 −1';
-        this.stageBadge.textContent = !stance ? `${snapshot.stageName} · 危机${romanTier(snapshot.crisisTier)}`
-          : snapshot.bossTurnsLeft !== null ? stance.name : snapshot.chargeTurns ? goal : stance.name + ' · ' + goal;
+        const trial = snapshot.trial;
+        if (snapshot.bossCurse) {
+          this.stageBadge.textContent = BOSS_CURSES[snapshot.bossCurse].label + ' −' + cursePenalty(snapshot.bossCurse, snapshot.wave) + '% · ' + snapshot.curseTurns + '轮';
+        } else if (trial && snapshot.endlessAbyss) {
+          const goal = { hunt: '击杀', combo: '连击', elite: '击杀精英' }[trial.id];
+          this.stageBadge.textContent = progress >= trial.target ? '试炼完成 ✓'
+            : goal + ' ' + progress + '/' + trial.target + ' 或清场，否则 −1';
+        } else {
+          this.stageBadge.textContent = stance?.name ?? `${snapshot.stageName} · 危机${romanTier(snapshot.crisisTier)}`;
+        }
       }
     }
 
@@ -3148,7 +3167,7 @@ export class GameHUD {
     const pick = recommendEvent(snapshot);
     this.eventModal.querySelector('.perk-title')!.textContent = abyss ? '深渊战术' : '战后补给';
     this.eventModal.querySelector('.perk-subtitle')!.textContent = abyss
-      ? '每波' + abyssTrial(snapshot.wave).goal + '或清场，首领战除外'
+      ? '目标随敌人数量调整，清场也算成功'
       : '生命 ' + snapshot.coreHealth + '/' + snapshot.maxCoreHealth + '　护盾 ' + snapshot.coreShield + '/' + snapshot.maxCoreShield;
     this.eventSlots.forEach((slot, i) => {
       const ev = snapshot.eventChoices[i];
@@ -3161,7 +3180,9 @@ export class GameHUD {
       slot.name.textContent = ev.name;
       slot.tag.hidden = !abyss;
       slot.tag.textContent = snapshot.abyssPower === ev.id ? '续用' : '5 波';
-      slot.desc.textContent = abyss ? ABYSS_TEXT[ev.id] ?? ev.description :
+      slot.desc.textContent = abyss && ev.id === 'nano_repair' && snapshot.abyssPower === ev.id
+        ? '续用不立即补盾。28 连击可回 1 盾，限一次。'
+        : abyss ? ABYSS_TEXT[ev.id] ?? ev.description :
         ev.id === 'forge_anvil' && snapshot.weaponRemodels.length >= 2 ? '多 3 颗弹珠、一个高级技能和两次刷新。' : EVENT_TEXT[ev.id];
       this.markChoice(slot, ev.id === pick);
     });

@@ -5,6 +5,7 @@ import {
   GRID_OFFSET_Y,
   GRID_ROWS,
   type BossArchetype,
+  type EnemyBuff,
   type GameEvent,
   type GameMode,
   type Tile,
@@ -109,7 +110,8 @@ export interface DamageTileOptions {
 
 // A fast enemy can always take its second step when that step crosses the line.
 export function breachDamage(tile: Tile): number {
-  return tile.kind === 'boss_core' ? 4 : tile.isElite ? 2 : 1;
+  if (tile.kind === 'boss_core') return 4;
+  return (tile.isElite ? 2 : 1) + Number(tile.buff === 'fury');
 }
 
 export function pendingBreach(tile: Tile): number {
@@ -120,6 +122,7 @@ export function pendingBreach(tile: Tile): number {
 
 export interface RoguelikeAdvanceOutcome {
   eliteBreaches: number;
+  furyDamage: number;
   chargedDamage: number;
   bossBreached: boolean;
   shieldDamage: number;
@@ -133,6 +136,7 @@ export class BoardManager {
   private rng: () => number = createMulberry32(createEntropySeed());
   private waveHistory: WaveHistory = createWaveHistory();
   private lastSpawnWave = 1;
+  private buffRng: (() => number) | null = null;
 
   reset(seed?: number): void {
     this.tiles = [];
@@ -140,7 +144,9 @@ export class BoardManager {
     this.lastWaveMeta = null;
     this.waveHistory = createWaveHistory();
     this.lastSpawnWave = 1;
-    this.rng = createMulberry32(seed ?? createEntropySeed());
+    const layoutSeed = seed ?? createEntropySeed();
+    this.rng = createMulberry32(layoutSeed);
+    this.buffRng = createMulberry32(layoutSeed ^ 0x725ab);
   }
 
   hasBoss(): boolean {
@@ -466,7 +472,38 @@ export class BoardManager {
       }
     }
 
+    if (mode === 'roguelite' && wave >= 8) this.assignBuffs(spawned, wave, options?.rng ?? this.buffRng ?? this.rng);
     this.lastWaveMeta = plan.meta;
+  }
+
+  private assignBuffs(spawned: Tile[], wave: number, rng: () => number): void {
+    // Alternate ordinary and elite picks, leaving at least one candidate unbuffed.
+    const pool = spawned.filter(t => !t.chargeTurns && (t.kind === 'square' || t.kind.startsWith('tri_')));
+    const limit = Math.min(Math.max(0, pool.length - 1), wave < 16 ? 1 : wave < 31 ? 2 : wave < 46 ? 3 : 4);
+    const used = new Set<EnemyBuff>();
+    const shields = this.tiles.filter(t => t.kind !== 'boss_core' && t.shieldHp);
+    let shieldSlots = Math.min(5 - shields.length, 2 - spawned.filter(t => t.shieldHp).length);
+    for (let i = 0; i < limit; i++) {
+      const preferred = pool.filter(t => !!t.isElite === (i % 2 === 1));
+      const candidates = preferred.length ? preferred : pool;
+      const tile = candidates[Math.floor(rng() * candidates.length)]!;
+      pool.splice(pool.indexOf(tile), 1);
+      const near = (t: Tile) => Math.max(Math.abs(t.col - tile.col), Math.abs(t.row - tile.row)) < 2;
+      const types: EnemyBuff[] = [];
+      if (!this.tiles.some(t => t.buff === 'shell' && near(t))) types.push('shell');
+      if (shieldSlots > 0 && !shields.some(near)) types.push('ward');
+      if (wave >= 16 && !tile.fastStep && !used.has('fury')) types.push('fury');
+      if (!types.length) continue;
+      const fresh = types.filter(id => !used.has(id));
+      const choices = fresh.length ? fresh : types;
+      tile.buff = choices[Math.floor(rng() * choices.length)]!;
+      used.add(tile.buff);
+      if (tile.buff === 'ward') {
+        shields.push(tile);
+        shieldSlots--;
+      }
+      if (tile.buff === 'shell') tile.armorHits = tile.isElite ? 5 : 3;
+    }
   }
 
   private applyShieldElite(tile: Tile, shieldHits: number): void {
@@ -557,7 +594,7 @@ export class BoardManager {
           x: center.x,
           y: center.y,
           hue: 22,
-          kind: tile.kind,
+          kind: tile.kind, elite: !!tile.isElite,
           combo: 1,
         });
       }
@@ -627,12 +664,18 @@ export class BoardManager {
     let shieldDamage = 0;
     let breachedCount = 0;
     let eliteBreaches = 0;
+    let furyDamage = 0;
     let chargedDamage = 0;
     const survivors: Tile[] = [];
 
     for (const tile of this.tiles) {
       const reachesLine = isSolidTile(tile.kind) && tile.row + tile.heightCells - 1 >= 10;
       if (!reachesLine) {
+        if (tile.buff === 'ward') {
+          tile.shieldHp = Math.max(1, tile.shieldHp ?? 0);
+          tile.maxShieldHp = Math.max(tile.shieldHp, tile.maxShieldHp ?? 0);
+          tile.buff = undefined;
+        }
         if (tile.chargeTurns && --tile.chargeTurns === 0) {
           chargedDamage += tile.chargeDamage ?? 1;
         }
@@ -645,6 +688,7 @@ export class BoardManager {
       } else {
         breachedCount++;
         if (tile.isElite) eliteBreaches++;
+        if (tile.buff === 'fury') furyDamage++;
         shieldDamage += breachDamage(tile);
         // Escapes aren't kills. Never grant score, recharge or kill-chain rewards.
       }
@@ -663,7 +707,7 @@ export class BoardManager {
       shieldDamage += breachDamage(boss);
       breachedCount++;
     }
-    return { bossBreached, shieldDamage, breachedCount, eliteBreaches, chargedDamage };
+    return { bossBreached, shieldDamage, breachedCount, eliteBreaches, furyDamage, chargedDamage };
   }
 
   triggerZenShield(onEvent?: (ev: GameEvent) => void): number {
@@ -682,7 +726,7 @@ export class BoardManager {
             x: center.x,
             y: center.y,
             hue: tile.hue,
-            kind: tile.kind,
+            kind: tile.kind, elite: !!tile.isElite,
             combo: 1,
           });
         }
@@ -771,6 +815,10 @@ export class BoardManager {
       rawDamage *= 1.18;
     }
 
+    if (tile.buff === 'shell' && tile.armorHits) {
+      rawDamage *= 0.6;
+      if (--tile.armorHits === 0) tile.buff = undefined;
+    }
     if (source?.discharge) rawDamage += tile.maxHp * (tile.kind === 'boss_core' ? 0.035 : 0.15);
     const appliedDamage = Math.min(tile.hp, Math.max(1, Math.round(rawDamage)));
     tile.hp = Math.max(0, tile.hp - appliedDamage);
@@ -808,7 +856,7 @@ export class BoardManager {
       x: center.x,
       y: center.y,
       hue: tile.hue,
-      kind: tile.kind,
+      kind: tile.kind, elite: !!tile.isElite,
       combo: baseCombo,
     });
 
@@ -934,7 +982,7 @@ export class BoardManager {
             x: vCenter.x,
             y: vCenter.y,
             hue: victim.hue,
-            kind: victim.kind,
+            kind: victim.kind, elite: !!victim.isElite,
             combo: baseCombo + chainStep,
           });
           if (victim.kind === 'bomb' && !explodedBombIds.has(victim.id)) {

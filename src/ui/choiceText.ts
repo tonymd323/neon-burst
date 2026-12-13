@@ -43,7 +43,7 @@ export const REMODEL_TEXT: Record<WeaponRemodelId, string> = {
 };
 
 export const EVENT_TEXT: Record<BossEventId, string> = {
-  nano_repair: '回 1 点生命、2 点护盾，多一次刷新。',
+  nano_repair: '缺血回 1 血，满血回 1 盾。刷新 +1。',
   core_expand: '多 4 颗弹珠，巨力重锤升 1 级。',
   abyss_bargain: '用 1 点生命换高级技能和满能量，至少留 1 点。',
   circuit_overclock: '已装的连招技能各升 1 级，大招充能 50%。',
@@ -51,7 +51,7 @@ export const EVENT_TEXT: Record<BossEventId, string> = {
 };
 
 export const ABYSS_TEXT: Partial<Record<BossEventId, string>> = {
-  nano_repair: '回 1 血、2 盾。连击能回盾，挨打能充能。',
+  nano_repair: '补 1 盾。28 连击可再回 1 盾，限一次。',
   core_expand: '打到 16、32 连击时，激光扫过血量最高的怪。',
   abyss_bargain: '用 1 血换每波满能量，金球必暴击，无法回盾。',
 };

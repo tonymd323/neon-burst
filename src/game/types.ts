@@ -22,6 +22,10 @@ export type GamePhase =
   | 'VICTORY_PROMPT'
   | 'GAME_OVER';
 
+export type BossCurse = 'drain' | 'weaken' | 'shortage';
+export type EnemyBuff = 'shell' | 'fury' | 'ward';
+export type TrialObjective = { id: 'hunt' | 'combo' | 'elite'; target: number };
+
 export type TileKind =
   | 'square'
   | 'tri_tl'
@@ -403,6 +407,8 @@ export interface Tile {
   isElite?: boolean;
   chargeTurns?: number;
   chargeDamage?: number;
+  buff?: EnemyBuff;
+  armorHits?: number;
   corroded?: boolean;
   cryoFrozen?: boolean;
   burnStacks?: number;
@@ -477,7 +483,7 @@ export interface AimPreview {
 
 export type GameEvent =
   | { type: 'brick_hit'; x: number; y: number; hue: number; combo: number; crit: boolean; damage: number }
-  | { type: 'brick_destroy'; x: number; y: number; hue: number; kind: TileKind; combo: number }
+  | { type: 'brick_destroy'; x: number; y: number; hue: number; kind: TileKind; combo: number; elite?: boolean }
   | { type: 'shield_break'; x: number; y: number; fullBreak: boolean }
   | { type: 'burn_tick'; x: number; y: number; damage: number }
   | { type: 'boss_phase'; x: number; y: number; name: string }
@@ -536,6 +542,10 @@ export interface GameSnapshot {
   bossChargingLine: boolean;
   chargeTurns: number;
   chargeDamage: number;
+  bossCurse: BossCurse | null;
+  curseTurns: number;
+  trial: TrialObjective | null;
+  trialProgress: number;
   coreShield: number;
   maxCoreShield: number;
   bossTurnsLeft: number | null;

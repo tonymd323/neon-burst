@@ -8,6 +8,8 @@ import {
   BallSkinId,
   BoonChamberInfo,
   BossEventDef,
+  BossCurse,
+  TrialObjective,
   BossEventId,
   CELL_SIZE,
   GRID_COLS,
@@ -56,7 +58,9 @@ import {
 import {
   BOSS_EVENTS,
   ABYSS_POWERS,
-  abyssTrial,
+  planTrial,
+  rollBossCurse,
+  cursePenalty,
   PERK_DEFS,
   STARTER_CORES,
   STARTER_CORE_LIST,
@@ -199,8 +203,20 @@ export class GameEngine {
   private runDrinks = new Set<TacticalDrinkId>();
   private rescueReady = false;
   private abyssPower: BossEventId | null = null;
+  private barrierUsed = false;
   private enrageDamage = 2;
   private turnKills = 0;
+  private eliteKills = 0;
+  private trial: TrialObjective | null = null;
+  private lastCurse: BossCurse | null = null;
+  private curseTurns = 0;
+
+  private get trialProgress(): number {
+    if (!this.trial) return 0;
+    if (this.trial.id === 'elite') return this.eliteKills;
+    if (this.trial.id === 'combo') return this.phase === 'FIRING' ? this.combo : 0;
+    return this.turnKills;
+  }
   private stolenShield = false;
   private stolenShieldThisCycle = false;
   private shieldChargeKills = 0;
@@ -692,6 +708,7 @@ export class GameEngine {
     this.coreHealth = this.maxCoreHealth;
     this.runDrinks.clear();
     this.abyssPower = null;
+    this.barrierUsed = false;
     this.enrageDamage = 2;
     this.resetReactions();
 
@@ -758,6 +775,9 @@ export class GameEngine {
     this.defeatReason = null;
     this.victoryAchieved = false;
     this.endlessAbyss = false;
+    this.lastCurse = null;
+    this.curseTurns = 0;
+    this.trial = null;
     this.runDurationSec = 0;
     this.rerollsLeft = 3 + metaBonuses.bonusRerolls + drinkBonusRerolls;
     this.knownSynergies.clear();
@@ -912,7 +932,7 @@ export class GameEngine {
       this.grantPerk(pick);
       this.spawnFloatingText(BOARD_WIDTH / 2, LAUNCH_Y - 60, '+' + pick.name, 48, 1.05);
     } else {
-      this.coreHealth = Math.min(this.maxCoreHealth, this.coreHealth + 1);
+      this.rerollsLeft++;
     }
   }
 
@@ -924,21 +944,18 @@ export class GameEngine {
     if (!isValid) return;
 
     if (this.endlessAbyss) {
+      const switching = this.abyssPower !== eventId;
       this.abyssPower = eventId;
-      if (eventId === 'nano_repair') {
-        this.coreHealth = Math.min(this.maxCoreHealth, this.coreHealth + 1);
-        this.restoreShield(2);
+      this.barrierUsed = false;
+      if (eventId === 'nano_repair' && switching) {
+        this.restoreShield(1);
       } else if (eventId === 'abyss_bargain') {
         this.coreHealth = Math.max(1, this.coreHealth - 1);
         this.overdriveCharge = 100;
       }
     } else if (eventId === 'nano_repair') {
-      this.coreHealth = Math.min(this.maxCoreHealth, this.coreHealth + 1);
-      const maxShield = this.getEffectiveMaxShield();
-      if (this.coreShield + 2 > maxShield) {
-        this.overdriveCharge = Math.min(100, this.overdriveCharge + 35);
-      }
-      this.restoreShield(2);
+      if (this.coreHealth < this.maxCoreHealth) this.coreHealth++;
+      else this.restoreShield(1);
       this.rerollsLeft++;
     } else if (eventId === 'core_expand') {
       this.totalBalls += 4;
@@ -1092,10 +1109,12 @@ export class GameEngine {
     const weaponBallMult = isHeavyRoller ? 0.85 : 1;
     const ballRadius = BALL_RADIUS * (isHeavyRoller ? 1.16 : 1) * (hasHeavySlug ? 1.25 : 1);
 
+    const curse = this.curseTurns ? this.lastCurse : null;
+    const curseMult = curse ? 1 - cursePenalty(curse, this.wave) / 100 : 1;
     const baseDamage = Math.max(
       1,
       (1 + stats.baseDamageBonus) * stats.damageMultiplier * metaBonuses.damageMult *
-        weaponDmgMult * (this.totalBalls / Math.max(1, volleySize)),
+        weaponDmgMult * (curse === 'weaken' ? curseMult : 1) * (this.totalBalls / Math.max(1, volleySize)),
     );
     const primaryDamage = isOd
       ? Math.max(baseDamage + 1, baseDamage * stats.overdriveDamageMult)
@@ -1110,7 +1129,7 @@ export class GameEngine {
     const minBalls = hasHeavySlug ? 4 : 1;
     const mainCount = Math.max(
       minBalls,
-      Math.round(volleySize * stats.ballCountMultiplier * weaponBallMult),
+      Math.round(volleySize * stats.ballCountMultiplier * weaponBallMult * (curse === 'shortage' ? curseMult : 1)),
     );
     const totalSideBalls =
       stats.twinSideBalls + (stats.twinRatio > 0 ? Math.floor(mainCount * stats.twinRatio) : 0);
@@ -1587,6 +1606,11 @@ export class GameEngine {
       runDrinks: Array.from(this.runDrinks),
       abyssPower: this.abyssPower,
       bossAttack: this.enrageDamage,
+      bossCurse: this.curseTurns ? this.lastCurse : null,
+      curseTurns: this.curseTurns,
+      trial: this.trial,
+      trialProgress: this.trial && !this.board.tiles.some(t => t.hp > 0 && isSolidTile(t.kind) && t.kind !== 'bomb')
+        ? this.trial.target : this.trialProgress,
       bossChargingLine: !!boss && pendingBreach(boss) > 0,
       chargeTurns: charging?.chargeTurns ?? 0,
       chargeDamage: charging?.chargeDamage ?? 0,
@@ -2135,7 +2159,9 @@ export class GameEngine {
       this.maxCombo = this.combo;
     }
 
-    if (this.abyssPower === 'nano_repair' && this.combo === 28 && this.wave - this.lastShieldHealWave >= 2) {
+    if (this.abyssPower === 'nano_repair' && !this.barrierUsed && this.combo >= 28 &&
+        this.coreShield < Math.max(1, this.baseMaxShield - stats.shieldCapPenalty) && this.wave - this.lastShieldHealWave >= 2) {
+      this.barrierUsed = true;
       this.lastShieldHealWave = this.wave;
       this.restoreShield(1);
     }
@@ -2711,7 +2737,8 @@ export class GameEngine {
     const gainMult = stats ? stats.overdriveGainMult : 1;
     this.overdriveCharge = Math.min(
       100,
-      this.overdriveCharge + baseAmount * 0.74 * gainMult * metaBonuses.overdriveChargeMult,
+      this.overdriveCharge + baseAmount * 0.74 * gainMult * metaBonuses.overdriveChargeMult *
+        (this.curseTurns && this.lastCurse === 'drain' ? 1 - cursePenalty('drain', this.wave) / 100 : 1),
     );
     const nextQuarter = Math.floor(this.overdriveCharge / 25);
     if (
@@ -2959,6 +2986,7 @@ export class GameEngine {
 
   private resetReactions(): void {
     this.turnKills = 0;
+    this.eliteKills = 0;
     this.stolenShield = false;
     this.hammered.clear();
     this.glassStrikeUsed = false;
@@ -3067,18 +3095,18 @@ export class GameEngine {
     const ordinary = outcome.breachedCount - outcome.eliteBreaches - Number(outcome.bossBreached);
     if (ordinary) sources.push('普通突破 −' + ordinary);
     if (outcome.eliteBreaches) sources.push('精英突破 −' + outcome.eliteBreaches * 2);
+    if (outcome.furyDamage) sources.push('狂怒 −' + outcome.furyDamage);
     if (outcome.bossBreached) sources.push('首领撞击 −4');
     if (outcome.chargedDamage) sources.push('闪电蓄力 −' + outcome.chargedDamage);
     let incoming = outcome.shieldDamage + outcome.chargedDamage;
-    // Clearing the board always succeeds, even with too few targets for a combo.
-    if (this.endlessAbyss && !wasBossTurn && this.board.tiles.some(t => isSolidTile(t.kind) && t.hp > 0)) {
-      const trial = abyssTrial(this.wave);
-      const failed = trial.id === 'hunt' ? this.turnKills < 3 :
-        trial.id === 'combo' ? this.combo < 18 : this.board.tiles.some(t => t.isElite && t.hp > 0);
-      if (failed) {
-        sources.push('试炼失败 −1');
-        incoming++;
-      }
+    // A real hit already paid the penalty. Devices left behind never count as enemies.
+    if (this.trial && !wasBossTurn && incoming === 0 && this.trialProgress < this.trial.target &&
+        this.board.tiles.some(t => t.kind !== 'bomb' && isSolidTile(t.kind) && t.hp > 0)) {
+      sources.push('试炼失败 −1');
+      incoming++;
+    }
+    if (this.curseTurns) {
+      this.curseTurns = bossStillAlive && !this.board.getBossTile()?.bossPhaseTriggered ? this.curseTurns - 1 : 0;
     }
     let reason: NonNullable<DefeatReason> = outcome.bossBreached ? 'boss_breach' : 'health_depleted';
     if (wasBossTurn && bossStillAlive) {
@@ -3093,9 +3121,8 @@ export class GameEngine {
     if (wasBossTurn && !bossStillAlive) {
       this.bossTurnsLeft = null;
       this.stolenShieldThisCycle = false;
-      this.restoreShield(this.getMetaBonuses().bossKillHealShield ? 2 : 1);
+      if (this.getMetaBonuses().bossKillHealShield || this.wave <= 10) this.restoreShield(1);
       this.rerollsLeft++;
-      this.rescueReady = this.runDrinks.has('drink_nano_shield');
       if (this.runDrinks.has('drink_lucky_fizz')) this.bonusPerk(false);
     }
     this.resetReactions();
@@ -3118,7 +3145,12 @@ export class GameEngine {
       suppressFreeAddBall: stats.suppressFreeAddBall,
     });
 
+    this.trial = planTrial(this.wave, this.board.tiles, this.totalBalls);
     if (this.board.hasBoss()) {
+      if (this.wave >= 10) {
+        this.lastCurse = rollBossCurse(this.lastCurse);
+        this.curseTurns = Math.min(3, Math.floor(this.wave / 10));
+      }
       const baseTurns = getCrisisTierConfig(this.crisisTier).bossTurns;
       this.bossTurnsLeft = Math.max(3, baseTurns - (this.wave >= 45 ? 2 : this.wave >= 25 ? 1 : 0));
       this.enrageDamage = 2;
@@ -3222,7 +3254,10 @@ export class GameEngine {
       }
     } else if (ev.type === 'brick_destroy') {
       this.runKills += 1;
-      this.turnKills += 1;
+      if (ev.kind !== 'bomb') {
+        this.turnKills++;
+        if (ev.elite) this.eliteKills++;
+      }
       if (this.mode === 'roguelite') {
         this.shieldChargeKills += 1;
         const target = this.getShieldKillThreshold();

@@ -13,6 +13,8 @@ import {
   PERK_DEFS,
   rollPerkChoices,
   abyssTrial,
+  planTrial,
+  rollBossCurse,
   getStageInfo,
   computeActiveSynergies,
   computePerkStats,
@@ -1446,5 +1448,159 @@ describe('Incoming damage and abyss pressure', () => {
     e.board.tiles = [];
     runEmptyVolley(e);
     expect(e.getSnapshot()).toMatchObject({wave, bossTurnsLeft: turns, bossAttack: 2});
+  });
+});
+
+describe('Encounter balance', () => {
+  function game() {
+    const e = new GameEngine();
+    e.startGame('roguelite');
+    e.board.tiles = [];
+    return e;
+  }
+  function skip(e: GameEngine) {
+    e.updateAim(200, 180);
+    expect(e.launchAim()).toBe(true);
+    e.recallBalls();
+  }
+
+  it('stops automatic repairs after wave ten and never refreshes a used rescue', () => {
+    for (const wave of [5, 10, 15, 20]) {
+      const e = game();
+      Object.assign(e, {wave, bossTurnsLeft: 1, coreShield: 0, coreHealth: 1,
+        endlessAbyss: wave > 15, runDrinks: new Set(['drink_nano_shield'])});
+      skip(e);
+      expect(e.getSnapshot().coreShield).toBe(wave <= 10 ? 1 : 0);
+      expect(e).toMatchObject({rescueReady: false});
+      if (wave === 20) {
+        e.selectBossEvent('nano_repair');
+        expect(e.getSnapshot()).toMatchObject({coreHealth: 1, coreShield: 1});
+      }
+    }
+  });
+
+  it('only gives the immediate barrier shield when switching to it', () => {
+    const e = game();
+    Object.assign(e, {phase: 'EVENT_SELECT', endlessAbyss: true, coreShield: 0, coreHealth: 1});
+    e.selectBossEvent('nano_repair');
+    expect(e.getSnapshot().coreShield).toBe(1);
+    Object.assign(e, {phase: 'EVENT_SELECT', barrierUsed: true});
+    e.selectBossEvent('nano_repair');
+    expect(e.getSnapshot()).toMatchObject({coreHealth: 1, coreShield: 1});
+    expect(e).toMatchObject({barrierUsed: false});
+  });
+
+  it('only reduces earned energy during drain', () => {
+    function energy(drain: boolean) {
+      const e = game();
+      Object.assign(e, {lastCurse: 'drain', curseTurns: Number(drain), overdriveCharge: 0});
+      const meter = e as unknown as {chargeOverdrive: (amount: number) => void; overdriveCharge: number};
+      meter.chargeOverdrive(20);
+      return meter.overdriveCharge;
+    }
+    expect(energy(true)).toBeCloseTo(energy(false) * 0.65);
+  });
+
+  it('keeps enhancement counts bounded without stacking fury on blitz or lightning', () => {
+    const b = new BoardManager();
+    const found = new Set<string>();
+    for (const wave of [7, 8, 16, 32, 47]) {
+      for (let seed = 1; seed <= 12; seed++) {
+        b.reset(seed);
+        b.spawnWave(wave, 'roguelite', 35);
+        const enhanced = b.tiles.filter(t => t.buff);
+        expect(enhanced.length).toBeLessThanOrEqual(wave < 8 ? 0 : wave < 16 ? 1 : wave < 31 ? 2 : wave < 46 ? 3 : 4);
+        expect(enhanced.filter(t => t.buff === 'fury').length).toBeLessThanOrEqual(1);
+        for (const t of enhanced) {
+          expect(t.chargeTurns).toBeUndefined();
+          if (t.buff === 'fury') expect(t.fastStep).toBeFalsy();
+          found.add(t.buff!);
+          found.add(t.isElite ? 'elite' : 'ordinary');
+        }
+      }
+    }
+    expect(found).toEqual(new Set(['ordinary','elite','shell','ward','fury']));
+    b.reset(1);
+    b.spawnWave(47, 'zen', 35);
+    expect(b.tiles.some(t => t.buff)).toBe(false);
+  });
+
+  it.each([[2, 3, 0], [3, 3, 1]])('picks one repair at %i health', (hp, health, shield) => {
+    const e = game();
+    Object.assign(e, {phase: 'EVENT_SELECT', coreShield: 0, coreHealth: hp});
+    e.selectBossEvent('nano_repair');
+    expect(e.getSnapshot()).toMatchObject({coreHealth: health, coreShield: shield});
+  });
+
+  it('rotates curses and removes them on phase change or timeout', () => {
+    for (const id of ['weaken','shortage','drain'] as const) {
+      for (const x of [0, 0.99]) expect(rollBossCurse(id, () => x)).not.toBe(id);
+    }
+    for (const half of [true, false]) {
+      const e = game();
+      Object.assign(e, {wave: 19, endlessAbyss: true});
+      skip(e);
+      expect(e.getSnapshot().curseTurns).toBe(2);
+      const boss = e.board.getBossTile()!;
+      e.board.tiles = [boss];
+      if (half) {
+        boss.shieldHp = 0;
+        e.board.damageTile(boss, Math.ceil(boss.maxHp * 0.55));
+      }
+      skip(e);
+      expect(e.getSnapshot().curseTurns).toBe(half ? 0 : 1);
+      skip(e);
+      expect(e.getSnapshot().bossCurse).toBeNull();
+    }
+  });
+
+  it('changes launch power or ammo only for affected volleys', () => {
+    function launch(lastCurse: string | null) {
+      const e = game();
+      Object.assign(e, {lastCurse, curseTurns: 1, totalBalls: 40});
+      e.selectPerk('heavy_impact');
+      e.updateAim(200, 180);
+      e.launchAim();
+      e.update(0.01);
+      return { count: e.getSnapshot().ballsPendingLaunch, damage: e.balls.find(b => b.active)!.damage };
+    }
+    const normal = launch(null);
+    expect(launch('shortage').count).toBe(normal.count - 6);
+    expect(launch('weaken').damage).toBeCloseTo(normal.damage * 0.88);
+  });
+
+  it('scales goals to enemies and ammo, with no free elite objective', () => {
+    const tiles = [0,1,2].map(col => makeTile({id: col, col, row: 2, kind: 'square'}));
+    expect(planTrial(21, tiles, 6)).toEqual({id: 'combo', target: 6});
+    expect(planTrial(26, tiles, 30)).toEqual({id: 'hunt', target: 2});
+    tiles[0]!.isElite = true;
+    expect(planTrial(26, tiles, 30)).toEqual({id: 'elite', target: 1});
+    expect(planTrial(20, tiles, 30)).toBeNull();
+    expect(planTrial(16, [{...tiles[0]!, kind:'bomb'}], 30)).toBeNull();
+  });
+
+  it.each([false,true])('does not stack a trial penalty with breach damage (%s)', breach => {
+    const e = game();
+    Object.assign(e, {wave: 16, endlessAbyss: true, trial: {id:'hunt',target:1}});
+    e.board.tiles = [makeTile({id: 80, kind: 'square', col: 0, row: 1})];
+    if (breach) e.board.tiles.push(makeTile({id: 81, kind: 'square', col: 2, row: 9, isElite: true}));
+    skip(e);
+    expect(e.getSnapshot().coreShield).toBe(breach ? 1 : 2);
+  });
+
+  it('consumes armor, grows a ward once, and accounts for fury in both preview and damage', () => {
+    const b = new BoardManager();
+    const a = makeTile({id: 1, col: 1, row: 1, kind:'square', hp:100, buff:'shell', armorHits:3});
+    const w = makeTile({id: 2, col: 2, row: 1, kind:'square', buff:'ward'});
+    const f = makeTile({id: 3, col: 3, row: 9, kind:'square', buff:'fury', isElite:true});
+    b.tiles = [a,w,f];
+    for (let i=0; i<4; i++) b.damageTile(a,10);
+    expect(a.hp).toBe(72);
+    expect(pendingBreach(f)).toBe(3);
+    expect(b.advanceRoguelikeTurn()).toMatchObject({shieldDamage:3, furyDamage:1});
+    expect(w.shieldHp).toBe(1);
+    b.damageTile(w,10);
+    b.advanceRoguelikeTurn();
+    expect(w.shieldHp).toBe(0);
   });
 });

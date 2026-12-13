@@ -3594,3 +3594,4 @@ button:focus-visible {
 .damage-note strong span { white-space: nowrap; }
 .damage-note.lost-hp { color: #ff879e; }
 .boss-alert { white-space: nowrap; }
+.stage-badge.is-curse { color: #f6d7ff; background: #502364; border-color: #bc79f7; }

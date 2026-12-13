@@ -1006,6 +1006,23 @@ function drawTileStatusOverlays(
     }
   }
 
+  if (tile.buff) {
+    const x = 0, y = -hh + 3;
+    ctx.save();
+    ctx.fillStyle = tile.buff === 'shell' ? '#ffda72' : tile.buff === 'ward' ? '#73ebff' : '#ff728e';
+    traceRoundedRect(ctx, x - 7.5, y - 7, 15, 15, 5);
+    ctx.fill();
+    ctx.strokeStyle = INK_OUTLINE;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+    ctx.fillStyle = INK_OUTLINE;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.font = '900 11px system-ui';
+    ctx.fillText(tile.buff === 'shell' ? '甲' : tile.buff === 'ward' ? '盾' : '怒', x, y + 0.5);
+    ctx.restore();
+  }
+
   // 6. Armor Broken golden breach outline
   if (tile.armorBroken) {
     const pulse = 0.55 + 0.45 * Math.sin(time * 10);
