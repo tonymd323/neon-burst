@@ -14,6 +14,18 @@ export function levelsToAwaken(perks: Perks, syn: SynergyDef): number {
   );
 }
 
+export function nextPerks(perks: Perks, syn: SynergyDef): PerkId[] {
+  const left = levelsToAwaken(perks, syn);
+  return [syn.keyPerk, ...syn.supportPerks].filter(id =>
+    perks[id] < PERK_DEFS[id].maxStacks &&
+    levelsToAwaken({ ...perks, [id]: perks[id] + 1 }, syn) < left);
+}
+
+export function perkRoutes(perks: Perks, id: PerkId) {
+  return SYNERGY_LIST.filter(syn => syn.keyPerk === id || syn.supportPerks.includes(id))
+    .sort((a, b) => levelsToAwaken(perks, a) - levelsToAwaken(perks, b));
+}
+
 const styles: Partial<Record<EquipId, StarterCoreId>> = {
   splat_nozzle: 'phantom_core', dual_squelcher: 'thunder_core', heavy_roller: 'fusion_core',
   thunderfury_nozzle: 'thunder_core', hellfire_cannon: 'fusion_core',
@@ -48,6 +60,8 @@ export function recommendPerk(s: GameSnapshot, affinity: PerkId[] = []): Advice<
     }
     let bonus = 0;
     for (const syn of SYNERGY_LIST) {
+      // Never steer a safe pick toward an unaccepted trade-off.
+      if (PERK_DEFS[syn.keyPerk].role === 'pact' && !s.perks[syn.keyPerk]) continue;
       if (syn.keyPerk !== id && !syn.supportPerks.includes(id)) continue;
       const need = levelsToAwaken(next, syn);
       if (need >= levelsToAwaken(s.perks, syn) || need >= 3) continue;

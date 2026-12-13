@@ -19,7 +19,7 @@ export const PERK_TEXT: Record<PerkId, string> = {
   combo_overclock: '连击够多，就用激光打血量最多的怪。',
   wall_ricochet_trigger: '撞墙后的下一击更重，还多算一次连击。',
   execute_relay: '击碎一只怪，顺势追击最近的另一只。',
-  heavy_impact: '每颗弹珠多打 1 点伤害。',
+  heavy_impact: '每颗球伤害 +1。连招时追加重击。',
   shatter_shrapnel: '怪物碎掉时，飞出的碎片会打到邻居。',
   corrosion: '让怪物无法回血，还会受到更多伤害。',
   plasma_burn: '点燃怪物，回合结束时再烧一次。',

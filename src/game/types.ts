@@ -307,7 +307,11 @@ export type SynergyId =
   | 'thermal_shock'
   | 'arc_corrosion'
   | 'blizzard_prism'
-  | 'void_plague';
+  | 'void_plague'
+  | 'siege_hammer'
+  | 'glass_strike'
+  | 'blood_lance'
+  | 'chaos_prism';
 
 export interface SynergyDef {
   id: SynergyId;

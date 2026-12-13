@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { GameEngine } from '../src/game/engine';
-import { BOSS_EVENTS, PERK_DEFS, SYNERGY_LIST, WEAPON_REMODEL_DEFS } from '../src/game/perks';
-import { levelsToAwaken, recommendEvent, recommendPerk, recommendRemodel } from '../src/game/recommend';
+import { BOSS_EVENTS, createEmptyPerks, PERK_DEFS, SYNERGY_LIST, WEAPON_REMODEL_DEFS } from '../src/game/perks';
+import { levelsToAwaken, nextPerks, perkRoutes, recommendEvent, recommendPerk, recommendRemodel } from '../src/game/recommend';
 
 function start() {
   const engine = new GameEngine();
@@ -58,4 +58,22 @@ it('banks a second full charge for the next volley', () => {
   e.recallBalls();
   expect(e.getSnapshot().overdriveReady).toBe(true);
   expect(e.activateOverdrive()).toBe(true);
+});
+
+it('each perk can start a reachable awakening without exceeding any level cap', () => {
+  for (const { id } of Object.values(PERK_DEFS)) {
+    const perks = createEmptyPerks();
+    perks[id]++;
+    const reachable = perkRoutes(perks, id).some(syn => {
+      const build = { ...perks };
+      if (levelsToAwaken(build, syn) >= syn.minTotalStacks) return false;
+      for (let i = 0; i < syn.minTotalStacks; i++) {
+        const pick = nextPerks(build, syn)[0];
+        if (!pick) break;
+        build[pick]++;
+      }
+      return levelsToAwaken(build, syn) === 0;
+    });
+    expect(reachable, id).toBe(true);
+  }
 });

@@ -1058,7 +1058,7 @@ describe('Climb decisions', () => {
     expect(new Set(rolled.map((c) => c.id)).size).toBe(3);
     for (const def of Object.values(PERK_DEFS)) perks[def.id] = def.maxStacks;
     expect(rollPerkChoices(perks)).toEqual([]);
-    expect(computeActiveSynergies(perks)).toHaveLength(8);
+    expect(computeActiveSynergies(perks)).toHaveLength(12);
   });
 
   it('converts meta mastery into draft affinities with 0 free Wave-1 synergies without leaking into Zen', () => {
@@ -1315,5 +1315,64 @@ describe('Multi-Dimensional Roguelike Systems & Manual Run Settlement', () => {
     board.damageTile(boss, Math.ceil(boss.maxHp * 0.55));
     expect(boss.bossPhaseTriggered).toBe(true);
     expect(boss.shieldHp).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe('Hammer and pact routes', () => {
+  function arena() {
+    const events: GameEvent[] = [];
+    const e = new GameEngine(ev => events.push(ev));
+    e.startGame('roguelite');
+    e.board.tiles = [makeTile({ id: 99, kind: 'boss_core', widthCells: 2, heightCells: 2,
+      hp: 10000, maxHp: 10000, col: 3, row: 5 })];
+    return { e, events };
+  }
+
+  it('sends a single shock per target on shield break, then resets next volley', () => {
+    const { e, events } = arena();
+    e.board.tiles[0]!.shieldHp = 2;
+    e.board.tiles.push(makeTile({id: 100, kind: 'square', col: 2, row: 5, hp: 100}));
+    for (let i = 0; i < 2; i++) {
+      e.selectPerk('heavy_impact');
+      e.selectPerk('emp_breaker');
+    }
+    runEmptyVolley(e);
+    expect(events.filter(ev => ev.type === 'bomb_explode')).toHaveLength(1);
+    expect(e.board.tiles.find(t => t.id === 100)!.hp).toBeLessThan(100);
+    runEmptyVolley(e);
+    expect(events.filter(ev => ev.type === 'bomb_explode')).toHaveLength(2);
+  });
+
+  it('guarantees a critical opening hit with glass cannon and hammer', () => {
+    const { e, events } = arena();
+    e.selectPerk('glass_cannon');
+    for (let i = 0; i < 3; i++) e.selectPerk('heavy_impact');
+    runEmptyVolley(e);
+    expect(events.find(ev => ev.type === 'brick_hit')).toMatchObject({crit: true});
+  });
+
+  it.each([true, false])('grants pierce when casting before launch = %s', before => {
+    const { e } = arena();
+    e.selectPerk('blood_overdrive');
+    for (let i = 0; i < 3; i++) e.selectPerk('overdrive_surge');
+    (e as unknown as { overdriveCharge: number }).overdriveCharge = 100;
+    if (before) expect(e.activateOverdrive()).toBe(true);
+    e.updateAim(200, 100);
+    expect(e.launchAim()).toBe(true);
+    e.update(0.016);
+    if (!before) expect(e.activateOverdrive()).toBe(true);
+    e.update(0.12);
+    const balls = e.balls.filter(b => b.active);
+    expect(balls.length).toBeGreaterThan(1);
+    expect(balls.every(b => b.pierceLeft === 1)).toBe(true);
+  });
+
+  it('creates only two guaranteed wall clones', () => {
+    const { e, events } = arena();
+    e.board.tiles = [];
+    e.selectPerk('chaotic_split');
+    for (let i = 0; i < 3; i++) e.selectPerk('wall_ricochet_trigger');
+    runEmptyVolley(e);
+    expect(events.filter(ev => ev.type === 'splitter_trigger')).toHaveLength(2);
   });
 });

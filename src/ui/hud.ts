@@ -1,4 +1,4 @@
-import { coreAdvice, levelsToAwaken, recommendEvent, recommendPerk, recommendRemodel } from '../game/recommend';
+import { coreAdvice, levelsToAwaken, nextPerks, perkRoutes, recommendEvent, recommendPerk, recommendRemodel } from '../game/recommend';
 import { ABYSS_TEXT, CORE_TEXT, EVENT_TEXT, PERK_TEXT, REMODEL_TEXT, WEAPON_TEXT } from './choiceText';
 import {
   ABYSS_POWERS,
@@ -2325,7 +2325,14 @@ export class GameHUD {
     };
     const offers = group('本次可选', true);
     for (const p of s.perkChoices) {
-      entry(offers, badge(p.id, p.name), [p.description, p.circuitDesc ?? '']);
+      const after = { ...s.perks, [p.id]: s.perks[p.id] + 1 };
+      const routes = perkRoutes(after, p.id).map(syn => {
+        const left = levelsToAwaken(after, syn);
+        if (!left) return syn.name + (levelsToAwaken(s.perks, syn) ? ' · 选后觉醒' : ' · 已觉醒');
+        const choices = nextPerks(after, syn).map(id => PERK_DEFS[id].name);
+        return syn.name + ' · 还差 ' + left + ' 级，接着选' + choices.join('或');
+      });
+      entry(offers, badge(p.id, p.name), [p.description, p.circuitDesc ?? '', ...routes]);
     }
     for (const r of s.remodelChoices) entry(offers, badge(r.id, r.name), [r.description, r.tradeoff]);
     for (const e of s.eventChoices) entry(offers, badge(e.id, e.name), [e.description]);
@@ -2357,7 +2364,7 @@ export class GameHUD {
     const skills = group('技能与契约');
     for (const p of Object.values(PERK_DEFS)) {
       entry(skills, badge(p.id, p.name + ' · ' + SCHOOL_LABELS[p.school] + ' · ' + rarityLabel(p.rarity)),
-        [p.description, p.circuitDesc ?? ''], s.perks[p.id] > 0);
+        [p.description, p.circuitDesc ?? '', perkRoutes(s.perks, p.id).map(syn => syn.name).join(' · ')], s.perks[p.id] > 0);
     }
     const forge = group('武器与改造');
     for (const w of EQUIP_LIST.filter(w => w.slot === 'weapon')) {
@@ -2500,13 +2507,12 @@ export class GameHUD {
     const synSec = el('div', 'build-section');
     for (const syn of SYNERGY_LIST) {
       const missing = levelsToAwaken(snap.perks, syn);
-      if (missing > 1) continue;
+      if (missing > 1 && !snap.perks[syn.keyPerk]) continue;
       const row = el('button', 'syn-row' + (missing ? '' : ' is-active'));
       row.type = 'button';
-      const options = [syn.keyPerk, ...syn.supportPerks].filter(id => snap.perks[id] < PERK_DEFS[id].maxStacks &&
-        !levelsToAwaken({...snap.perks, [id]: snap.perks[id] + 1}, syn));
+      const options = nextPerks(snap.perks, syn);
       row.append(badge(syn.id, syn.name), el('span', 'syn-row-desc',
-        missing ? '再升一级 · ' + options.map(id => PERK_DEFS[id].name).join(' 或 ') : '已觉醒'));
+        missing ? '差 ' + missing + ' 级 · ' + options.map(id => PERK_DEFS[id].name).join(' 或 ') : '已觉醒'));
       row.addEventListener('click', () => this.setBuildTab('guide'));
       synSec.append(row);
     }
@@ -3154,8 +3160,15 @@ export class GameHUD {
       slot.tag.textContent = c.role === 'pact' ? '有代价' : CIRCUIT_ROLE_LABELS[c.role] + ' ' + (s.perks[c.id] + 1) + '级';
       slot.desc.textContent = PERK_TEXT[c.id];
       const awaken = getSynergyHintForPerk(s.perks, c.id);
+      const after = { ...s.perks, [c.id]: s.perks[c.id] + 1 };
+      const routes = perkRoutes(after, c.id).filter(syn =>
+        (PERK_DEFS[syn.keyPerk].role !== 'pact' || after[syn.keyPerk]) &&
+        levelsToAwaken(after, syn) < levelsToAwaken(s.perks, syn));
+      const route = routes[0];
+      const hint = !route ? '' : after[route.keyPerk] ? route.name + '还差 ' + levelsToAwaken(after, route) + ' 级'
+        : '可搭配' + PERK_DEFS[route.keyPerk].name;
       this.markChoice(slot, c.id === pick?.id, awaken ? '立即觉醒 · ' + awaken.name :
-        c.id === pick?.id ? pick.reason : '');
+        c.id === pick?.id && pick.reason !== '适合当前流派' ? pick.reason : hint || (c.id === pick?.id ? pick.reason : ''));
     });
   }
 }

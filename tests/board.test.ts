@@ -83,9 +83,9 @@ describe('ObjectPool', () => {
 });
 
 describe('perks', () => {
-  it('defines all 22 perks, 8 synergies, 8 weapon remodels, 5 boss events with valid vector emblems', () => {
+  it('defines all 22 perks, 12 synergies, 8 weapon remodels, 5 boss events with valid vector emblems', () => {
     expect(Object.keys(PERK_DEFS)).toHaveLength(22);
-    expect(Object.keys(SYNERGY_DEFS)).toHaveLength(8);
+    expect(Object.keys(SYNERGY_DEFS)).toHaveLength(12);
     expect(Object.keys(WEAPON_REMODEL_DEFS)).toHaveLength(8);
     expect(BOSS_EVENTS).toHaveLength(5);
 

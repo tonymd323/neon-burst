@@ -543,6 +543,30 @@ export const SYNERGY_DEFS: Record<SynergyId, SynergyDef> = {
     minTotalStacks: 4,
     schools: ['frost', 'thunder'],
   },
+  siege_hammer: {
+    id: 'siege_hammer', name: '破城震锤', icon: '🔨',
+    description: '破盾或打中无盾首领时，震伤目标和周围一圈。每轮每个目标一次，最多三次。',
+    keyPerk: 'heavy_impact', supportPerks: ['emp_breaker'],
+    minKeyStacks: 2, minSupportStacks: 2, minTotalStacks: 4, schools: ['kinetic', 'thunder'],
+  },
+  glass_strike: {
+    id: 'glass_strike', name: '碎晶一击', icon: '💥',
+    description: '每轮第一颗打中无盾敌人的主球必定暴击。',
+    keyPerk: 'glass_cannon', supportPerks: ['heavy_impact'],
+    minKeyStacks: 1, minSupportStacks: 3, minTotalStacks: 4, schools: ['chaos', 'kinetic'],
+  },
+  blood_lance: {
+    id: 'blood_lance', name: '赤焰贯穿', icon: '🔥',
+    description: '开大时，场上和待发的主球都多一次穿透。',
+    keyPerk: 'blood_overdrive', supportPerks: ['overdrive_surge'],
+    minKeyStacks: 1, minSupportStacks: 3, minTotalStacks: 4, schools: ['chaos', 'thunder'],
+  },
+  chaos_prism: {
+    id: 'chaos_prism', name: '乱弹双影', icon: '💫',
+    description: '每轮前两颗撞墙的主球必定分身，已分身的球不重复触发。',
+    keyPerk: 'chaotic_split', supportPerks: ['wall_ricochet_trigger'],
+    minKeyStacks: 1, minSupportStacks: 3, minTotalStacks: 4, schools: ['chaos', 'kinetic'],
+  },
   void_plague: {
     id: 'void_plague',
     name: '虚空瘟疫',
@@ -566,6 +590,10 @@ export const SYNERGY_LIST: SynergyDef[] = [
   SYNERGY_DEFS.arc_corrosion,
   SYNERGY_DEFS.blizzard_prism,
   SYNERGY_DEFS.void_plague,
+  SYNERGY_DEFS.siege_hammer,
+  SYNERGY_DEFS.glass_strike,
+  SYNERGY_DEFS.blood_lance,
+  SYNERGY_DEFS.chaos_prism,
 ];
 
 export const BOSS_EVENTS: BossEventDef[] = [
@@ -739,6 +767,10 @@ export interface PerkStats {
   arcCorrosion: boolean;
   hasBlizzardPrism: boolean;
   hasVoidPlague: boolean;
+  siegeHammer: boolean;
+  glassStrike: boolean;
+  bloodLance: boolean;
+  chaosPrism: boolean;
 }
 
 export interface StageInfo {
@@ -1090,6 +1122,10 @@ export function computePerkStats(
     arcCorrosion,
     hasBlizzardPrism,
     hasVoidPlague,
+    siegeHammer: activeSynergies.includes('siege_hammer'),
+    glassStrike: activeSynergies.includes('glass_strike'),
+    bloodLance: activeSynergies.includes('blood_lance'),
+    chaosPrism: activeSynergies.includes('chaos_prism'),
   };
 }
 

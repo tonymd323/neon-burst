@@ -205,6 +205,9 @@ export class GameEngine {
   private stolenShieldThisCycle = false;
   private shieldChargeKills = 0;
   private lastShieldHealWave = -99;
+  private readonly hammered = new Set<number>();
+  private glassStrikeUsed = false;
+  private chaosClones = 0;
   private readonly shocked = new Set<number>();
   private readonly shattered = new Set<number>();
   private pursuitCount = 0;
@@ -1087,7 +1090,7 @@ export class GameEngine {
     const sideHue = isOd ? 45 : metaBonuses.heroHue === 338 ? 185 : 320;
     const baseAngle = this.aimPreview.angle;
     const ballSpeed = BASE_BALL_SPEED * stats.speedMultiplier;
-    const extraOdPierce = isOd && this.starterCore === 'phantom_core' ? 2 : 0;
+    const extraOdPierce = isOd ? this.overdrivePierce(stats) : 0;
     const totalPierce = stats.pierceCount + extraOdPierce + metaBonuses.bonusPierce;
 
     const minBalls = hasHeavySlug ? 4 : 1;
@@ -1349,6 +1352,10 @@ export class GameEngine {
     this.finishTurn();
   }
 
+  private overdrivePierce(stats: ReturnType<typeof computePerkStats>): number {
+    return (this.starterCore === 'phantom_core' ? 2 : 0) + (stats.bloodLance ? 1 : 0);
+  }
+
   activateOverdrive(): boolean {
     if (
       (this.phase !== 'AIMING' && this.phase !== 'FIRING') ||
@@ -1423,7 +1430,7 @@ export class GameEngine {
             ball.damage + 1,
             ball.damage * stats.overdriveDamageMult,
           );
-          if (isPhantomUlt) ball.pierceLeft += 2;
+          ball.pierceLeft += this.overdrivePierce(stats);
           ball.hue = 45;
         }
       }
@@ -1435,7 +1442,7 @@ export class GameEngine {
             queued.damage + 1,
             queued.damage * stats.overdriveDamageMult,
           );
-          if (isPhantomUlt) queued.pierceLeft += 2;
+          queued.pierceLeft += this.overdrivePierce(stats);
           queued.hue = 45;
         }
       }
@@ -1699,7 +1706,9 @@ export class GameEngine {
     if (ball.isPhantom || ball.prismUsed) return;
     if (this.prismClonesThisTurn >= MAX_PRISM_CLONES_PER_TURN) return;
 
-    const guaranteed = this.overdrivePhantomSplitThisTurn && ball.isOverdrive;
+    const chaosSplit = stats.chaosPrism && ball.wallBounced && this.chaosClones < 2;
+    if (chaosSplit) this.chaosClones++;
+    const guaranteed = chaosSplit || (this.overdrivePhantomSplitThisTurn && ball.isOverdrive);
     const chance = guaranteed ? 1 : stats.prismSplitChance;
     if (chance <= 0) return;
 
@@ -2142,7 +2151,9 @@ export class GameEngine {
       0.95,
       stats.critChance + metaBonuses.bonusCritChance + this.overdriveCritBonusThisTurn + ricochetCritBonus,
     );
-    const isCrit = (this.abyssPower === 'abyss_bargain' && ball.isOverdrive) ||
+    const glassCrit = stats.glassStrike && !this.glassStrikeUsed && !ball.isPhantom && !tile.shieldHp && tile.hp > 0;
+    if (glassCrit) this.glassStrikeUsed = true;
+    const isCrit = glassCrit || (this.abyssPower === 'abyss_bargain' && ball.isOverdrive) ||
       (totalCritChance > 0 && Math.random() < totalCritChance);
     const isBossOrElite = tile.kind === 'boss_core' || Boolean(tile.isElite);
     if (isBossOrElite && this.circuitSlots[0] === 'gravity_well_shot') {
@@ -2260,6 +2271,13 @@ export class GameEngine {
     }
 
     // Secondary hits resolve through the board, never recursively via ball collisions.
+    if (stats.siegeHammer && !tile.shieldHp && (hadFullShieldBefore || tile.kind === 'boss_core') &&
+        this.hammered.size < 3 && !this.hammered.has(tile.id)) {
+      this.hammered.add(tile.id);
+      this.board.detonateMicroFusion(tile, Math.max(1, Math.round(ball.damage)), this.combo, this.handleBoardEvent);
+      this.spawnFloatingText(center.x, center.y - 24, '震锤', 42, 1, 'siege_hammer');
+      destroyed = tile.hp <= 0;
+    }
     if (discharge) {
       this.shocked.add(tile.id);
       this.spawnFloatingText(center.x, center.y - 18, '电蚀', 165, 1.1, 'arc_corrosion');
@@ -2896,6 +2914,9 @@ export class GameEngine {
   private resetReactions(): void {
     this.turnKills = 0;
     this.stolenShield = false;
+    this.hammered.clear();
+    this.glassStrikeUsed = false;
+    this.chaosClones = 0;
     this.shocked.clear();
     this.shattered.clear();
     this.pursuitCount = 0;
