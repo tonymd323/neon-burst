@@ -34,7 +34,7 @@ export const coreAdvice = (weapon: EquipId) => styles[weapon];
 
 const focus: Record<StarterCoreId, PerkId[]> = {
   thunder_core: ['thunder_crit','overdrive_surge','combo_overclock','wall_ricochet_trigger','corrosion'],
-  phantom_core: ['phase_pierce','twin_volley','prism_split','hover_nova','echo_bounce'],
+  phantom_core: ['phase_pierce','twin_volley','prism_split','wall_ricochet_trigger','frost_nova'],
   fusion_core: ['heavy_impact','shatter_shrapnel','plasma_burn','emp_breaker','cryo_lock'],
 };
 

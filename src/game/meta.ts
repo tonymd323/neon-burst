@@ -196,7 +196,7 @@ export const EQUIP_DEFS: Record<EquipId, EquipDef> = {
     name: '重型滚筒压头',
     icon: '🖌️',
     unlockCost: 100,
-    desc: '重炮压制弹道（弹量-15%但单发×1.32且弹径增大，基础伤害 +12%，每升1级 +5%）',
+    desc: '重炮压制弹道（弹量-15%但单发×1.28且弹径增大，基础伤害 +12%，每升1级 +5%）',
   },
   dual_squelcher: {
     id: 'dual_squelcher',

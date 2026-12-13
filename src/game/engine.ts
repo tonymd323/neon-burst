@@ -851,7 +851,7 @@ export class GameEngine {
       }
     }
     if (coreId === 'fusion_core') {
-      this.overdriveCharge = Math.min(75, this.overdriveCharge + 20);
+      this.overdriveCharge = Math.min(75, this.overdriveCharge + 15);
     }
 
     this.board.reset();
@@ -1110,7 +1110,7 @@ export class GameEngine {
 
     // Convert extra ammo into impact instead of lengthening an endless volley indefinitely.
     const volleySize = this.endlessAbyss ? Math.min(this.totalBalls, 120) : this.totalBalls;
-    const weaponDmgMult = isHeavyRoller ? 1.32 : isDualSquelcher ? 0.9 : 1;
+    const weaponDmgMult = isHeavyRoller ? 1.28 : isDualSquelcher ? 0.9 : 1;
     const weaponBallMult = isHeavyRoller ? 0.85 : 1;
     const ballRadius = BALL_RADIUS * (isHeavyRoller ? 1.16 : 1) * (hasHeavySlug ? 1.25 : 1);
 
@@ -1450,7 +1450,7 @@ export class GameEngine {
     const isThunderUlt = this.starterCore === 'thunder_core';
     const isPhantomUlt = this.starterCore === 'phantom_core';
 
-    const fullWave = isFusionUlt ? Math.round(baseWaveDmg * 1.12) : baseWaveDmg;
+    const fullWave = isFusionUlt ? Math.round(baseWaveDmg * 1.06) : baseWaveDmg;
     const waveDmg = Math.max(1, Math.round(fullWave * power / 100));
 
     this.suppressingOverdriveCharge = true;
@@ -1472,7 +1472,36 @@ export class GameEngine {
           this.spawnVisualLaser(beam.x1, beam.y1, beam.x2, beam.y2, beam.hue, 11);
         }
       } else if (isFusionUlt && power === 100) {
-        this.board.spawnBonusBombs(2, Math.round(waveDmg * 1.15));
+        this.board.spawnBonusBombs(2, Math.round(waveDmg * 0.92));
+      } else if (isPhantomUlt) {
+        const strikeCount = power === 100 ? 3 : 1;
+        const strikeDmg = Math.max(power === 100 ? 4 : 1, Math.round(waveDmg * 0.82));
+        const hitCounts = new Map<number, number>();
+        for (let s = 0; s < strikeCount; s++) {
+          const candidates = this.board.tiles
+            .filter((t) => isSolidTile(t.kind) && t.hp > 0 && (hitCounts.get(t.id) ?? 0) < 2)
+            .sort((a, b) => {
+              const aBoss = a.kind === 'boss_core' ? 1 : 0;
+              const bBoss = b.kind === 'boss_core' ? 1 : 0;
+              if (aBoss !== bBoss) return bBoss - aBoss;
+              const aHits = hitCounts.get(a.id) ?? 0;
+              const bHits = hitCounts.get(b.id) ?? 0;
+              if (aHits !== bHits) return aHits - bHits;
+              return b.hp - a.hp;
+            });
+          const target = candidates[0];
+          if (!target) break;
+          hitCounts.set(target.id, (hitCounts.get(target.id) ?? 0) + 1);
+          const tc = tileCenter(target);
+          this.board.damageTile(target, strikeDmg, this.handleBoardEvent, false, {
+            combo: this.combo,
+            empMult: Math.max(1.5, stats.empBonusMult),
+            bossDamageBonus: stats.bossDamageBonus,
+            corrosionBonus: stats.corrosionBonusPerStack,
+            applyCryo: stats.hasCryoLock,
+          });
+          this.spawnVisualLaser(this.launchX, LAUNCH_Y - 10, tc.x, tc.y, 285, 9);
+        }
       }
     } finally {
       this.suppressingOverdriveCharge = false;
@@ -1802,7 +1831,7 @@ export class GameEngine {
     const offset = (this.prismClonesThisTurn % 2 === 0 ? 1 : -1) * 0.24;
     const dmg = stats.hasPhantomSwarm
       ? ball.damage
-      : Math.max(1, Math.round(ball.damage * 0.75));
+      : Math.max(1, Math.round(ball.damage * (guaranteed ? 0.85 : 0.75)));
     this.spawnPhantomBall(
       ball.x,
       ball.y,
@@ -2244,12 +2273,29 @@ export class GameEngine {
     }
 
     let dmgScale = 1 + ball.pierceBonusMult;
-    // A lone boss offers no kills to pierce. Spend the remaining charges once,
-    // after its shield is gone, instead of multiplying every rebound or arc.
-    const focusPierce = this.starterCore === 'phantom_core' && tile.kind === 'boss_core' &&
+    // High-HP Boss/Elite targets offer no immediate kill to pierce. Spend pierce
+    // charges directly as armor-piercing impact (or extra shield shatter).
+    const phantomShieldPierce = this.starterCore === 'phantom_core' && isBossOrElite &&
+      (tile.shieldHp ?? 0) > 1 && !ball.isPhantom && ball.pierceLeft > 0;
+    if (phantomShieldPierce) {
+      ball.pierceLeft -= 1;
+      tile.shieldHp = Math.max(1, (tile.shieldHp ?? 1) - 1);
+    }
+    const focusPierceBoss = this.starterCore === 'phantom_core' && tile.kind === 'boss_core' &&
       !tile.shieldHp && !ball.isPhantom && ball.pierceLeft > 0;
-    const pierceImpact = focusPierce ? Math.min(3, ball.pierceLeft) * 0.35 : 0;
-    if (focusPierce) ball.pierceLeft = 0;
+    const focusPierceElite = this.starterCore === 'phantom_core' && Boolean(tile.isElite) &&
+      tile.kind !== 'boss_core' && !tile.shieldHp && !ball.isPhantom && ball.pierceLeft > 0;
+    const focusPierce = focusPierceBoss || focusPierceElite;
+    const pierceImpact = focusPierceBoss
+      ? Math.min(3, ball.pierceLeft) * 0.55
+      : focusPierceElite
+        ? 0.45
+        : 0;
+    if (focusPierceBoss) ball.pierceLeft = 0;
+    else if (focusPierceElite) ball.pierceLeft -= 1;
+    if (this.starterCore === 'phantom_core' && ball.isPhantom && isBossOrElite) {
+      dmgScale *= 1.12;
+    }
     if (ricochetActive) {
       dmgScale *= ball.wallBounced ? 1.45 : 0.88;
     }
@@ -2523,6 +2569,17 @@ export class GameEngine {
       );
     }
 
+    if (focusPierce && stats.hasPhantomSwarm && !ball.isPhantom && this.pursuitCount < 8) {
+      const target = tile.hp > 0 ? tile : this.findNearestSolidTile(center.x, center.y);
+      if (target) {
+        this.pursuitCount++;
+        const to = tileCenter(target);
+        const angle = Math.atan2(to.y - center.y, to.x - center.x) + (this.pursuitCount % 2 === 0 ? 0.14 : -0.14);
+        this.spawnPhantomBall(center.x, center.y, Math.cos(angle) * BASE_BALL_SPEED,
+          Math.sin(angle) * BASE_BALL_SPEED, ball.damage, 285);
+      }
+    }
+
     if (destroyed && ball.pierceLeft > 0) {
       ball.pierceLeft -= 1;
       if (this.circuitSlots[0] === 'phase_pierce') {
@@ -2531,7 +2588,7 @@ export class GameEngine {
       if (this.weaponRemodels.includes('remodel_pierce_lance')) {
         ball.pierceBonusMult = Math.min(0.54, ball.pierceBonusMult + 0.18);
       }
-      if (stats.hasPhantomSwarm && !ball.isPhantom && this.pursuitCount < 6) {
+      if (stats.hasPhantomSwarm && !ball.isPhantom && this.pursuitCount < 8) {
         const target = this.findNearestSolidTile(center.x, center.y);
         if (target) {
           this.pursuitCount++;
@@ -2550,6 +2607,10 @@ export class GameEngine {
     ball.vx = reflected.vx;
     ball.vy = reflected.vy;
     this.handleHorizontalLock(ball);
+
+    if (this.overdrivePhantomSplitThisTurn && ball.isOverdrive && !ball.prismUsed && !ball.isPhantom) {
+      this.tryPrismSplit(ball, stats);
+    }
 
     if (metaBonuses.echoVolleyBonus && !this.cubeEchoUsedThisTurn && !ball.isPhantom) {
       this.cubeEchoUsedThisTurn = true;

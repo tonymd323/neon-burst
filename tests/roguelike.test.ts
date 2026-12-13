@@ -1660,3 +1660,71 @@ describe('overdrive recasts', () => {
     expect(e.activateOverdrive()).toBe(true);
   });
 });
+
+describe('phantom_core balance & overdrive strikes', () => {
+  it('fires 3 phantom piercing strikes on full overdrive and 1 strike on recast, cracking boss shields', () => {
+    const e = new GameEngine();
+    e.startGame('roguelite', { promptStarter: true });
+    e.selectStarterCore('phantom_core');
+    const boss = makeTile({
+      id: 901,
+      kind: 'boss_core',
+      col: 3,
+      row: 2,
+      widthCells: 2,
+      heightCells: 2,
+      hp: 500,
+      maxHp: 500,
+      shieldHp: 2,
+      maxShieldHp: 2,
+      isElite: true,
+    });
+    const guardA = makeTile({ id: 902, kind: 'square', col: 1, row: 2, hp: 100, maxHp: 100 });
+    const guardB = makeTile({ id: 903, kind: 'square', col: 6, row: 2, hp: 100, maxHp: 100 });
+    e.board.tiles = [boss, guardA, guardB];
+
+    const meter = e as unknown as { overdriveCharge: number };
+    meter.overdriveCharge = 100;
+    const bossHpBefore = boss.hp;
+    expect(e.activateOverdrive()).toBe(true);
+    // Boss gets priority strikes and loses shields + takes strike damage beyond bare wave
+    expect(boss.shieldHp).toBe(0);
+    expect(boss.hp).toBeLessThan(bossHpBefore);
+    expect(guardA.hp < 100 || guardB.hp < 100).toBe(true);
+    expect(e.lasers.filter((l) => l.active).length).toBeGreaterThanOrEqual(2);
+
+    // Recast during firing deals 1 additional phantom strike
+    e.updateAim(200, 140);
+    e.launchAim();
+    e.update(0.016);
+    e.lasers.forEach((l) => { l.active = false; });
+    meter.overdriveCharge = 100;
+    expect(e.activateOverdrive()).toBe(true);
+    expect(e.lasers.filter((l) => l.active).length).toBe(1);
+  });
+
+  it('spends phantom pierce charges to crack elite shields and deal armor-piercing damage', () => {
+    const e = new GameEngine();
+    e.startGame('roguelite', { promptStarter: true });
+    e.selectStarterCore('phantom_core');
+    const elite = makeTile({
+      id: 910,
+      kind: 'square',
+      col: 3,
+      row: 3,
+      hp: 80,
+      maxHp: 80,
+      shieldHp: 2,
+      maxShieldHp: 2,
+      isElite: true,
+    });
+    e.board.tiles = [elite];
+    e.updateAim(16 + 3.5 * 46, 54 + 3.5 * 46);
+    e.launchAim();
+    for (let i = 0; i < 90 && e.getSnapshot().phase === 'FIRING'; i++) {
+      e.update(0.016);
+    }
+    expect(elite.shieldHp).toBe(0);
+    expect(elite.hp).toBeLessThan(80);
+  });
+});
