@@ -1,3 +1,4 @@
+import { drawLauncherArt, shotHue } from './launcher';
 import { emblem } from './emblems';
 import {
   BALL_RADIUS,
@@ -628,7 +629,9 @@ export class NeonRenderer {
     this.drawImpactSplashes(ctx);
     this.drawCrystalShards(ctx);
     this.drawAimPreview(ctx, engine, snapshot);
-    this.drawLauncher(ctx, engine, snapshot);
+    const aiming = snapshot.phase === 'AIMING' && engine.aimPreview.valid;
+    const angle = aiming || snapshot.phase === 'FIRING' ? engine.aimPreview.angle : -Math.PI / 2;
+    drawLauncherArt(ctx, snapshot, angle, this.time, this.atlas);
     this.drawAdditiveElectricLayer(ctx, engine, snapshot);
     this.drawFloatingTexts(ctx, engine);
     this.drawVignetteAndElectricRails(ctx, snapshot);
@@ -1243,129 +1246,6 @@ export class NeonRenderer {
     ctx.restore();
   }
 
-  /** Cyber-Splattershot Railgun Turret combining Splatoon ink-tank + glowing electric rails! */
-  private drawLauncher(
-    ctx: CanvasRenderingContext2D,
-    engine: GameEngine,
-    snapshot: GameSnapshot,
-  ): void {
-    const lx = snapshot.launchX;
-    const ly = LAUNCH_Y;
-    const hue = snapshot.overdriveArmed ? 45 : this.currentHeroHue;
-    const inkColor = `hsl(${hue}, 100%, 56%)`;
-    const turretAngle =
-      snapshot.phase === 'AIMING' && engine.aimPreview.valid
-        ? engine.aimPreview.angle
-        : -Math.PI * 0.5;
-    const isFiringStream = snapshot.phase === 'FIRING' && snapshot.ballsPendingLaunch > 0;
-
-    ctx.save();
-
-    // Luminous base bloom glow
-    const baseBloom = this.atlas.getBloomSprite(hue);
-    if (baseBloom) {
-      ctx.save();
-      ctx.globalCompositeOperation = 'lighter';
-      ctx.globalAlpha = snapshot.overdriveArmed ? 0.9 : 0.6;
-      ctx.drawImage(baseBloom, lx - 48, ly - 34, 96, 68);
-      ctx.restore();
-    }
-
-    // Rotating Cyber-Splattershot barrel
-    ctx.save();
-    ctx.translate(lx, ly);
-    ctx.rotate(turretAngle + Math.PI * 0.5);
-    const recoil = isFiringStream ? Math.sin(this.time * 52) * 2.2 : 0;
-    ctx.translate(0, recoil);
-
-    // Side pressurized Hero ink tank!
-    traceRoundedRect(ctx, -11.5, -13, 6, 13, 3);
-    ctx.fillStyle = inkColor;
-    ctx.fill();
-    ctx.strokeStyle = INK_OUTLINE;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // Twin glowing electric rails flanking barrel
-    ctx.strokeStyle = `hsla(${hue}, 100%, 78%, 0.95)`;
-    ctx.lineWidth = 2.4;
-    ctx.lineCap = 'round';
-    ctx.beginPath();
-    ctx.moveTo(-6, -3);
-    ctx.lineTo(-4.8, -22);
-    ctx.moveTo(6, -3);
-    ctx.lineTo(4.8, -22);
-    ctx.stroke();
-
-    // Sleek armored barrel core
-    traceRoundedRect(ctx, -4.5, -20, 9, 17, 3);
-    ctx.fillStyle = '#e8f1ff';
-    ctx.fill();
-    ctx.strokeStyle = INK_OUTLINE;
-    ctx.lineWidth = 2;
-    ctx.stroke();
-
-    // Glowing ink capacitor ring
-    ctx.fillStyle = inkColor;
-    ctx.fillRect(-3.5, -14, 7, 4.5);
-
-    // Starburst muzzle flare when firing
-    if (isFiringStream) {
-      const flare = this.atlas.getFlareSprite(hue);
-      if (flare) {
-        const fSize = 28 + Math.sin(this.time * 60) * 7;
-        ctx.save();
-        ctx.globalCompositeOperation = 'lighter';
-        ctx.drawImage(flare, -fSize * 0.5, -23 - fSize * 0.5, fSize, fSize);
-        ctx.restore();
-      }
-    }
-    ctx.restore();
-
-    // Glowing orb emitter core
-    const orb = this.atlas.getOrbSprite(hue);
-    if (orb) {
-      const size = BALL_RADIUS * 5.2;
-      ctx.drawImage(orb, lx - size * 0.5, ly - size * 0.5, size, size);
-    } else {
-      ctx.beginPath();
-      ctx.arc(lx, ly, BALL_RADIUS + 2, 0, Math.PI * 2);
-      ctx.fillStyle = inkColor;
-      ctx.fill();
-    }
-
-    // Skewed ammo counter pill
-    const badgeCount =
-      snapshot.phase === 'FIRING' ? snapshot.ballsPendingLaunch : snapshot.totalBalls;
-    if (!(snapshot.phase === 'FIRING' && badgeCount <= 0)) {
-      const badgeX = clamp(lx, 32, BOARD_WIDTH - 32);
-      const badgeY = ly - 29;
-      const text = `×${badgeCount}`;
-
-      ctx.save();
-      ctx.translate(badgeX, badgeY);
-      ctx.font = '900 11.5px ui-monospace, SFMono-Regular, Menlo, monospace';
-      const textW = ctx.measureText(text).width;
-      const pillW = Math.max(32, textW + 13);
-      const pillH = 18;
-
-      traceRoundedRect(ctx, -pillW * 0.5, -pillH * 0.5, pillW, pillH, 9);
-      ctx.fillStyle = 'rgba(10, 14, 28, 0.94)';
-      ctx.fill();
-      ctx.strokeStyle = `hsla(${hue}, 100%, 70%, 0.9)`;
-      ctx.lineWidth = 1.6;
-      ctx.stroke();
-
-      ctx.fillStyle = `hsl(${hue}, 100%, 86%)`;
-      ctx.textAlign = 'center';
-      ctx.textBaseline = 'middle';
-      ctx.fillText(text, 0, 0.5);
-      ctx.restore();
-    }
-
-    ctx.restore();
-  }
-
   private drawAdditiveElectricLayer(
     ctx: CanvasRenderingContext2D,
     engine: GameEngine,
@@ -1408,7 +1288,12 @@ export class NeonRenderer {
           skinHue = heroHue;
           break;
       }
-      const hue = ball.isOverdrive ? 45 : ball.isPhantom ? phantomHue : skinHue;
+      if (snapshot.ballSkin === 'default' && snapshot.mode === 'roguelite') {
+        if (snapshot.equippedWeapon === 'dual_squelcher') skinHue = (ball.launchSide ?? 0) < 0 ? 326 : 186;
+        else if (snapshot.equippedWeapon === 'splat_nozzle') skinHue = ball.hue;
+        else if (snapshot.equippedWeapon === 'heavy_roller') skinHue = 320;
+      }
+      const hue = shotHue(ball, skinHue, phantomHue);
       const n = Math.min(ball.trailCount, ball.trailX.length, ball.trailY.length);
 
       ctx.globalAlpha = ball.isPhantom ? 0.82 : 1;
@@ -1456,6 +1341,26 @@ export class NeonRenderer {
         }
       }
 
+      if (!denseSwarm && (ball.isMagmaShell || ball.isVoltOrb || ball.isHeavySlug)) {
+        // The symbol follows the actual shot flag, not a frame or pool index.
+        ctx.save();
+        ctx.translate(ball.x, ball.y);
+        ctx.rotate(Math.atan2(ball.vy, ball.vx));
+        ctx.strokeStyle = ball.isVoltOrb ? '#82edff' : ball.isMagmaShell ? '#ff9556' : '#ffd693';
+        ctx.lineWidth = 1.7;
+        ctx.beginPath();
+        if (ball.isVoltOrb) {
+          ctx.moveTo(-3, -4); ctx.lineTo(-11, -7); ctx.lineTo(-9, 1);
+          ctx.lineTo(-19, -4); ctx.lineTo(-24, 1);
+        } else if (ball.isMagmaShell) {
+          ctx.moveTo(-2, -5); ctx.quadraticCurveTo(-9, -9, -18, -4);
+          ctx.moveTo(-2, 5); ctx.quadraticCurveTo(-10, 9, -15, 5);
+        } else {
+          ctx.arc(0, 0, ball.radius + 1.5, -1.8, 1.8);
+        }
+        ctx.stroke();
+        ctx.restore();
+      }
       const orb = this.atlas.getOrbSprite(hue);
       if (orb) {
         const size = ball.radius * (this.packedSwarm ? 4.2 : ball.isOverdrive ? 6.8 : 5.4);

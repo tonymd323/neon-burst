@@ -571,7 +571,7 @@ window.addEventListener('keydown', (ev: KeyboardEvent) => {
   const phase = snap.phase;
 
   if (ev.code === 'Escape') {
-    if (hud.isOverlayOpen() && (phase === 'MENU' || phase === 'GAME_OVER')) {
+    if (hud.isOverlayOpen()) {
       ev.preventDefault();
       hud.closeTopOverlay();
       return;

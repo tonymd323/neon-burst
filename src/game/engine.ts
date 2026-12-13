@@ -242,6 +242,7 @@ export class GameEngine {
   private lastComboLaserMark = 0;
   private overdriveCharge = 0;
   private overdriveArmed = false;
+  private overdriveSpent = false;
   private overdriveCritBonusThisTurn = 0;
   private overdrivePhantomSplitThisTurn = false;
   private fastForward = false;
@@ -668,6 +669,7 @@ export class GameEngine {
     this.lastRunParagonXp = 0;
     this.runCoinsAwarded = false;
     this.runKills = 0;
+    this.overdriveSpent = false;
     this.runCoinDrinkMult = 1;
     this.runXpDrinkMult = 1;
     this.cubeEchoUsedThisTurn = false;
@@ -1350,7 +1352,8 @@ export class GameEngine {
   activateOverdrive(): boolean {
     if (
       (this.phase !== 'AIMING' && this.phase !== 'FIRING') ||
-      this.overdriveCharge < 100
+      this.overdriveCharge < 100 ||
+      this.overdriveSpent
     ) {
       return false;
     }
@@ -1360,6 +1363,7 @@ export class GameEngine {
     this.hitTextsThisFrame = 0;
     const metaBonuses = this.getMetaBonuses();
     this.overdriveCharge = 0;
+    this.overdriveSpent = this.mode === 'roguelite';
 
     // Rebalanced Overdrive: strong tactical swing without instant board-wiping bosses
     const baseWaveDmg = Math.max(
@@ -1375,7 +1379,7 @@ export class GameEngine {
     const isThunderUlt = this.starterCore === 'thunder_core';
     const isPhantomUlt = this.starterCore === 'phantom_core';
 
-    const waveDmg = isFusionUlt ? Math.round(baseWaveDmg * 1.28) : baseWaveDmg;
+    const waveDmg = isFusionUlt ? Math.round(baseWaveDmg * 1.12) : baseWaveDmg;
 
     this.suppressingOverdriveCharge = true;
     try {
@@ -1512,7 +1516,7 @@ export class GameEngine {
       combo: this.combo,
       maxCombo: this.maxCombo,
       overdriveCharge: this.overdriveCharge,
-      overdriveReady: this.overdriveCharge >= 100,
+      overdriveReady: this.overdriveCharge >= 100 && !this.overdriveSpent,
       overdriveArmed: this.overdriveArmed,
       fastForward: this.fastForward,
       firingElapsed: this.firingElapsed,
@@ -1632,6 +1636,7 @@ export class GameEngine {
         b.isHeavySlug = spec.isHeavySlug;
         b.isVoltOrb = spec.isVoltOrb;
         b.isMagmaShell = spec.isMagmaShell;
+        b.launchSide = Math.sign(spec.spawnOffsetX);
         b.hue = spec.hue;
         b.trailCount = 1;
         b.trailX[0] = b.x;
@@ -1676,6 +1681,7 @@ export class GameEngine {
         b.isHeavySlug = false;
         b.isVoltOrb = false;
         b.isMagmaShell = false;
+        b.launchSide = 0;
         b.hue = hue;
         b.trailCount = 1;
         b.trailX[0] = x;
@@ -1759,8 +1765,10 @@ export class GameEngine {
       const ball = items[bi]!;
       if (!ball.active) continue;
 
+      // A shallow upward shot must complete its turn instead of getting stuck near vy=0.
       if (hasBoomerang && ball.vy < 0 && ball.y < BOARD_HEIGHT * 0.45) {
         ball.vy += 420 * subDt;
+        if (ball.vy >= 0) ball.vy = BASE_BALL_SPEED * 0.18;
       }
       if (stats.gravityBossBonus > 0 && !ball.isPhantom) {
         const pullTarget = this.findNearestHighPriorityTile(ball.x, ball.y);
@@ -2142,6 +2150,12 @@ export class GameEngine {
     }
 
     let dmgScale = 1 + ball.pierceBonusMult;
+    // A lone boss offers no kills to pierce. Spend the remaining charges once,
+    // after its shield is gone, instead of multiplying every rebound or arc.
+    const focusPierce = this.starterCore === 'phantom_core' && tile.kind === 'boss_core' &&
+      !tile.shieldHp && !ball.isPhantom && ball.pierceLeft > 0;
+    const pierceImpact = focusPierce ? Math.min(3, ball.pierceLeft) * 0.35 : 0;
+    if (focusPierce) ball.pierceLeft = 0;
     if (ricochetActive) {
       dmgScale *= ball.wallBounced ? 1.45 : 0.88;
     }
@@ -2157,6 +2171,13 @@ export class GameEngine {
       : ball.damage) * dmgScale;
     const bonusCrit = metaBonuses.bonusCritMult + (stats.hasBlizzardPrism && tile.cryoFrozen ? 0.35 : 0);
     const damage = this.computeDamage(effectiveBase, isCrit, bonusCrit);
+    let pierceDamage = 0;
+    if (focusPierce) {
+      // Carry fractional bonus damage across hits, including one-damage shots.
+      this.damageRemainder += damage * pierceImpact;
+      pierceDamage = Math.max(0, Math.floor(this.damageRemainder));
+      this.damageRemainder -= pierceDamage;
+    }
     const center = tileCenter(tile);
 
     const hadFullShieldBefore = (tile.shieldHp ?? 0) > 0;
@@ -2173,7 +2194,7 @@ export class GameEngine {
       !this.shocked.has(tile.id) && (!(tile.shieldHp ?? 0) || stats.empBonusMult > 1);
     let destroyed = this.board.damageTile(
       tile,
-      damage,
+      damage + pierceDamage,
       this.handleBoardEvent,
       isCrit,
       {
@@ -2923,6 +2944,7 @@ export class GameEngine {
   }
 
   private finishTurn(): void {
+    this.overdriveSpent = false;
     this.overdriveCritBonusThisTurn = 0;
     this.overdrivePhantomSplitThisTurn = false;
 

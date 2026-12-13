@@ -25,9 +25,9 @@ export const SCHOOL_LABELS: Record<PerkSchool, string> = {
 };
 
 export const CIRCUIT_ROLE_LABELS: Record<CircuitRole, string> = {
-  modifier: '① 塑形',
-  trigger: '② 触发',
-  payload: '③ 载荷',
+  modifier: '弹道',
+  trigger: '触发',
+  payload: '效果',
   pact: '🩸 契约',
 };
 
@@ -92,7 +92,7 @@ export const STARTER_CORES: Record<StarterCoreId, StarterCoreDef> = {
     subtitle: '高频连锁电弧',
     ultimateName: '雷霆天罚',
     ultimateDesc: '全屏雷暴打击 + 召唤 3 道纵贯高压激光，下轮火球暴击率 +25%',
-    description: '初始携带「暴击雷霆 Lv.1」，开局 +1 颗弹珠（需局内逐步构筑觉醒）',
+    description: '初始携带「暴击雷霆 Lv.1」，开局 +1 颗弹珠',
     startingPerks: { thunder_crit: 1 },
     bonusBalls: 1,
   },
@@ -103,7 +103,7 @@ export const STARTER_CORES: Record<StarterCoreId, StarterCoreDef> = {
     subtitle: '贯通折跃阵地',
     ultimateName: '万影裂空',
     ultimateDesc: '全屏冲击波 + 下轮黄金火球自带 +2 穿透且首弹必裂幻影分身',
-    description: '初始携带「穿透幽灵 Lv.1」，开局 +1 颗弹珠（专注穿透与弹道回路）',
+    description: '穿透幽灵 1 级，开局多 1 颗球。打中无盾首领会消耗剩余穿透，每次穿透换 35% 额外伤害，最多 3 次。',
     startingPerks: { phase_pierce: 1 },
     bonusBalls: 1,
   },
@@ -113,8 +113,8 @@ export const STARTER_CORES: Record<StarterCoreId, StarterCoreDef> = {
     icon: '💣',
     subtitle: '重击破盾爆破',
     ultimateName: '聚变新星',
-    ultimateDesc: '1.28× 聚变重创全场 + 引爆场内炸弹并空投 2 枚高爆聚变核弹',
-    description: '初始携带「巨力重锤 Lv.1」与 +20% 初始超载能量，单发硬核破阵',
+    ultimateDesc: '全场伤害提高 12%，引爆已有炸弹，再放下 2 枚炸弹。',
+    description: '初始携带「巨力重锤 Lv.1」与 +20% 初始超载能量',
     startingPerks: { heavy_impact: 1 },
     bonusBalls: 0,
   },
@@ -597,7 +597,7 @@ export const BOSS_EVENTS: BossEventDef[] = [
     id: 'forge_anvil',
     name: '工匠重铸神砧',
     icon: '⚒️',
-    description: '立即开启 1 次「武器形态改造」锻造（满 2 改则全伤 +18%），刷新 +2',
+    description: '立即开启 1 次「武器形态改造」锻造（已改两次则多 3 颗球和一个高级技能），刷新 +2',
   },
 ];
 

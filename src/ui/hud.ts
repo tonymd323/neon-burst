@@ -1,5 +1,8 @@
+import { coreAdvice, levelsToAwaken, recommendEvent, recommendPerk, recommendRemodel } from '../game/recommend';
+import { ABYSS_TEXT, CORE_TEXT, EVENT_TEXT, PERK_TEXT, REMODEL_TEXT, WEAPON_TEXT } from './choiceText';
 import {
   ABYSS_POWERS,
+  BOSS_EVENTS,
   abyssTrial,
   CIRCUIT_ROLE_LABELS,
   CRISIS_TIERS,
@@ -10,7 +13,7 @@ import {
   SYNERGY_LIST,
   WEAPON_REMODEL_DEFS,
   getSynergyHintForPerk,
-  getSynergyProgress,
+
 } from '../game/perks';
 import {
   AFFIX_REFORGE_COST,
@@ -68,7 +71,7 @@ import type {
   PerkRarity,
   StarterCoreId,
   TacticalDrinkId,
-  WeaponRemodelDef,
+
   WeaponRemodelId,
 } from '../game/types';
 import {
@@ -194,7 +197,7 @@ function rarityLabel(rarity: PerkRarity): string {
     case 'epic':
       return '传说';
     case 'cursed':
-      return '🩸 双刃剑遗物';
+      return '契约';
     default:
       return '普通';
   }
@@ -309,6 +312,7 @@ export class GameHUD {
 
   private readonly buildModal: HTMLDivElement;
   private readonly buildTabBuild: HTMLButtonElement;
+  private readonly buildTabGuide: HTMLButtonElement;
   private readonly buildTabCodex: HTMLButtonElement;
   private readonly buildBody: HTMLDivElement;
   private lastSnapshot: GameSnapshot | null = null;
@@ -451,7 +455,7 @@ export class GameHUD {
     this.buildBtn = el('button', 'icon-btn');
     this.buildBtn.append(emblem('bag'));
     this.buildBtn.type = 'button';
-    this.buildBtn.setAttribute('aria-label', '查看当前构筑与物体图鉴');
+    this.buildBtn.setAttribute('aria-label', '查看背包与图鉴');
     this.buildBtn.addEventListener('click', () => {
       this.buildBtn.blur();
       this.openBuildModal();
@@ -633,14 +637,14 @@ export class GameHUD {
       'is-roguelite',
       '🔥 涂地肉鸽挑战',
       '阶梯闯关',
-      '3 生命 · 魔导3槽回路 · 武器改造与双人羁绊',
+      '选技能，改武器，打过 15 波挑战深渊',
     );
     const zenCard = this.createModeCard(
       'zen',
       'is-zen',
       '🫧 禅意泼墨解压',
       '爽快涂地',
-      '开局30+球狂暴清屏 · 触底免费脉冲护盾救援',
+      '开局 30 多颗球，怪物触底也能继续',
     );
     modeList.append(rogueliteCard, zenCard);
 
@@ -660,8 +664,8 @@ export class GameHUD {
     // 6. Perk Select Modal
     this.perkModal = this.buildChoiceModal(
       'perk-modal',
-      '⚡ 词条进化 · 3选1',
-      '含普通/稀有/传说及高风险「双刃剑遗物」，搭配词条可觉醒羁绊',
+      '选择技能',
+      '',
       this.perkSlots,
       (id) => this.callbacks.onSelectPerk(id as PerkId),
     );
@@ -679,8 +683,8 @@ export class GameHUD {
     // 6a. Weapon Remodel Modal (Daedalus-style mid-run forge)
     this.remodelModal = this.buildChoiceModal(
       'remodel-modal',
-      '⚒️ 武器形态改造 · 3选1',
-      '工匠锻造：重塑弹道几何特性，包含强力收益与战术取舍',
+      '改造武器',
+      '',
       this.remodelSlots,
       (id) => this.callbacks.onSelectRemodel(id as WeaponRemodelId),
     );
@@ -690,20 +694,24 @@ export class GameHUD {
     this.buildModal.setAttribute('aria-hidden', 'true');
     const buildPanel = el('div', 'sheet-panel');
     const buildHead = el('div', 'sheet-head');
-    buildHead.append(el('h3', 'sheet-title', '🎒 构筑与物体图鉴'));
+    buildHead.append(el('h3', 'sheet-title', '背包与图鉴'));
     const buildClose = el('button', 'sheet-close', '✕');
     buildClose.type = 'button';
     buildClose.addEventListener('click', () => this.closeOverlay(this.buildModal));
     buildHead.append(buildClose);
 
     const buildTabs = el('div', 'tab-row');
-    this.buildTabBuild = el('button', 'tab-btn is-active', '🎒 当前构筑');
+    this.buildTabBuild = el('button', 'tab-btn is-active', '本局');
     this.buildTabBuild.type = 'button';
-    this.buildTabCodex = el('button', 'tab-btn', '📖 物体图鉴');
+    this.buildTabCodex = el('button', 'tab-btn', '怪物机关');
     this.buildTabCodex.type = 'button';
     this.buildTabBuild.addEventListener('click', () => this.setBuildTab('build'));
     this.buildTabCodex.addEventListener('click', () => this.setBuildTab('codex'));
-    buildTabs.append(this.buildTabBuild, this.buildTabCodex);
+    buildTabs.classList.add('guide-tabs');
+    this.buildTabGuide = el('button', 'tab-btn', '搭配图鉴');
+    this.buildTabGuide.type = 'button';
+    this.buildTabGuide.addEventListener('click', () => this.setBuildTab('guide'));
+    buildTabs.append(this.buildTabBuild, this.buildTabGuide, this.buildTabCodex);
 
     this.buildBody = el('div', 'build-scroll');
     buildPanel.append(buildHead, buildTabs, this.buildBody);
@@ -772,7 +780,7 @@ export class GameHUD {
       this.callbacks.onSettleRun();
     });
 
-    const pauseCodexBtn = el('button', 'action-btn is-secondary', '🎒 构筑与物体图鉴');
+    const pauseCodexBtn = el('button', 'action-btn is-secondary', '背包与图鉴');
     pauseCodexBtn.type = 'button';
     pauseCodexBtn.addEventListener('click', () => {
       pauseCodexBtn.blur();
@@ -1156,6 +1164,11 @@ export class GameHUD {
       list.append(button);
     }
 
+    const guide = el('button', 'guide-link', '图鉴');
+    guide.type = 'button';
+    guide.prepend(emblem('book'));
+    guide.addEventListener('click', () => this.openBuildModal('guide'));
+    header.append(guide);
     wrap.append(header, list);
     modal.append(wrap);
     return modal;
@@ -1567,7 +1580,7 @@ export class GameHUD {
 
       const passive = el('div', 'meta-card-desc', `${hero.passiveTitle}：${hero.passiveDesc}`);
       const [first, second] = HERO_MASTERY[hero.id];
-      passive.append(el('div', 'mastery-line', '流派亲和 Lv.3 ' + PERK_DEFS[first].name + ' · Lv.5 ' + PERK_DEFS[second].name));
+      passive.append(el('div', 'mastery-line', '更易遇到 · 3级 ' + PERK_DEFS[first].name + ' · 5级 ' + PERK_DEFS[second].name));
       info.append(head, passive);
 
       if (hero.legendaryEffect) {
@@ -1625,11 +1638,11 @@ export class GameHUD {
   private renderEquipTab(meta: MetaState): void {
     const groups: Array<{ title: string; items: typeof EQUIP_LIST }> = [
       {
-        title: '🔫 武器涂装槽（含赛季限定 · 支持潮流改装重铸）',
+        title: '武器',
         items: EQUIP_LIST.filter((e) => e.slot === 'weapon'),
       },
       {
-        title: '💎 战术护符槽（同时装备 1 件）',
+        title: '护符',
         items: EQUIP_LIST.filter((e) => e.slot === 'charm'),
       },
     ];
@@ -1668,8 +1681,8 @@ export class GameHUD {
           nameWrap,
           el('span', `meta-lvl-badge ${!unlocked ? 'is-locked' : ''}`, lvlText),
         );
-        const desc = el('div', 'meta-card-desc', eq.desc);
-        desc.append(el('div', 'mastery-line', 'Lv.3 起手 · ' + PERK_DEFS[EQUIP_MASTERY[eq.id]].name));
+        const desc = el('div', 'meta-card-desc', WEAPON_TEXT[eq.id] ?? eq.desc);
+        desc.append(el('div', 'mastery-line', '3 级更易遇到 ' + PERK_DEFS[EQUIP_MASTERY[eq.id]].name));
         info.append(head, desc);
 
         if (eq.legendaryEffect) {
@@ -2223,21 +2236,24 @@ export class GameHUD {
     return { card, canvas: thumbCanvas };
   }
 
-  openBuildModal(initialTab?: 'build' | 'codex'): void {
+  openBuildModal(initialTab?: 'build' | 'codex' | 'guide'): void {
     const mode = this.lastSnapshot?.mode ?? this.currentMode;
     const targetTab = initialTab ?? (mode === 'zen' ? 'codex' : 'build');
     this.setBuildTab(targetTab);
     this.setModalOpen(this.buildModal, true);
   }
 
-  private setBuildTab(tab: 'build' | 'codex'): void {
+  private setBuildTab(tab: 'build' | 'codex' | 'guide'): void {
+    this.buildBody.scrollTop = 0;
+    this.buildTabGuide.classList.toggle('is-active', tab === 'guide');
     this.buildTabBuild.classList.toggle('is-active', tab === 'build');
     this.buildTabCodex.classList.toggle('is-active', tab === 'codex');
     if (tab === 'codex') {
       this.renderCodexContents();
     } else {
       this.codexThumbs = [];
-      this.renderBuildContents();
+      if (tab === 'guide') this.renderGuide();
+      else this.renderBuildContents();
     }
   }
 
@@ -2288,6 +2304,80 @@ export class GameHUD {
     }
   }
 
+  private renderGuide(): void {
+    const s = this.lastSnapshot;
+    this.buildBody.replaceChildren();
+    if (!s) return;
+    const group = (title: string, open = false) => {
+      const box = el('details', 'guide-group');
+      box.open = open;
+      box.append(el('summary', undefined, title));
+      this.buildBody.append(box);
+      return box;
+    };
+    const entry = (box: HTMLElement, label: HTMLElement, lines: string[], active = false) => {
+      const row = el('div', active ? 'syn-row is-active' : 'syn-row');
+      const head = el('div', 'syn-row-head');
+      head.append(label);
+      row.append(head);
+      for (const line of lines) if (line) row.append(el('div', 'syn-row-desc', line));
+      box.append(row);
+    };
+    const offers = group('本次可选', true);
+    for (const p of s.perkChoices) {
+      entry(offers, badge(p.id, p.name), [p.description, p.circuitDesc ?? '']);
+    }
+    for (const r of s.remodelChoices) entry(offers, badge(r.id, r.name), [r.description, r.tradeoff]);
+    for (const e of s.eventChoices) entry(offers, badge(e.id, e.name), [e.description]);
+    for (const c of s.starterChoices) entry(offers, badge(c.id, c.name), [c.description, c.ultimateDesc]);
+    const choosing = offers.childElementCount > 1;
+    if (!choosing) offers.remove();
+
+    const pairs = group('流派搭配', !choosing);
+    const ranked = [...SYNERGY_LIST].sort((a, b) => levelsToAwaken(s.perks, a) - levelsToAwaken(s.perks, b));
+    for (const syn of ranked) {
+      const left = levelsToAwaken(s.perks, syn);
+      const level = (id: PerkId) => PERK_DEFS[id].name + ' ' + s.perks[id] + '级';
+      const options = syn.supportPerks.map(level).join('、');
+      entry(pairs, badge(syn.id, syn.name + (left ? ' · 还差 ' + left + ' 级' : ' · 已觉醒')), [
+        level(syn.keyPerk) + '（至少 ' + syn.minKeyStacks + ' 级）',
+        options + '，其中一项至少 ' + syn.minSupportStacks + ' 级。',
+        '以上合计至少 ' + syn.minTotalStacks + ' 级。' + syn.description.replace(/（需.*$/, ''),
+      ], left === 0);
+    }
+    const combo = group('连招怎么搭');
+    combo.append(el('p', 'syn-row-desc', '有「触发」和「效果」就能连招。「弹道」可以再加强它。每类同时用一个，在本局页点图标换。每轮最多触发 14 次，同一个目标最多 2 次。'));
+    for (const [a, b, c, tip] of [
+      ['prism_split', 'thunder_crit', 'frost_nova', '分身也能在暴击时放出冰环。'],
+      ['phase_pierce', 'wall_ricochet_trigger', 'plasma_burn', '先穿透，再撞墙，命中后点火。'],
+      ['gravity_well_shot', 'emp_breaker', 'heavy_impact', '瞄准首领，破盾后再补一次重击。'],
+    ] as const) {
+      entry(combo, badge(c, [a,b,c].map(id => PERK_DEFS[id].name).join(' → ')), [tip]);
+    }
+    const skills = group('技能与契约');
+    for (const p of Object.values(PERK_DEFS)) {
+      entry(skills, badge(p.id, p.name + ' · ' + SCHOOL_LABELS[p.school] + ' · ' + rarityLabel(p.rarity)),
+        [p.description, p.circuitDesc ?? ''], s.perks[p.id] > 0);
+    }
+    const forge = group('武器与改造');
+    for (const w of EQUIP_LIST.filter(w => w.slot === 'weapon')) {
+      const title = el('span', undefined, w.name);
+      title.prepend(equipIcon(w.id));
+      entry(forge, title, [w.desc, '3 级后更容易遇到' + PERK_DEFS[EQUIP_MASTERY[w.id]].name], s.equippedWeapon === w.id);
+    }
+    for (const r of Object.values(WEAPON_REMODEL_DEFS)) {
+      entry(forge, badge(r.id, r.name), [r.description, r.tradeoff], s.weaponRemodels.includes(r.id));
+    }
+    const basics = group('核心、护盾与深渊');
+    for (const c of Object.values(STARTER_CORES)) entry(basics, badge(c.id, c.name), [c.description, c.ultimateDesc]);
+    entry(basics, badge('shield', '生存与充能'), [
+      '先扣护盾，再扣生命。破盾回能 50%，击败首领回 1 盾。累计击杀也能修盾，每两波最多 1 次。',
+      '肉鸽每轮可以放一次大招。再充满时，能量会留到下一轮。',
+      '第 15 波后可进深渊，每 5 波更换战术。主弹超过 120 颗的部分会折算成伤害。',
+    ]);
+    for (const e of [...BOSS_EVENTS, ...ABYSS_POWERS]) entry(basics, badge(e.id, e.name), [e.description]);
+  }
+
   private renderBuildContents(): void {
     const snap = this.lastSnapshot;
     this.buildBody.innerHTML = '';
@@ -2298,7 +2388,7 @@ export class GameHUD {
         el(
           'div',
           'rank-empty',
-          '🫧 禅意无尽模式不启用词条与羁绊构筑，可切换至「📖 物体图鉴」查看场上所有机关与方块说明。',
+          '🫧 禅意无尽模式不启用词条与羁绊构筑，可切换至「怪物机关」查看场上所有机关与方块说明。',
         ),
       );
       return;
@@ -2307,23 +2397,23 @@ export class GameHUD {
     if (snap.starterCore && STARTER_CORES[snap.starterCore]) {
       const core = STARTER_CORES[snap.starterCore];
       const sec = el('div', 'build-section');
-      sec.append(el('div', 'build-section-title', '核心流派与终极超载'));
+      sec.append(el('div', 'build-section-title', '本局核心'));
       const box = el('div', 'syn-row is-active');
       const head = el('div', 'syn-row-head');
       head.append(badge(core.id, core.name), el('span', undefined, core.ultimateName));
-      box.append(head, el('div', 'syn-row-desc', core.ultimateDesc));
+      box.append(head, el('div', 'syn-row-desc', CORE_TEXT[core.id]));
       sec.append(box);
       this.buildBody.append(sec);
     }
 
     // 1. Magicraft 3-Slot Core Circuit (Interactive)
     const circuitSec = el('div', 'build-section');
-    circuitSec.append(el('div', 'build-section-title', '🔌 魔导三槽回路（①塑形 ➔ ②触发 ➔ ③载荷，点击切换）'));
+    circuitSec.append(el('div', 'build-section-title', '我的连招'));
     const ownedPerks = (Object.keys(snap.perks) as PerkId[]).filter((id) => (snap.perks[id] ?? 0) > 0);
     const slotMeta: Array<{ idx: CircuitSlotIndex; role: 'modifier' | 'trigger' | 'payload'; title: string; emptyTip: string }> = [
-      { idx: 0, role: 'modifier', title: '① 塑形导轨', emptyTip: '空槽（获得塑形类词条后自动装入，增幅下游回路威力）' },
-      { idx: 1, role: 'trigger', title: '② 触发媒介', emptyTip: '空槽（获得触发类词条后自动装入，决定何时激发载荷）' },
-      { idx: 2, role: 'payload', title: '③ 元素载荷', emptyTip: '空槽（获得元素类词条后自动装入，触发后释放法术）' },
+      { idx: 0, role: 'modifier', title: '弹道', emptyTip: '改变球的走法，加强连招。' },
+      { idx: 1, role: 'trigger', title: '触发', emptyTip: '决定何时出招。' },
+      { idx: 2, role: 'payload', title: '效果', emptyTip: '决定触发后放什么招。' },
     ];
     for (const sm of slotMeta) {
       const equippedId = snap.circuitSlots[sm.idx];
@@ -2341,7 +2431,7 @@ export class GameHUD {
         el(
           'div',
           'syn-row-desc',
-          equippedId ? (PERK_DEFS[equippedId].circuitDesc ?? PERK_DEFS[equippedId].description) : sm.emptyTip,
+          equippedId ? PERK_TEXT[equippedId] : sm.emptyTip,
         ),
       );
       const candidates = ownedPerks.filter((id) => PERK_DEFS[id].role === sm.role);
@@ -2373,20 +2463,20 @@ export class GameHUD {
 
     // 2. Weapon Signature & Daedalus Remodels
     const weaponSec = el('div', 'build-section');
-    weaponSec.append(el('div', 'build-section-title', '⚒️ 武器固有弹道与形态改造'));
+    weaponSec.append(el('div', 'build-section-title', '我的武器'));
     const eqDef = EQUIP_DEFS[snap.equippedWeapon] ?? EQUIP_DEFS.splat_nozzle;
     const wBox = el('div', 'syn-row');
-    wBox.append(el('div', 'syn-row-head', eqDef.name), el('div', 'syn-row-desc', eqDef.desc));
+    wBox.append(el('div', 'syn-row-head', eqDef.name), el('div', 'syn-row-desc', WEAPON_TEXT[eqDef.id] ?? eqDef.desc));
     weaponSec.append(wBox);
     if (snap.weaponRemodels.length === 0) {
-      weaponSec.append(el('div', 'syn-row-desc', '第 3 / 9 波胜利后可选择达达罗斯「武器形态改造」（每项含强力重构与取舍）'));
+      weaponSec.append(el('div', 'syn-row-desc', '第 3、9 波过后可以改造。'));
     } else {
       for (const rid of snap.weaponRemodels) {
         const rDef = WEAPON_REMODEL_DEFS[rid];
         const rBox = el('div', 'syn-row is-active');
         const rHead = el('div', 'syn-row-head');
         rHead.append(badge(rDef.id, rDef.name), el('span', undefined, rDef.tag));
-        rBox.append(rHead, el('div', 'syn-row-desc', `${rDef.description} · ${rDef.tradeoff}`));
+        rBox.append(rHead, el('div', 'syn-row-desc', REMODEL_TEXT[rid]));
         weaponSec.append(rBox);
       }
     }
@@ -2396,7 +2486,7 @@ export class GameHUD {
     defense.append(el('div', 'build-section-title',
       '生命 ' + snap.coreHealth + '/' + snap.maxCoreHealth + '　护盾 ' + snap.coreShield + '/' + snap.maxCoreShield));
     defense.append(el('div', 'syn-row-desc',
-      `护盾先承伤，破盾回能 50%。累计击破充能修盾（每 2 波限回 1 盾，当前 ${snap.shieldChargeProgress.current}/${snap.shieldChargeProgress.target}）。生命归零时战败。`));
+      `击杀修盾 ${snap.shieldChargeProgress.current}/${snap.shieldChargeProgress.target} · 每两波最多一次`));
     const power = ABYSS_POWERS.find(p => p.id === snap.abyssPower);
     for (const item of [...(power ? [power] : []), ...snap.runDrinks.map(id => TACTICAL_DRINK_DEFS[id])]) {
       const row = el('div', 'syn-row is-active');
@@ -2408,33 +2498,22 @@ export class GameHUD {
     this.buildBody.append(defense);
 
     const synSec = el('div', 'build-section');
-    synSec.append(el('div', 'build-section-title', '流派双重羁绊（需核心与协同各投多层）'));
-    const activeSet = new Set(snap.activeSynergies);
     for (const syn of SYNERGY_LIST) {
-      const isActive = activeSet.has(syn.id);
-      const row = el('div', isActive ? 'syn-row is-active' : 'syn-row');
-      const keyDef = PERK_DEFS[syn.keyPerk];
-      const supportNames = syn.supportPerks.map((id) => PERK_DEFS[id].name).join('/');
-      const prog = getSynergyProgress(snap.perks, syn);
-
-      const head = el('div', 'syn-row-head');
-      head.append(
-        badge(syn.id, syn.name),
-        el(
-          'span',
-          undefined,
-          isActive
-            ? '✨ 已觉醒'
-            : `${prog.keyStacks + prog.supportTotal}/${syn.minTotalStacks} (${keyDef.name}≥${syn.minKeyStacks}+${supportNames}≥${syn.minSupportStacks})`,
-        ),
-      );
-      row.append(head, el('div', 'syn-row-desc', syn.description));
+      const missing = levelsToAwaken(snap.perks, syn);
+      if (missing > 1) continue;
+      const row = el('button', 'syn-row' + (missing ? '' : ' is-active'));
+      row.type = 'button';
+      const options = [syn.keyPerk, ...syn.supportPerks].filter(id => snap.perks[id] < PERK_DEFS[id].maxStacks &&
+        !levelsToAwaken({...snap.perks, [id]: snap.perks[id] + 1}, syn));
+      row.append(badge(syn.id, syn.name), el('span', 'syn-row-desc',
+        missing ? '再升一级 · ' + options.map(id => PERK_DEFS[id].name).join(' 或 ') : '已觉醒'));
+      row.addEventListener('click', () => this.setBuildTab('guide'));
       synSec.append(row);
     }
-    this.buildBody.append(synSec);
+    if (synSec.childElementCount) this.buildBody.append(synSec);
 
     const perkSec = el('div', 'build-section');
-    perkSec.append(el('div', 'build-section-title', '已装备词条'));
+    perkSec.append(el('div', 'build-section-title', '已有技能'));
     const grid = el('div', 'build-perk-grid');
     let count = 0;
     for (const [id, stacks] of Object.entries(snap.perks)) {
@@ -2450,7 +2529,7 @@ export class GameHUD {
       grid.append(pill);
     }
     if (count === 0) {
-      grid.append(el('span', 'auth-note', '暂未装备词条，推进波次解锁强力构筑'));
+      grid.append(el('span', 'auth-note', '过关后可以选技能'));
     }
     perkSec.append(grid);
     this.buildBody.append(perkSec);
@@ -2963,21 +3042,21 @@ export class GameHUD {
         this.overdriveBtn.disabled = false;
       } else {
         this.overdriveFill.style.width = `${pct}%`;
-        this.overdriveLabel.replaceChildren(emblem(skillArt), ` ${ultName} ${pct}%`);
+        this.overdriveLabel.replaceChildren(emblem(skillArt), pct === 100 ? ' 下一轮可用' : ` ${ultName} ${pct}%`);
         this.overdriveBtn.disabled = true;
       }
     }
 
     const perkKey =
       snapshot.phase === 'PERK_SELECT'
-        ? `${snapshot.chamberTheme?.id ?? ''}:${snapshot.chamberTheme?.focusSchool ?? ''}|` +
+        ? `${snapshot.circuitSlots.join(',')}:${snapshot.chamberTheme?.id ?? ''}:${snapshot.chamberTheme?.focusSchool ?? ''}|` +
           snapshot.perkChoices
             .map((choice) => `${choice.id}:${snapshot.perks[choice.id] ?? 0}`)
             .join('|')
         : '';
     if (perkKey !== this.prevPerkKey) {
       this.prevPerkKey = perkKey;
-      this.syncPerks(snapshot.perkChoices, snapshot.perks, snapshot.chamberTheme);
+      if (snapshot.phase === 'PERK_SELECT') this.syncPerks(snapshot);
     }
 
     const remodelKey =
@@ -2986,7 +3065,7 @@ export class GameHUD {
         : '';
     if (remodelKey !== this.prevRemodelKey) {
       this.prevRemodelKey = remodelKey;
-      this.syncRemodels(snapshot.remodelChoices);
+      if (snapshot.phase === 'REMODEL_SELECT') this.syncRemodels(snapshot);
     }
   }
 
@@ -2995,125 +3074,88 @@ export class GameHUD {
     modal.setAttribute('aria-hidden', open ? 'false' : 'true');
   }
 
+  private markChoice(slot: ChoiceSlotRefs, recommended: boolean, reason = ''): void {
+    slot.button.classList.toggle('is-recommended', recommended);
+    slot.rarity.hidden = !recommended;
+    slot.rarity.textContent = recommended ? '推荐' : '';
+    slot.extra.className = reason ? 'perk-synergy-hint' : 'perk-synergy-hint is-hidden';
+    slot.extra.textContent = reason;
+  }
+
   private syncStarterChoices(snapshot: GameSnapshot): void {
-    const choices = snapshot.starterChoices;
-    for (let i = 0; i < this.starterSlots.length; i++) {
-      const slot = this.starterSlots[i]!;
-      const c = choices[i];
-      if (!c) {
-        slot.id = null;
-        slot.button.classList.add('is-hidden');
-        continue;
-      }
+    const pick = coreAdvice(snapshot.equippedWeapon);
+    this.starterSlots.forEach((slot, i) => {
+      const c = snapshot.starterChoices[i]!;
       slot.id = c.id;
-      slot.button.classList.remove('is-hidden', 'is-rare', 'is-epic', 'is-cursed');
       slot.button.classList.add('is-rare');
       setEmblem(slot.icon, c.id);
       slot.name.textContent = c.name;
-      slot.rarity.hidden = true;
-      slot.tag.textContent = c.subtitle;
-      slot.desc.textContent = c.description;
-      slot.extra.className = 'perk-ultimate-line';
-      slot.extra.textContent = `大招 ${c.ultimateName}：${c.ultimateDesc}`;
-    }
+      slot.tag.hidden = true;
+      slot.desc.textContent = CORE_TEXT[c.id];
+      this.markChoice(slot, c.id === pick, c.id === pick ? '搭配' + EQUIP_DEFS[snapshot.equippedWeapon].name : '');
+    });
   }
 
   private syncEventChoices(snapshot: GameSnapshot): void {
     const abyss = snapshot.endlessAbyss;
+    const pick = recommendEvent(snapshot);
     this.eventModal.querySelector('.perk-title')!.textContent = abyss ? '深渊战术' : '战后补给';
     this.eventModal.querySelector('.perk-subtitle')!.textContent = abyss
-      ? '本层每波' + abyssTrial(snapshot.wave).goal + '或清场，否则受 1 伤害。首领战除外' : '生命 ' + snapshot.coreHealth + ' / 3　护盾 ' + snapshot.coreShield + ' / ' + snapshot.maxCoreShield;
-    for (let i = 0; i < this.eventSlots.length; i++) {
-      const slot = this.eventSlots[i]!;
+      ? '每波' + abyssTrial(snapshot.wave).goal + '或清场，首领战除外'
+      : '生命 ' + snapshot.coreHealth + '/' + snapshot.maxCoreHealth + '　护盾 ' + snapshot.coreShield + '/' + snapshot.maxCoreShield;
+    this.eventSlots.forEach((slot, i) => {
       const ev = snapshot.eventChoices[i];
-      if (!ev) {
-        slot.id = null;
-        slot.button.classList.add('is-hidden');
-        continue;
-      }
-      slot.id = ev.id;
-      slot.button.classList.remove('is-hidden', 'is-rare', 'is-epic', 'is-cursed');
-      slot.button.classList.add(ev.id === 'abyss_bargain' ? 'is-cursed' : 'is-epic');
+      slot.id = ev?.id ?? null;
+      slot.button.classList.toggle('is-hidden', !ev);
+      if (!ev) return;
+      slot.button.classList.toggle('is-cursed', ev.id === 'abyss_bargain');
+      slot.button.classList.toggle('is-epic', ev.id !== 'abyss_bargain');
       setEmblem(slot.icon, ev.id);
       slot.name.textContent = ev.name;
-      slot.rarity.classList.add('is-hidden');
-      slot.tag.textContent = abyss ? (snapshot.abyssPower === ev.id ? '续用' : '5 波') : '立即生效';
-      slot.desc.textContent = ev.description;
-      slot.extra.className = 'perk-synergy-hint is-hidden';
-    }
+      slot.tag.hidden = !abyss;
+      slot.tag.textContent = snapshot.abyssPower === ev.id ? '续用' : '5 波';
+      slot.desc.textContent = abyss ? ABYSS_TEXT[ev.id] ?? ev.description :
+        ev.id === 'forge_anvil' && snapshot.weaponRemodels.length >= 2 ? '多 3 颗弹珠、一个高级技能和两次刷新。' : EVENT_TEXT[ev.id];
+      this.markChoice(slot, ev.id === pick);
+    });
   }
 
-  private syncRemodels(choices: WeaponRemodelDef[]): void {
-    for (let i = 0; i < this.remodelSlots.length; i += 1) {
-      const slot = this.remodelSlots[i]!;
-      const c = choices[i];
-      if (!c) {
-        slot.id = null;
-        slot.button.classList.add('is-hidden');
-        continue;
-      }
-      slot.id = c.id;
-      slot.button.classList.remove('is-hidden', 'is-rare', 'is-epic', 'is-cursed');
+  private syncRemodels(s: GameSnapshot): void {
+    const pick = recommendRemodel(s);
+    this.remodelSlots.forEach((slot, i) => {
+      const c = s.remodelChoices[i];
+      slot.id = c?.id ?? null;
+      slot.button.classList.toggle('is-hidden', !c);
+      if (!c) return;
       slot.button.classList.add('is-epic');
       setEmblem(slot.icon, c.id);
       slot.name.textContent = c.name;
-      slot.rarity.hidden = false;
-      slot.rarity.textContent = '工匠改造';
-      slot.tag.textContent = c.tag;
-      slot.desc.textContent = c.description;
-      slot.extra.className = 'perk-circuit-line';
-      slot.extra.textContent = `⚖️ ${c.tradeoff}`;
-    }
+      slot.tag.hidden = true;
+      slot.desc.textContent = REMODEL_TEXT[c.id];
+      this.markChoice(slot, c.id === pick?.id, c.id === pick?.id ? pick.reason : '');
+    });
   }
 
-  private syncPerks(
-    choices: PerkDef[],
-    perks: Record<PerkId, number>,
-    chamber: GameSnapshot['chamberTheme'],
-  ): void {
-    const titleEl = this.perkModal.querySelector('.perk-title');
-    const subEl = this.perkModal.querySelector('.perk-subtitle');
-    if (titleEl) {
-      titleEl.textContent = chamber?.title ?? '⚡ 词条进化 · 3选1';
-    }
-    if (subEl) {
-      subEl.textContent = chamber?.subtitle ?? '搭配【塑形➔触发➔载荷】回路与双重羁绊，突破深渊阶梯';
-    }
-
-    for (let i = 0; i < this.perkSlots.length; i += 1) {
-      const slot = this.perkSlots[i]!;
-      const choice = choices[i];
-      if (!choice) {
-        slot.id = null;
-        slot.button.classList.add('is-hidden');
-        continue;
-      }
-      const currentLevel = perks[choice.id] ?? 0;
-      const nextLevel = Math.min(currentLevel + 1, choice.maxStacks);
-      slot.id = choice.id;
-      slot.button.classList.remove('is-hidden', 'is-rare', 'is-epic', 'is-cursed');
-      if (choice.rarity !== 'common') {
-        slot.button.classList.add(`is-${choice.rarity}`);
-      }
-      setEmblem(slot.icon, choice.id);
-      slot.name.textContent = choice.name;
-      slot.rarity.hidden = false;
-      slot.rarity.textContent = `${rarityLabel(choice.rarity)} · ${SCHOOL_LABELS[choice.school]}`;
-      slot.tag.textContent = `${CIRCUIT_ROLE_LABELS[choice.role]} · ${
-        nextLevel >= choice.maxStacks ? `Lv.${nextLevel} MAX` : `Lv.${nextLevel}`
-      }`;
-      slot.desc.textContent = choice.description;
-
-      const synHint = getSynergyHintForPerk(perks, choice.id);
-      if (synHint) {
-        slot.extra.className = 'perk-synergy-hint';
-        slot.extra.replaceChildren(emblem(synHint.id), ' ' + synHint.name + ' · ' + synHint.description);
-      } else if (choice.circuitDesc) {
-        slot.extra.className = 'perk-circuit-line';
-        slot.extra.textContent = choice.circuitDesc;
-      } else {
-        slot.extra.className = 'perk-synergy-hint is-hidden';
-      }
-    }
+  private syncPerks(s: GameSnapshot): void {
+    const pick = recommendPerk(s, computeMetaBonuses(this.callbacks.getMetaState()).affinityPerks);
+    const theme = s.chamberTheme;
+    this.perkModal.querySelector('.perk-title')!.textContent = theme?.id === 'chaos_gate' ? '混沌试炼'
+      : theme?.id === 'circuit_conduit' ? '搭配连招' : theme?.id === 'duo_altar' ? '流派强化'
+      : theme?.focusSchool ? SCHOOL_LABELS[theme.focusSchool] + '强化' : '选择技能';
+    this.perkSlots.forEach((slot, i) => {
+      const c = s.perkChoices[i];
+      slot.id = c?.id ?? null;
+      slot.button.classList.remove('is-rare', 'is-epic', 'is-cursed');
+      slot.button.classList.toggle('is-hidden', !c);
+      if (!c) return;
+      if (c.rarity !== 'common') slot.button.classList.add('is-' + c.rarity);
+      setEmblem(slot.icon, c.id);
+      slot.name.textContent = c.name;
+      slot.tag.textContent = c.role === 'pact' ? '有代价' : CIRCUIT_ROLE_LABELS[c.role] + ' ' + (s.perks[c.id] + 1) + '级';
+      slot.desc.textContent = PERK_TEXT[c.id];
+      const awaken = getSynergyHintForPerk(s.perks, c.id);
+      this.markChoice(slot, c.id === pick?.id, awaken ? '立即觉醒 · ' + awaken.name :
+        c.id === pick?.id ? pick.reason : '');
+    });
   }
 }

@@ -35,7 +35,7 @@ export const TUTORIAL_ITEMS: Record<TutorialItemId, TutorialItemDef> = {
     tag: '首领 · 2×2',
     accent: 'crimson',
     tip: '半血进入第二阶段。狂暴从 2 点伤害起，每轮递增 1 点。触底撞击造成 4 点伤害。',
-    counterTip: '先扣护盾再扣生命。单轮四杀回 1 盾，破盾回能 50%，击败首领奖励护盾和刷新。',
+    counterTip: '先扣护盾再扣生命。破盾会回复能量，打赢首领能回盾。',
   },
   shield_elite: {
     id: 'shield_elite',

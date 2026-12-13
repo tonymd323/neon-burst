@@ -429,6 +429,7 @@ export interface Ball {
   isHeavySlug: boolean;
   isVoltOrb: boolean;
   isMagmaShell: boolean;
+  launchSide?: number;
   hue: number;
   trailX: Float32Array;
   trailY: Float32Array;

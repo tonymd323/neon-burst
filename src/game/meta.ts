@@ -187,7 +187,7 @@ export const EQUIP_DEFS: Record<EquipId, EquipDef> = {
     name: '增压宽口喷嘴',
     icon: '🔫',
     unlockCost: 0,
-    desc: '均衡速射弹道（每第4发为1.25×高压墨弹），开局弹珠 +1（Lv.2/3 各再+1，Lv.4/5 全伤各+4%）',
+    desc: '均衡速射弹道（每 4 发有 1 发为1.25×高压墨弹），开局弹珠 +1（Lv.2/3 各再+1，Lv.4/5 全伤各+4%）',
   },
   heavy_roller: {
     id: 'heavy_roller',
@@ -216,8 +216,8 @@ export const EQUIP_DEFS: Record<EquipId, EquipDef> = {
     name: '超导雷弧喷枪',
     icon: '🌩️',
     unlockCost: 260,
-    desc: '每第5发为超导脉冲球（命中必跃迁55%电弧），全伤 +10%、暴击 +5%',
-    legendaryEffect: '专属亲和：【⚡ 暴击雷霆】局内抽取权重 +35%（不白送Wave1词条）· 旅程第II阶免费领',
+    desc: '每 5 发有 1 发为超导脉冲球（命中必跃迁55%电弧），全伤 +10%、暴击 +5%',
+    legendaryEffect: '更易遇到暴击雷霆 · 旅程 II 可领取',
     startingPerk: 'thunder_crit',
   },
   hellfire_cannon: {
@@ -229,8 +229,8 @@ export const EQUIP_DEFS: Record<EquipId, EquipDef> = {
     name: '热熔高压喷炮',
     icon: '🔥',
     unlockCost: 300,
-    desc: '每第5发为熔岩炮弹（附1层灼烧与微爆），开局弹珠 +1、首领伤 +10%',
-    legendaryEffect: '专属亲和：【☄️ 炽焰燃烧】局内抽取权重 +35%（局内构筑更顺滑）',
+    desc: '每 5 发有 1 发为熔岩炮弹（附1层灼烧与微爆），开局弹珠 +1、首领伤 +10%',
+    legendaryEffect: '更易遇到炽焰燃烧',
     startingPerk: 'plasma_burn',
   },
   ink_tank_plus: {
@@ -270,7 +270,7 @@ export const EQUIP_DEFS: Record<EquipId, EquipDef> = {
     icon: '💎',
     unlockCost: 280,
     desc: '护盾 +1、充能 +10%、金币 +25%（每轮首次破盾附加1层腐蚀烙印）',
-    legendaryEffect: '专属亲和：【🧪 腐蚀烙印】局内抽取权重 +35% · 旅程第 V 阶免费领',
+    legendaryEffect: '更易遇到腐蚀烙印 · 旅程 V 可领取',
     startingPerk: 'corrosion',
   },
 };

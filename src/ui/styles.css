@@ -3520,3 +3520,36 @@ button:focus-visible {
   width: 14px;
   height: 14px;
 }
+
+.perk-header { width: 100%; position: relative; justify-content: center; min-height: 32px; }
+.perk-header .perk-title { font-size: clamp(16px, 5vw, 21px); padding-inline: 48px; }
+.guide-link {
+  position: absolute; top: 0; right: 0; display: flex; align-items: center;
+  gap: 3px; min-height: 32px; padding: 4px; font-size: 12px; font-weight: 800; color: #b9f8f9;
+}
+.guide-link .emblem { width: 18px; height: 18px; }
+.guide-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.build-scroll > * { flex-shrink: 0; }
+.guide-group { background: #141d36; border-radius: 12px; padding: 0 10px; }
+.guide-group summary { cursor: pointer; padding: 12px 0; font-weight: 800; font-size: 14px; color: #aaf5ff; }
+.guide-group .syn-row, .guide-group p { margin: 0 0 9px; }
+.guide-group p { line-height: 1.6; }
+.guide-group .equip-art { width: 26px; height: 26px; vertical-align: middle; margin-right: 5px; }
+.guide-group .syn-row-head > * { white-space: normal; }
+.remodel-modal .modal-card { max-height: 100%; overflow-y: auto; touch-action: pan-y; }
+.perk-card [hidden] { display: none; }
+.perk-card.is-recommended {
+  border-color: #d1ff63; background: linear-gradient(110deg,#263735,#162441);
+  box-shadow: 0 3px 0 #0a131a, inset 0 0 0 1px #bafa4559;
+}
+.perk-card.is-recommended .perk-rarity-tag { background: #d1ff63; color: #172427; font-size: 11px; padding: 2px 6px; }
+.perk-card .perk-desc { color: #e2e6f4; line-height: 1.45; }
+.perk-card .perk-synergy-hint { color: #d6fe82; }
+.perk-row .hud-actions { gap: 3px; }
+@media (max-width: 350px), (max-height: 620px) {
+  .perk-card { padding: 8px; gap: 8px; }
+  .perk-icon { width: 38px; height: 38px; }
+  .perk-row { gap: 3px; }
+  .perk-card .perk-name { font-size: 13px; }
+  .perk-card.is-recommended .perk-rarity-tag { font-size: 10px; padding-inline: 4px; }
+}
