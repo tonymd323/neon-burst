@@ -1,0 +1,32 @@
+<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="eq8Bg" cx="50%" cy="46%" r="68%">
+      <stop offset="0%" stop-color="#fffbee"/>
+      <stop offset="60%" stop-color="#ffebc7"/>
+      <stop offset="100%" stop-color="#f7d4e6"/>
+    </radialGradient>
+    <radialGradient id="eq8Egg" cx="42%" cy="34%" r="65%">
+      <stop offset="0%" stop-color="#fffbe0"/>
+      <stop offset="48%" stop-color="#ffd966"/>
+      <stop offset="100%" stop-color="#f0923b"/>
+    </radialGradient>
+  </defs>
+  <rect width="220" height="220" rx="28" fill="url(#eq8Bg)"/>
+  <circle cx="110" cy="116" r="72" fill="#ffffff" opacity="0.5"/>
+  <!-- Charm Ring & Pastel Ribbon Bow -->
+  <circle cx="110" cy="44" r="11" fill="none" stroke="#ffe082" stroke-width="5"/>
+  <circle cx="110" cy="44" r="11" fill="none" stroke="#52332c" stroke-width="2.4"/>
+  <!-- Golden Translucent Egg Charm -->
+  <circle cx="110" cy="126" r="54" fill="url(#eq8Egg)" stroke="#52332c" stroke-width="3.4"/>
+  <!-- Warm Inner Yolk Glow -->
+  <circle cx="110" cy="132" r="26" fill="#ff9e44" opacity="0.55"/>
+  <circle cx="106" cy="128" r="15" fill="#fff2ad" opacity="0.65"/>
+  <!-- Soft Matte Specular -->
+  <ellipse cx="90" cy="100" rx="13" ry="7" fill="#ffffff" opacity="0.72" transform="rotate(-32 90 100)"/>
+  <!-- Cute Strawberry Ribbon Bow on Top -->
+  <g transform="translate(110, 68)">
+    <path d="M0 0 C-22 -16 -32 6 -16 14 C-7 15 -2 7 0 3 C2 7 7 15 16 14 C32 6 22 -16 0 0 Z" fill="#ff94b8" stroke="#52332c" stroke-width="2.8" stroke-linejoin="round"/>
+    <circle cx="0" cy="3" r="6" fill="#fff4b8" stroke="#52332c" stroke-width="2.2"/>
+  </g>
+  <path d="M172 86 Q174 78 176 86 Q184 88 176 90 Q174 98 172 90 Q164 88 172 86 Z" fill="#ffbe3d"/>
+</svg>

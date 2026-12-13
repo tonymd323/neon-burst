@@ -1,0 +1,21 @@
+<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="dew" cx=".36" cy=".28" r=".79">
+      <stop stop-color="#f7ffdb"/><stop offset=".55" stop-color="#a8efb7"/><stop offset="1" stop-color="#55bda5"/>
+    </radialGradient>
+  </defs>
+  <g stroke="#3f344d" stroke-width="4.5" stroke-linejoin="round" stroke-linecap="round">
+    <!-- Two leaves curl up around the berry bud. -->
+    <path fill="#83d895" d="M108 75Q54 79 50 28Q95 24 108 60Q126 18 174 27Q166 75 108 75Z"/>
+    <path fill="none" stroke="#419684" stroke-width="3.5" d="M68 41Q92 52 104 70M154 40Q130 53 120 68"/>
+    <path fill="#fc9db0" d="M88 66C70 54 83 34 96 41C101 23 123 26 126 43C145 40 149 65 125 71Z"/>
+    <path fill="url(#dew)" d="M24 141C24 109 46 96 47 82C50 55 79 51 101 59C129 48 154 55 167 82C176 100 194 112 194 142C194 177 163 192 111 192C58 192 24 178 24 141Z"/>
+    <path fill="#edfff0" stroke="none" d="M54 172C61 127 78 103 107 109C140 101 168 131 164 174Q119 202 54 172Z"/>
+    <path fill="#7ed3ad" d="M46 167C22 156 8 175 28 183Q41 189 59 178M174 167C196 157 212 175 190 184Q178 187 162 179"/>
+    <path fill="none" d="M100 138Q107 150 119 138"/>
+  </g>
+  <g fill="#463048"><ellipse cx="78" cy="122" rx="11" ry="14"/><ellipse cx="142" cy="122" rx="11" ry="14"/></g>
+  <g fill="#fffdf2"><circle cx="75" cy="117" r="4.7"/><circle cx="139" cy="117" r="4.7"/><circle cx="83" cy="128" r="2"/><circle cx="147" cy="128" r="2"/></g>
+  <g fill="#ff91a5" opacity=".78"><ellipse cx="55" cy="138" rx="13" ry="7"/><ellipse cx="165" cy="138" rx="13" ry="7"/></g>
+  <path fill="#fff8ad" stroke="#644052" stroke-width="3" d="M108 61Q98 50 108 46Q118 46 112 60Q127 48 129 61Q129 71 114 65Q123 80 109 80Q99 80 105 65Q88 73 89 60Q91 51 108 61Z"/>
+</svg>

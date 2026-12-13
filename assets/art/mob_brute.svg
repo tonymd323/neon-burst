@@ -1,0 +1,39 @@
+<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="mbrBody" cx="46%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#ffd6ec"/>
+      <stop offset="56%" stop-color="#f28cb8"/>
+      <stop offset="100%" stop-color="#b85c9c"/>
+    </radialGradient>
+  </defs>
+  <!-- Cute stubby cream imp horns -->
+  <path d="M62 72 C46 44 64 28 84 56 Z" fill="#ffe899" stroke="#4a283d" stroke-width="4" stroke-linejoin="round"/>
+  <path d="M158 72 C174 44 156 28 136 56 Z" fill="#ffe899" stroke="#4a283d" stroke-width="4" stroke-linejoin="round"/>
+  <!-- Sturdy chubby berry-imp mochi body -->
+  <path d="M32 142 C30 80 62 54 110 54 C158 54 190 80 188 142 C186 178 158 192 110 192 C62 192 34 178 32 142 Z" fill="url(#mbrBody)" stroke="#4a283d" stroke-width="4.6" stroke-linejoin="round"/>
+  <path d="M170 92 C182 116 184 154 166 176 C150 188 124 191 100 190 C134 184 156 168 164 140 Z" fill="#82346c" opacity="0.32"/>
+  <ellipse cx="110" cy="164" rx="40" ry="18" fill="#fff5fa" opacity="0.58"/>
+  <!-- Cute star band-aid on forehead -->
+  <rect x="96" y="72" width="28" height="11" rx="5" fill="#fff2c2" stroke="#4a283d" stroke-width="2.6" transform="rotate(-10 110 77)"/>
+  <!-- Chubby fists -->
+  <circle cx="58" cy="156" r="14" fill="#f28cb8" stroke="#4a283d" stroke-width="3.8"/>
+  <circle cx="162" cy="156" r="14" fill="#f28cb8" stroke="#4a283d" stroke-width="3.8"/>
+  <!-- Feisty-cute furrowed brows + sparkly eyes -->
+  <g>
+    <ellipse cx="78" cy="126" rx="10.5" ry="12.5" fill="#421d38"/>
+    <ellipse cx="75.5" cy="121" rx="3.8" ry="4.6" fill="#ffffff"/>
+    <circle cx="82" cy="131" r="2.2" fill="#ffe699"/>
+    <path d="M64 109 L91 116" stroke="#4a283d" stroke-width="4.4" stroke-linecap="round"/>
+  </g>
+  <g>
+    <ellipse cx="142" cy="126" rx="10.5" ry="12.5" fill="#421d38"/>
+    <ellipse cx="139.5" cy="121" rx="3.8" ry="4.6" fill="#ffffff"/>
+    <circle cx="146" cy="131" r="2.2" fill="#ffe699"/>
+    <path d="M156 109 L129 116" stroke="#4a283d" stroke-width="4.4" stroke-linecap="round"/>
+  </g>
+  <ellipse cx="58" cy="138" rx="12" ry="7" fill="#ff5c8a" opacity="0.48"/>
+  <ellipse cx="162" cy="138" rx="12" ry="7" fill="#ff5c8a" opacity="0.48"/>
+  <!-- Cute little fang pout -->
+  <path d="M98 142 Q110 134 122 142" fill="none" stroke="#4a283d" stroke-width="3.8" stroke-linecap="round"/>
+  <polygon points="103,140 106,147 109,139" fill="#ffffff" stroke="#4a283d" stroke-width="1.6" stroke-linejoin="round"/>
+</svg>

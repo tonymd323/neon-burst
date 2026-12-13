@@ -1,0 +1,28 @@
+<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="eq7Bg" cx="50%" cy="46%" r="68%">
+      <stop offset="0%" stop-color="#f2fbff"/>
+      <stop offset="60%" stop-color="#dcf2ff"/>
+      <stop offset="100%" stop-color="#dcd4fa"/>
+    </radialGradient>
+    <radialGradient id="eq7Bubble" cx="38%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="48%" stop-color="#b8f4ff"/>
+      <stop offset="82%" stop-color="#a8c9ff"/>
+      <stop offset="100%" stop-color="#e3b8ff"/>
+    </radialGradient>
+  </defs>
+  <rect width="220" height="220" rx="28" fill="url(#eq7Bg)"/>
+  <circle cx="110" cy="110" r="74" fill="#ffffff" opacity="0.5"/>
+  <!-- Cute Mini Angel Wings on Sides -->
+  <path d="M52 106 C24 88 26 68 48 76 C34 86 40 94 56 96 Z" fill="#fffdf8" stroke="#4a3352" stroke-width="2.8" stroke-linejoin="round"/>
+  <path d="M168 106 C196 88 194 68 172 76 C186 86 180 94 164 96 Z" fill="#fffdf8" stroke="#4a3352" stroke-width="2.8" stroke-linejoin="round"/>
+  <!-- Ivory-Gold Shield Crest Frame -->
+  <path d="M110 42 L162 64 L156 124 C152 152 134 172 110 182 C86 172 68 152 64 124 L58 64 Z" fill="#ffe285" stroke="#4a3352" stroke-width="3.4" stroke-linejoin="round"/>
+  <!-- Pastel Iridescent Bubble Core -->
+  <path d="M110 54 L150 72 L145 120 C142 142 128 159 110 168 C92 159 78 142 75 120 L70 72 Z" fill="url(#eq7Bubble)" stroke="#4a3352" stroke-width="2.4" stroke-linejoin="round"/>
+  <!-- Soft Heart Emblem in Center -->
+  <path d="M110 96 C103 86 88 92 92 106 L110 124 L128 106 C132 92 117 86 110 96 Z" fill="#ff94b8" stroke="#4a3352" stroke-width="2.4" stroke-linejoin="round"/>
+  <circle cx="94" cy="80" r="5" fill="#ffffff" opacity="0.85"/>
+  <circle cx="128" cy="136" r="3.5" fill="#fff6bd" opacity="0.85"/>
+</svg>

@@ -1,0 +1,47 @@
+<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="mbPlush" cx="46%" cy="34%" r="68%">
+      <stop offset="0%" stop-color="#ffc7da"/>
+      <stop offset="56%" stop-color="#f284ab"/>
+      <stop offset="100%" stop-color="#c4568a"/>
+    </radialGradient>
+  </defs>
+  <!-- Royal Berry Cape fluttering behind -->
+  <path d="M46 142 L22 178 Q110 200 198 178 L174 142 Z" fill="#5e4b8a" stroke="#4a2c3d" stroke-width="4" stroke-linejoin="round"/>
+  <!-- Curled chubby octopus tentacles -->
+  <circle cx="42" cy="172" r="16" fill="#e6739f" stroke="#4a2c3d" stroke-width="3.8"/>
+  <circle cx="178" cy="172" r="16" fill="#e6739f" stroke="#4a2c3d" stroke-width="3.8"/>
+  <!-- Chubby Plush Strawberry Octopus Prince Body -->
+  <path d="M42 138 C40 82 70 56 110 56 C150 56 180 82 178 138 C176 172 150 186 110 186 C70 186 44 172 42 138 Z" fill="url(#mbPlush)" stroke="#4a2c3d" stroke-width="4.4" stroke-linejoin="round"/>
+  <!-- Soft directional berry shadow on right -->
+  <path d="M162 90 C174 114 176 150 158 172 C142 182 120 185 98 184 C132 178 152 164 158 136 Z" fill="#8f2d61" opacity="0.28"/>
+  <!-- Fluffy white collar trim + golden star clasp -->
+  <path d="M54 160 Q82 172 110 170 Q138 172 166 160 Q160 182 110 186 Q60 182 54 160 Z" fill="#fffaf4" stroke="#4a2c3d" stroke-width="3.4"/>
+  <circle cx="110" cy="170" r="8.5" fill="#ffe082" stroke="#4a2c3d" stroke-width="2.8"/>
+  <!-- Tilted Soft Gold Crown with Pearl Tips -->
+  <g transform="rotate(8 110 44)">
+    <path d="M74 58 L68 24 L94 40 L110 18 L126 40 L152 24 L146 58 Z" fill="#ffe082" stroke="#4a2c3d" stroke-width="3.8" stroke-linejoin="round"/>
+    <circle cx="68" cy="23" r="5" fill="#fffdf8" stroke="#4a2c3d" stroke-width="2.4"/>
+    <circle cx="110" cy="17" r="5.5" fill="#fffdf8" stroke="#4a2c3d" stroke-width="2.4"/>
+    <circle cx="152" cy="23" r="5" fill="#fffdf8" stroke="#4a2c3d" stroke-width="2.4"/>
+    <circle cx="110" cy="42" r="5.5" fill="#8ee3f5" stroke="#4a2c3d" stroke-width="2.2"/>
+  </g>
+  <!-- Cute Pouty "凶萌" Boss Face -->
+  <g>
+    <ellipse cx="80" cy="124" rx="10.5" ry="13" fill="#4a2b3b"/>
+    <ellipse cx="78" cy="119" rx="3.8" ry="4.5" fill="#ffffff"/>
+    <circle cx="84" cy="129" r="2.2" fill="#ffe699"/>
+    <path d="M67 108 L93 115" stroke="#4a2c3d" stroke-width="4.2" stroke-linecap="round"/>
+  </g>
+  <g>
+    <ellipse cx="140" cy="124" rx="10.5" ry="13" fill="#4a2b3b"/>
+    <ellipse cx="138" cy="119" rx="3.8" ry="4.5" fill="#ffffff"/>
+    <circle cx="144" cy="129" r="2.2" fill="#ffe699"/>
+    <path d="M153 108 L127 115" stroke="#4a2c3d" stroke-width="4.2" stroke-linecap="round"/>
+  </g>
+  <ellipse cx="58" cy="138" rx="12" ry="7" fill="#ff5c8a" opacity="0.48"/>
+  <ellipse cx="162" cy="138" rx="12" ry="7" fill="#ff5c8a" opacity="0.48"/>
+  <path d="M100 140 Q110 133 120 140" fill="none" stroke="#4a2c3d" stroke-width="3.6" stroke-linecap="round"/>
+  <!-- Cute manga pout puff -->
+  <path d="M168 68 Q177 61 182 70 Q191 68 186 80" fill="none" stroke="#ff94b8" stroke-width="3.2" stroke-linecap="round"/>
+</svg>

@@ -1,0 +1,39 @@
+<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="moBody" cx="46%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#fff8de"/>
+      <stop offset="56%" stop-color="#ffc98a"/>
+      <stop offset="100%" stop-color="#f2946b"/>
+    </radialGradient>
+  </defs>
+  <!-- Cute round tangerine ears -->
+  <circle cx="64" cy="70" r="18" fill="#ffc98a" stroke="#52323c" stroke-width="4"/>
+  <circle cx="65" cy="71" r="8.5" fill="#ffe8b8"/>
+  <circle cx="156" cy="70" r="18" fill="#ffc98a" stroke="#52323c" stroke-width="4"/>
+  <circle cx="155" cy="71" r="8.5" fill="#ffe8b8"/>
+  <!-- Plump tangerine-cheese mochi body -->
+  <path d="M34 142 C32 82 64 56 110 56 C156 56 188 82 186 142 C184 176 156 190 110 190 C64 190 36 176 34 142 Z" fill="url(#moBody)" stroke="#52323c" stroke-width="4.5" stroke-linejoin="round"/>
+  <path d="M168 94 C180 116 182 152 164 174 C148 186 124 189 100 188 C134 183 156 168 164 140 Z" fill="#d96a4e" opacity="0.28"/>
+  <ellipse cx="110" cy="160" rx="38" ry="20" fill="#fffaf0" opacity="0.72"/>
+  <!-- Citrus leaf + cute little stem on crown -->
+  <path d="M110 56 L110 38" stroke="#52323c" stroke-width="4" stroke-linecap="round"/>
+  <path d="M110 42 C122 26 142 32 136 46 C128 50 118 48 110 44 Z" fill="#92db9e" stroke="#52323c" stroke-width="3.4" stroke-linejoin="round"/>
+  <!-- Stubby paws -->
+  <ellipse cx="66" cy="158" rx="13" ry="9.5" fill="#ffc98a" stroke="#52323c" stroke-width="3.6" transform="rotate(-18 66 158)"/>
+  <ellipse cx="154" cy="158" rx="13" ry="9.5" fill="#ffc98a" stroke="#52323c" stroke-width="3.6" transform="rotate(18 154 158)"/>
+  <!-- Cheerful wide-set sparkly eyes -->
+  <g>
+    <ellipse cx="78" cy="124" rx="10.5" ry="13" fill="#4f2934"/>
+    <ellipse cx="75.5" cy="119" rx="3.8" ry="4.6" fill="#ffffff"/>
+    <circle cx="82" cy="129" r="2.2" fill="#fff5b8"/>
+  </g>
+  <g>
+    <ellipse cx="142" cy="124" rx="10.5" ry="13" fill="#4f2934"/>
+    <ellipse cx="139.5" cy="119" rx="3.8" ry="4.6" fill="#ffffff"/>
+    <circle cx="146" cy="129" r="2.2" fill="#fff5b8"/>
+  </g>
+  <ellipse cx="58" cy="138" rx="13" ry="7.5" fill="#ff738a" opacity="0.54"/>
+  <ellipse cx="162" cy="138" rx="13" ry="7.5" fill="#ff738a" opacity="0.54"/>
+  <!-- Cute cheerful open 'D' mouth -->
+  <path d="M99 133 Q110 137 121 133 Q119 148 110 148 Q101 148 99 133 Z" fill="#ff7396" stroke="#52323c" stroke-width="3" stroke-linejoin="round"/>
+</svg>

@@ -1,0 +1,29 @@
+<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="gbCore" cx="44%" cy="38%" r="65%">
+      <stop offset="0%" stop-color="#fff8e0"/>
+      <stop offset="52%" stop-color="#8ee6f5"/>
+      <stop offset="100%" stop-color="#9e87f5"/>
+    </radialGradient>
+  </defs>
+  <!-- Non-living V2 Ivory-Gold Pinball Star Bumper Drum (Zero Face!) -->
+  <circle cx="110" cy="110" r="88" fill="#fffdf8" stroke="#4d3245" stroke-width="5"/>
+  <!-- 8 Radial Pastel Gold Bumper Cushions -->
+  <g fill="#ffe082" stroke="#4d3245" stroke-width="3.4">
+    <circle cx="110" cy="24" r="11"/>
+    <circle cx="110" cy="196" r="11"/>
+    <circle cx="24" cy="110" r="11"/>
+    <circle cx="196" cy="110" r="11"/>
+    <circle cx="49" cy="49" r="9"/>
+    <circle cx="171" cy="49" r="9"/>
+    <circle cx="49" cy="171" r="9"/>
+    <circle cx="171" cy="171" r="9"/>
+  </g>
+  <!-- Frosted Pastel Lavender Inner Ring -->
+  <circle cx="110" cy="110" r="68" fill="#ebe6ff" stroke="#4d3245" stroke-width="4"/>
+  <!-- Glowing Watercolor Crystal Bumper Cap -->
+  <circle cx="110" cy="110" r="52" fill="url(#gbCore)" stroke="#4d3245" stroke-width="3.8"/>
+  <!-- Geometric 4-Point Compass Star Core (Clearly Hardware!) -->
+  <path d="M110 74 Q114 106 146 110 Q114 114 110 146 Q106 114 74 110 Q106 106 110 74 Z" fill="#fffdf5" stroke="#4d3245" stroke-width="2.6" stroke-linejoin="round"/>
+  <circle cx="110" cy="110" r="10" fill="#ff94b8" stroke="#4d3245" stroke-width="2.6"/>
+</svg>

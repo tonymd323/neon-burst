@@ -1,0 +1,33 @@
+<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="msBody" cx="44%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#e3f8ff"/>
+      <stop offset="56%" stop-color="#8cd8fa"/>
+      <stop offset="100%" stop-color="#609ee8"/>
+    </radialGradient>
+  </defs>
+  <!-- Cute round plush dorsal fin on top -->
+  <path d="M100 58 C108 26 134 26 132 58 Z" fill="#76c4f5" stroke="#3c3259" stroke-width="4" stroke-linejoin="round"/>
+  <!-- Cute side flipper fins -->
+  <path d="M40 132 C16 124 14 148 38 156 Z" fill="#76c4f5" stroke="#3c3259" stroke-width="3.8" stroke-linejoin="round"/>
+  <path d="M180 132 C204 124 206 148 182 156 Z" fill="#76c4f5" stroke="#3c3259" stroke-width="3.8" stroke-linejoin="round"/>
+  <!-- Plump triangular-rounded baby shark mochi body -->
+  <path d="M36 154 C38 96 72 56 110 56 C148 56 182 96 184 154 C184 180 156 190 110 190 C64 190 36 180 36 154 Z" fill="url(#msBody)" stroke="#3c3259" stroke-width="4.5" stroke-linejoin="round"/>
+  <!-- Soft snowy-white plush shark belly -->
+  <path d="M56 164 Q110 136 164 164 C156 184 134 189 110 189 C86 189 64 184 56 164 Z" fill="#fffdf9" opacity="0.88"/>
+  <!-- Sparkly wide-set cute shark eyes -->
+  <g>
+    <ellipse cx="80" cy="122" rx="10" ry="12" fill="#32234a"/>
+    <ellipse cx="78" cy="118" rx="3.6" ry="4.4" fill="#ffffff"/>
+    <circle cx="83" cy="127" r="2" fill="#c9f7ff"/>
+  </g>
+  <g>
+    <ellipse cx="140" cy="122" rx="10" ry="12" fill="#32234a"/>
+    <ellipse cx="138" cy="118" rx="3.6" ry="4.4" fill="#ffffff"/>
+    <circle cx="143" cy="127" r="2" fill="#c9f7ff"/>
+  </g>
+  <ellipse cx="62" cy="136" rx="11" ry="6.5" fill="#ff94b8" opacity="0.56"/>
+  <ellipse cx="158" cy="136" rx="11" ry="6.5" fill="#ff94b8" opacity="0.56"/>
+  <!-- Cute tiny zig-zag plush baby shark smile -->
+  <path d="M96 137 L103 144 L110 137 L117 144 L124 137" fill="none" stroke="#3c3259" stroke-width="3.4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

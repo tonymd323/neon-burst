@@ -1,0 +1,40 @@
+<svg viewBox="0 0 220 220" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <radialGradient id="mlBody" cx="46%" cy="32%" r="68%">
+      <stop offset="0%" stop-color="#faffde"/>
+      <stop offset="56%" stop-color="#c9f29b"/>
+      <stop offset="100%" stop-color="#8bd697"/>
+    </radialGradient>
+  </defs>
+  <!-- Fluffy bear-mochi ears -->
+  <circle cx="62" cy="70" r="19" fill="#c9f29b" stroke="#4f3240" stroke-width="4"/>
+  <circle cx="63" cy="71" r="9" fill="#ffb8cc" opacity="0.7"/>
+  <circle cx="158" cy="70" r="19" fill="#c9f29b" stroke="#4f3240" stroke-width="4"/>
+  <circle cx="157" cy="71" r="9" fill="#ffb8cc" opacity="0.7"/>
+  <!-- Squishy matte mochi pudding body -->
+  <path d="M34 140 C32 82 64 56 110 56 C156 56 188 82 186 140 C184 176 156 190 110 190 C64 190 36 176 34 140 Z" fill="url(#mlBody)" stroke="#4f3240" stroke-width="4.5" stroke-linejoin="round"/>
+  <!-- Soft pastel shadow rim along right underside -->
+  <path d="M168 92 C180 114 182 150 164 172 C148 184 126 188 100 187 C134 182 156 168 164 140 C168 122 168 106 168 92 Z" fill="#63b585" opacity="0.34"/>
+  <!-- Creamy soft belly patch -->
+  <ellipse cx="110" cy="160" rx="38" ry="20" fill="#fffef2" opacity="0.68"/>
+  <!-- Stubby tucked paws -->
+  <ellipse cx="66" cy="158" rx="13" ry="9.5" fill="#c9f29b" stroke="#4f3240" stroke-width="3.6" transform="rotate(-18 66 158)"/>
+  <ellipse cx="154" cy="158" rx="13" ry="9.5" fill="#c9f29b" stroke="#4f3240" stroke-width="3.6" transform="rotate(18 154 158)"/>
+  <!-- Leafy sprout on crown -->
+  <path d="M110 56 C103 34 120 26 128 38 C120 44 114 50 111 56 Z" fill="#92db9e" stroke="#4f3240" stroke-width="3.6" stroke-linejoin="round"/>
+  <!-- Wide-set Chiikawa-style sparkly dark-plum eyes -->
+  <g>
+    <ellipse cx="78" cy="124" rx="10.5" ry="13" fill="#4a2b3b"/>
+    <ellipse cx="75.5" cy="119" rx="3.8" ry="4.6" fill="#ffffff"/>
+    <circle cx="82" cy="129" r="2.2" fill="#fff5b8"/>
+  </g>
+  <g>
+    <ellipse cx="142" cy="124" rx="10.5" ry="13" fill="#4a2b3b"/>
+    <ellipse cx="139.5" cy="119" rx="3.8" ry="4.6" fill="#ffffff"/>
+    <circle cx="146" cy="129" r="2.2" fill="#fff5b8"/>
+  </g>
+  <!-- Rosy watercolor cheeks + ω mouth -->
+  <ellipse cx="58" cy="138" rx="13" ry="7.5" fill="#ff94b2" opacity="0.62"/>
+  <ellipse cx="162" cy="138" rx="13" ry="7.5" fill="#ff94b2" opacity="0.62"/>
+  <path d="M99 133 Q104.5 141 110 133 Q115.5 141 121 133" fill="none" stroke="#4f3240" stroke-width="3.6" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
