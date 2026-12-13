@@ -110,6 +110,7 @@ export interface HudCallbacks {
   onToggleMute: () => void;
   onToggleFastForward: () => void;
   onRecall: () => void;
+  onQuickFinish: () => void;
   onOverdrive: () => void;
   onSelectPerk: (id: PerkId) => void;
   onRerollPerks: () => void;
@@ -262,6 +263,7 @@ export class GameHUD {
   private readonly bottomWrap: HTMLDivElement;
   private readonly firingControls: HTMLDivElement;
   private readonly ffBtn: HTMLButtonElement;
+  private readonly finishBtn: HTMLButtonElement;
   private readonly recallBtn: HTMLButtonElement;
   private readonly overdriveBtn: HTMLButtonElement;
   private readonly overdriveFill: HTMLSpanElement;
@@ -401,7 +403,7 @@ export class GameHUD {
   private prevComboVisible: boolean | null = null;
   private prevMuted: boolean | null = null;
   private prevFastForward: boolean | null = null;
-  private prevRecallEmphasized: boolean | null = null;
+  private prevFinishEmphasized: boolean | null = null;
   private prevOverdrivePct = -1;
   private prevOverdriveReady: boolean | null = null;
   private prevOverdriveArmed: boolean | null = null;
@@ -512,7 +514,14 @@ export class GameHUD {
       this.callbacks.onRecall();
     });
 
-    this.firingControls.append(this.ffBtn, this.recallBtn);
+    this.finishBtn = el('button', 'pill-btn finish-btn', '快速结束本轮');
+    this.finishBtn.type = 'button';
+    this.finishBtn.title = '快算剩余命中，仍未返回的球会自动召回';
+    this.finishBtn.addEventListener('click', () => {
+      this.finishBtn.blur();
+      this.callbacks.onQuickFinish();
+    });
+    this.firingControls.append(this.finishBtn, this.ffBtn, this.recallBtn);
 
     this.overdriveBtn = el('button', 'overdrive-btn');
     this.overdriveBtn.type = 'button';
@@ -3036,10 +3045,14 @@ export class GameHUD {
       this.ffBtn.classList.toggle('is-active', snapshot.fastForward);
     }
 
-    const recallEmphasized = snapshot.phase === 'FIRING' && snapshot.firingElapsed >= 1.8;
-    if (recallEmphasized !== this.prevRecallEmphasized) {
-      this.prevRecallEmphasized = recallEmphasized;
-      this.recallBtn.classList.toggle('is-emphasized', recallEmphasized);
+    if (this.finishBtn.disabled !== snapshot.finishingVolley) {
+      this.finishBtn.disabled = this.ffBtn.disabled = snapshot.finishingVolley;
+      this.finishBtn.textContent = snapshot.finishingVolley ? '正在结算…' : '快速结束本轮';
+    }
+    const finishEmphasized = snapshot.phase === 'FIRING' && snapshot.firingElapsed >= 1.8;
+    if (finishEmphasized !== this.prevFinishEmphasized) {
+      this.prevFinishEmphasized = finishEmphasized;
+      this.finishBtn.classList.toggle('is-emphasized', finishEmphasized);
     }
 
     const pct = Math.max(0, Math.min(100, Math.floor(snapshot.overdriveCharge)));

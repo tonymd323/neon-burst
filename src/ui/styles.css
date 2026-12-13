@@ -369,11 +369,26 @@ button:focus-visible {
   box-shadow: 0 0 18px rgba(0, 240, 255, 0.6);
 }
 
-.pill-btn.recall-btn.is-emphasized {
+.firing-controls .pill-btn {
+  min-height: 32px;
+  padding-inline: clamp(5px, 2vw, 12px);
+  white-space: nowrap;
+  justify-content: center;
+}
+.firing-controls .finish-btn {
+  margin-right: auto;
+  color: var(--gold);
+  border-color: currentColor;
+}
+@media (max-width: 360px) {
+  .firing-controls { gap: 4px; }
+  .firing-controls .pill-btn { font-size: 11px; padding-inline: 5px; }
+}
+.pill-btn.finish-btn.is-emphasized {
   color: #fff;
   background: linear-gradient(135deg, rgba(255, 46, 147, 0.92), rgba(255, 138, 43, 0.92));
   border-color: rgba(255, 209, 71, 0.85);
-  animation: recallPulse 1.1s ease-in-out infinite;
+  box-shadow: 0 0 12px rgba(255, 46, 147, 0.5);
 }
 
 @keyframes recallPulse {

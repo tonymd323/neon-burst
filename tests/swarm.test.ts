@@ -130,3 +130,41 @@ describe('dense volleys', () => {
     expect(events.find(ev => ev.type === 'brick_hit')).toMatchObject({ x: centerX(4) });
   });
 });
+
+describe('quick finish', () => {
+  it.each([1, 2.5])('keeps pending shots, damage and score at %s×', speed => {
+    const play = (skip: boolean) => {
+      const { engine } = volley([tile(90, 'square', 3, 4, 500), tile(91, 'square', 4, 4, 500)]);
+      if (speed === 1) engine.toggleFastForward();
+      const rng = vi.spyOn(Math, 'random').mockImplementation(createMulberry32(54));
+      try {
+        if (skip) engine.quickFinishVolley();
+        for (let i = 0; i < 2000 && engine.getSnapshot().phase === 'FIRING'; i++) engine.update(1 / 60);
+        const { score, wave, phase, fastForward, totalBalls, finishingVolley } = engine.getSnapshot();
+        expect(score).toBeGreaterThan(0);
+        expect(wave).toBe(2);
+        expect(finishingVolley).toBe(false);
+        return { score, wave, phase, fastForward, totalBalls, hp: engine.board.tiles.filter(t => t.id >= 90).map(t => t.hp) };
+      } finally {
+        rng.mockRestore();
+      }
+    };
+    expect(play(true)).toEqual(play(false));
+  });
+
+  it('bounds a trapped ball even on repeated taps and resolves exactly one turn', () => {
+    const { engine, ball, events } = volley([]);
+    ball(0, 180, 390);
+    engine.balls[0]!.vy = 0;
+    for (let i = 0; i < 750 && engine.getSnapshot().phase === 'FIRING'; i++) {
+      engine.quickFinishVolley();
+      engine.update(1 / 60);
+    }
+    engine.quickFinishVolley();
+    expect(engine.getSnapshot()).toMatchObject({
+      wave: 2, phase: 'AIMING', ballsInFlight: 0, ballsPendingLaunch: 0, finishingVolley: false,
+    });
+    expect(events.filter(ev => ev.type === 'wave_clear')).toHaveLength(1);
+    expect(events.some(ev => ev.type === 'game_over')).toBe(false);
+  });
+});

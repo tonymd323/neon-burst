@@ -514,6 +514,7 @@ export interface GameSnapshot {
   overdriveReady: boolean;
   overdriveArmed: boolean;
   fastForward: boolean;
+  finishingVolley: boolean;
   firingElapsed: number;
   launchX: number;
   dangerWarning: boolean;

@@ -102,6 +102,7 @@ async function uploadRunToCloud(snapshot: GameSnapshot): Promise<void> {
 }
 
 const engine = new GameEngine((ev: GameEvent) => {
+  if (engine.finishingVolley) return;
   renderer?.handleEvent(ev);
   if (ev.type === 'core_damage') hudRef?.showDamage(ev);
   synth?.handleEvent(ev);
@@ -226,6 +227,12 @@ const hud = new GameHUD(hudRoot, {
     activeSynth.unlock();
     activeSynth.playUiClick();
     engine.toggleFastForward();
+    hud.sync(engine.getSnapshot());
+  },
+  onQuickFinish: () => {
+    activeSynth.unlock();
+    activeSynth.playUiClick();
+    engine.quickFinishVolley();
     hud.sync(engine.getSnapshot());
   },
   onRecall: () => {

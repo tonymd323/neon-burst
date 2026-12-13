@@ -250,6 +250,17 @@ export class GameEngine {
   private overdrivePhantomSplitThisTurn = false;
   private fastForward = false;
   private firingElapsed = 0;
+  private quickFinishSteps = 0;
+
+  get finishingVolley(): boolean {
+    return this.quickFinishSteps > 0 && this.phase === 'FIRING';
+  }
+
+  quickFinishVolley(): void {
+    if (this.phase !== 'FIRING' || this.finishingVolley) return;
+    // Bound a trapped trajectory even if it keeps producing hits on a boss.
+    this.quickFinishSteps = this.fastForward ? 720 : 1800;
+  }
   private launchX = BOARD_WIDTH / 2;
   private nextLaunchX: number | null = null;
   private perks: Record<PerkId, number> = createEmptyPerks();
@@ -726,6 +737,7 @@ export class GameEngine {
     this.overdrivePhantomSplitThisTurn = false;
     this.fastForward = false;
     this.firingElapsed = 0;
+    this.quickFinishSteps = 0;
     this.launchX = BOARD_WIDTH / 2;
     this.nextLaunchX = null;
     this.perks = createEmptyPerks();
@@ -999,6 +1011,7 @@ export class GameEngine {
       this.totalBalls += this.pendingBallsGained;
       this.pendingBallsGained = 0;
     }
+    this.quickFinishSteps = 0;
     this.launchQueue = [];
     this.launchQueueIndex = 0;
     this.perkChoices = [];
@@ -1019,6 +1032,7 @@ export class GameEngine {
 
   returnToMenu(): void {
     this.saveBestScore();
+    this.quickFinishSteps = 0;
     this.phase = 'MENU';
     this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
     this.launchQueue = [];
@@ -1174,6 +1188,7 @@ export class GameEngine {
     this.launchQueueIndex = 0;
     this.spawnAccumulator = this.activeLaunchInterval;
     this.firingElapsed = 0;
+    this.quickFinishSteps = 0;
     this.combo = 0;
     this.lastComboLaserMark = 0;
     this.nextLaunchX = null;
@@ -1250,9 +1265,32 @@ export class GameEngine {
     }
 
     const stats = computePerkStats(this.perks, this.weaponRemodels);
-    this.hitTextsThisFrame = 0;
     const metaBonuses = this.getMetaBonuses();
-    const effectiveDt = dt * (this.fastForward ? 2.5 : 1);
+    const speed = this.fastForward ? 2.5 : 1;
+    if (!this.finishingVolley) {
+      this.advanceVolley(dt * speed, stats, metaBonuses);
+      return;
+    }
+
+    // Replay normal 60 Hz physics without advancing the run clock or blocking input.
+    const deadline = performance.now() + 6;
+    for (let i = 0; i < 120; i++) {
+      this.advanceVolley(speed / 60, stats, metaBonuses);
+      if (this.phase !== 'FIRING') return;
+      if (--this.quickFinishSteps === 0) {
+        this.recallBalls();
+        return;
+      }
+      if (performance.now() >= deadline) return;
+    }
+  }
+
+  private advanceVolley(
+    effectiveDt: number,
+    stats: ReturnType<typeof computePerkStats>,
+    metaBonuses: MetaBonuses,
+  ): void {
+    this.hitTextsThisFrame = 0;
     this.firingElapsed += effectiveDt;
 
     const launchInterval = Math.max(0.008, this.activeLaunchInterval);
@@ -1328,7 +1366,7 @@ export class GameEngine {
   }
 
   toggleFastForward(): void {
-    this.fastForward = !this.fastForward;
+    if (!this.finishingVolley) this.fastForward = !this.fastForward;
   }
 
   recallBalls(): void {
@@ -1530,6 +1568,7 @@ export class GameEngine {
       overdriveReady: this.overdriveCharge >= 100 && !this.overdriveSpent,
       overdriveArmed: this.overdriveArmed,
       fastForward: this.fastForward,
+      finishingVolley: this.finishingVolley,
       firingElapsed: this.firingElapsed,
       launchX: this.launchX,
       dangerWarning: this.board.hasDangerWarning(),
@@ -2971,6 +3010,7 @@ export class GameEngine {
   }
 
   private finishTurn(): void {
+    this.quickFinishSteps = 0;
     this.overdriveSpent = false;
     this.overdriveCritBonusThisTurn = 0;
     this.overdrivePhantomSplitThisTurn = false;
