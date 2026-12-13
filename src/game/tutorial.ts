@@ -34,8 +34,8 @@ export const TUTORIAL_ITEMS: Record<TutorialItemId, TutorialItemDef> = {
     name: '章鱼大魔王',
     tag: '首领 · 2×2',
     accent: 'crimson',
-    tip: '半血时进入第二阶段。倒计时归零或首领触底，本局就会结束。',
-    counterTip: '瞄准正下方的空隙集火。击败首领可回复 1 点护盾，获得 1 次刷新。',
+    tip: '半血进入第二阶段。狂暴从 2 点伤害起，每轮递增 1 点。触底撞击造成 4 点伤害。',
+    counterTip: '先扣护盾再扣生命。单轮四杀回 1 盾，破盾回能 50%，击败首领奖励护盾和刷新。',
   },
   shield_elite: {
     id: 'shield_elite',

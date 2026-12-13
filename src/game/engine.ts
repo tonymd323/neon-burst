@@ -49,6 +49,8 @@ import {
 } from './physics';
 import {
   BOSS_EVENTS,
+  ABYSS_POWERS,
+  abyssTrial,
   PERK_DEFS,
   STARTER_CORES,
   STARTER_CORE_LIST,
@@ -176,6 +178,17 @@ export class GameEngine {
   private scoreMultiplier = 1;
   private baseMaxShield = 3;
   private coreShield = 3;
+  private readonly maxCoreHealth = 3;
+  private coreHealth = this.maxCoreHealth;
+  private runDrinks = new Set<TacticalDrinkId>();
+  private rescueReady = false;
+  private abyssPower: BossEventId | null = null;
+  private enrageDamage = 2;
+  private turnKills = 0;
+  private stolenShield = false;
+  private readonly shocked = new Set<number>();
+  private readonly shattered = new Set<number>();
+  private pursuitCount = 0;
   private bossTurnsLeft: number | null = null;
   private starterCore: StarterCoreId | null = null;
   private eventChoices: BossEventDef[] = [];
@@ -616,6 +629,12 @@ export class GameEngine {
     this.cubeEchoUsedThisTurn = false;
     this.damageRemainder = 0.5;
 
+    this.coreHealth = this.maxCoreHealth;
+    this.runDrinks.clear();
+    this.abyssPower = null;
+    this.enrageDamage = 2;
+    this.resetReactions();
+
     // Consume armed pre-run Tactical Drinks for Roguelite runs
     let drinkStartCharge = 0;
     let drinkBonusShield = 0;
@@ -626,6 +645,7 @@ export class GameEngine {
       for (const drinkId of this.meta.armedDrinks) {
         if ((this.meta.drinkInventory[drinkId] ?? 0) > 0) {
           this.meta.drinkInventory[drinkId] -= 1;
+          this.runDrinks.add(drinkId);
           changed = true;
           if (drinkId === 'drink_volt_soda') drinkStartCharge += 25;
           else if (drinkId === 'drink_nano_shield') drinkBonusShield += 1;
@@ -645,6 +665,7 @@ export class GameEngine {
       }
     }
 
+    this.rescueReady = this.runDrinks.has('drink_nano_shield');
     this.totalBalls = (mode === 'zen' ? 30 : 6) + metaBonuses.bonusBalls;
     this.pendingBallsGained = 0;
     this.combo = 0;
@@ -659,7 +680,7 @@ export class GameEngine {
     this.launchX = BOARD_WIDTH / 2;
     this.nextLaunchX = null;
     this.perks = createEmptyPerks();
-    for (const pId of metaBonuses.startingPerks) {
+    for (const pId of (mode === 'roguelite' ? metaBonuses.startingPerks : [])) {
       this.perks[pId] = Math.min(PERK_DEFS[pId].maxStacks, (this.perks[pId] ?? 0) + 1);
     }
     this.perkChoices = [];
@@ -741,7 +762,7 @@ export class GameEngine {
   }
 
   rerollPerks(): boolean {
-    if (this.phase !== 'PERK_SELECT' || this.rerollsLeft <= 0) {
+    if (this.phase !== 'PERK_SELECT' || this.rerollsLeft <= 0 || !this.canReroll()) {
       return false;
     }
     this.rerollsLeft -= 1;
@@ -751,38 +772,56 @@ export class GameEngine {
     return true;
   }
 
-  selectBossEvent(eventId: BossEventId): void {
-    if (this.phase !== 'EVENT_SELECT') {
-      return;
-    }
-    const maxShield = this.getEffectiveMaxShield();
+  private canReroll(): boolean {
+    return Object.values(PERK_DEFS).some(def => this.perks[def.id] < def.maxStacks &&
+      !this.perkChoices.some(choice => choice.id === def.id));
+  }
 
-    if (eventId === 'nano_repair') {
-      const before = this.coreShield;
-      this.coreShield = Math.min(maxShield, this.coreShield + 2);
-      if (this.coreShield === before || before + 2 > maxShield) {
+  private grantPerk(p: PerkDef): void {
+    this.perks[p.id] = Math.min(p.maxStacks, this.perks[p.id] + 1);
+    this.coreShield = Math.min(this.coreShield, this.getEffectiveMaxShield());
+    this.checkSynergyUnlocks();
+  }
+
+  private bonusPerk(highGrade: boolean): void {
+    const available = Object.values(PERK_DEFS).filter(p => this.perks[p.id] < p.maxStacks &&
+      (highGrade ? p.rarity !== 'common' : p.rarity !== 'cursed'));
+    const pick = available[Math.floor(Math.random() * available.length)];
+    if (pick) {
+      this.grantPerk(pick);
+      this.spawnFloatingText(BOARD_WIDTH / 2, LAUNCH_Y - 60, '+' + pick.name, 48, 1.05);
+    } else {
+      this.coreHealth = Math.min(this.maxCoreHealth, this.coreHealth + 1);
+    }
+  }
+
+  selectBossEvent(eventId: BossEventId): void {
+    if (this.phase !== 'EVENT_SELECT' || !this.eventChoices.some(ev => ev.id === eventId)) return;
+    const maxShield = this.getEffectiveMaxShield();
+    if (this.endlessAbyss) {
+      this.abyssPower = eventId;
+      if (eventId === 'nano_repair') {
+        this.coreHealth = Math.min(this.maxCoreHealth, this.coreHealth + 1);
+        this.coreShield = maxShield;
+      } else if (eventId === 'abyss_bargain') {
+        this.coreHealth = Math.max(1, this.coreHealth - 1);
+        this.overdriveCharge = 100;
+      }
+    } else if (eventId === 'nano_repair') {
+      this.coreHealth = Math.min(this.maxCoreHealth, this.coreHealth + 1);
+      if (this.coreShield + 2 > maxShield) {
         this.overdriveCharge = Math.min(100, this.overdriveCharge + 45);
       }
-      this.rerollsLeft += 1;
+      this.restoreShield(2);
+      this.rerollsLeft++;
     } else if (eventId === 'core_expand') {
       this.totalBalls += 5;
-      const heavyMax = PERK_DEFS.heavy_impact.maxStacks;
-      this.perks.heavy_impact = Math.min(heavyMax, (this.perks.heavy_impact ?? 0) + 1);
-      this.checkSynergyUnlocks();
-    } else if (eventId === 'abyss_bargain') {
-      if (this.coreShield > 1) {
-        this.coreShield -= 1;
-      }
-      const rolled = rollPerkChoices(this.perks, 1);
-      if (rolled[0]) {
-        const p = rolled[0];
-        this.perks[p.id] = Math.min(p.maxStacks, (this.perks[p.id] ?? 0) + 1);
-        this.checkSynergyUnlocks();
-      }
+      this.grantPerk(PERK_DEFS.heavy_impact);
+    } else {
+      this.coreHealth = Math.max(1, this.coreHealth - 1);
+      this.bonusPerk(true);
       this.overdriveCharge = 100;
     }
-
-    this.coreShield = Math.min(this.coreShield, this.getEffectiveMaxShield());
     this.eventChoices = [];
     this.phase = 'AIMING';
     this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
@@ -794,7 +833,8 @@ export class GameEngine {
     }
     this.endlessAbyss = true;
     this.lastRunCoinsEarned = 0;
-    this.phase = 'AIMING';
+    this.eventChoices = [...ABYSS_POWERS];
+    this.phase = 'EVENT_SELECT';
     this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
   }
 
@@ -854,9 +894,12 @@ export class GameEngine {
     this.overdriveCritBonusThisTurn = isOd && this.starterCore === 'thunder_core' ? 0.25 : 0;
     this.overdrivePhantomSplitThisTurn = isOd && this.starterCore === 'phantom_core';
 
+    // Convert extra ammo into impact instead of lengthening an endless volley indefinitely.
+    const volleySize = this.endlessAbyss ? Math.min(this.totalBalls, 120) : this.totalBalls;
     const baseDamage = Math.max(
       1,
-      (1 + stats.baseDamageBonus) * stats.damageMultiplier * metaBonuses.damageMult,
+      (1 + stats.baseDamageBonus) * stats.damageMultiplier * metaBonuses.damageMult *
+        (this.totalBalls / Math.max(1, volleySize)),
     );
     const primaryDamage = isOd
       ? Math.max(baseDamage + 1, baseDamage * stats.overdriveDamageMult)
@@ -868,7 +911,7 @@ export class GameEngine {
     const extraOdPierce = isOd && this.starterCore === 'phantom_core' ? 2 : 0;
     const totalPierce = stats.pierceCount + extraOdPierce + metaBonuses.bonusPierce;
 
-    const mainCount = Math.max(1, Math.round(this.totalBalls * stats.ballCountMultiplier));
+    const mainCount = Math.max(1, Math.round(volleySize * stats.ballCountMultiplier));
     const totalSideBalls =
       stats.twinSideBalls + (stats.twinRatio > 0 ? Math.floor(mainCount * stats.twinRatio) : 0);
 
@@ -1169,9 +1212,7 @@ export class GameEngine {
       return;
     }
 
-    this.perks[perkId] = Math.min(def.maxStacks, (this.perks[perkId] ?? 0) + 1);
-    this.coreShield = Math.min(this.coreShield, this.getEffectiveMaxShield());
-    this.checkSynergyUnlocks();
+    this.grantPerk(def);
     this.perkChoices = [];
     this.phase = 'AIMING';
     this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
@@ -1241,7 +1282,7 @@ export class GameEngine {
       dangerWarning: this.board.hasDangerWarning(),
       perks: { ...this.perks },
       perkChoices: [...this.perkChoices],
-      rerollsLeft: this.rerollsLeft,
+      rerollsLeft: this.phase === 'PERK_SELECT' && !this.canReroll() ? 0 : this.rerollsLeft,
       activeSynergies: computeActiveSynergies(this.perks),
       muted: this.muted,
       crisisTier: this.crisisTier,
@@ -1249,6 +1290,11 @@ export class GameEngine {
       scoreMultiplier: this.scoreMultiplier,
       stageChapter: stage.chapter,
       stageName: stage.name,
+      coreHealth: this.coreHealth,
+      maxCoreHealth: this.maxCoreHealth,
+      runDrinks: Array.from(this.runDrinks),
+      abyssPower: this.abyssPower,
+      bossAttack: this.enrageDamage,
       coreShield: this.coreShield,
       maxCoreShield: this.getEffectiveMaxShield(),
       bossTurnsLeft: this.bossTurnsLeft,
@@ -1715,15 +1761,20 @@ export class GameEngine {
       this.maxCombo = this.combo;
     }
 
-    // Combo Overclock perk: fire automatic support laser every N combos!
-    if (
-      stats.comboLaserThreshold > 0 &&
-      this.combo - this.lastComboLaserMark >= stats.comboLaserThreshold
-    ) {
-      this.lastComboLaserMark = this.combo;
+    if (this.abyssPower === 'nano_repair' && this.combo === 15) this.restoreShield(1);
+    const orbital = this.abyssPower === 'core_expand' && this.combo <= 36 && this.combo % 12 === 0;
+    const drinkShot = this.combo === 20 && this.runDrinks.has('drink_overclock_shot');
+    const laserReady = stats.comboLaserThreshold > 0 &&
+      this.combo - this.lastComboLaserMark >= stats.comboLaserThreshold;
+    if (orbital || drinkShot || laserReady) {
+      if (laserReady) this.lastComboLaserMark = this.combo;
       const topTarget = this.board.findHighestHpSolid();
       if (topTarget) {
-        const laserDmg = Math.max(2, Math.round(ball.damage * (1.05 + this.wave * 0.07)));
+        const laserDmg = Math.max(2, Math.round(
+          (orbital ? topTarget.maxHp * 0.06 : 0) +
+          (drinkShot ? topTarget.maxHp * 0.04 : 0) +
+          (laserReady ? ball.damage * (1.05 + this.wave * 0.07) : 0),
+        ));
         const beam = this.board.fireColumnLaser(
           topTarget.col,
           laserDmg,
@@ -1748,7 +1799,8 @@ export class GameEngine {
       0.95,
       stats.critChance + metaBonuses.bonusCritChance + this.overdriveCritBonusThisTurn,
     );
-    const isCrit = totalCritChance > 0 && Math.random() < totalCritChance;
+    const isCrit = (this.abyssPower === 'abyss_bargain' && ball.isOverdrive) ||
+      (totalCritChance > 0 && Math.random() < totalCritChance);
     const isBossOrElite = tile.kind === 'boss_core' || Boolean(tile.isElite);
     const effectiveBase = isBossOrElite
       ? ball.damage * metaBonuses.bossDamageMult
@@ -1756,7 +1808,9 @@ export class GameEngine {
     const damage = this.computeDamage(effectiveBase, isCrit, metaBonuses.bonusCritMult);
     const center = tileCenter(tile);
 
-    const destroyed = this.board.damageTile(
+    const discharge = stats.arcCorrosion && isCrit && tile.corroded && tile.hp > 0 &&
+      !this.shocked.has(tile.id) && (!(tile.shieldHp ?? 0) || stats.empBonusMult > 1);
+    let destroyed = this.board.damageTile(
       tile,
       damage,
       this.handleBoardEvent,
@@ -1767,10 +1821,25 @@ export class GameEngine {
         bossDamageBonus: stats.bossDamageBonus,
         corrosionBonus: stats.corrosionBonusPerStack,
         applyCryo: stats.hasCryoLock && isCrit,
+        discharge,
         burnStacks: stats.burnStacksPerHit,
         tacticalBreacher: stats.hasTacticalBreacher,
       },
     );
+
+    // Secondary hits resolve through the board, never recursively via ball collisions.
+    if (discharge) {
+      this.shocked.add(tile.id);
+      this.spawnFloatingText(center.x, center.y - 18, '电蚀', 165, 1.1, 'arc_corrosion');
+    }
+    if (stats.thermalShock && tile.hp > 0 && (tile.burnStacks ?? 0) >= 3 &&
+        !this.shattered.has(tile.id) && !tile.shieldHp) {
+      this.shattered.add(tile.id);
+      this.board.detonateMicroFusion(tile, Math.max(2, Math.round(tile.maxHp *
+        (tile.kind === 'boss_core' ? 0.05 : 0.24))), this.combo, this.handleBoardEvent, true);
+      this.spawnFloatingText(center.x, center.y - 30, '冰爆', 190, 1.15, 'thermal_shock');
+      destroyed = tile.hp <= 0;
+    }
 
     if (destroyed && tile.isElite && stats.suppressFreeAddBall) {
       this.totalBalls += 1;
@@ -1812,13 +1881,22 @@ export class GameEngine {
         fromX = targetCenter.x;
         fromY = targetCenter.y;
       }
+      if (stats.hasStormMatrix && tile.hp > 0) {
+        destroyed = this.board.damageTile(tile, arcDamage, this.handleBoardEvent, false, {
+          combo: this.combo, applyCryo: stats.hasCryoLock,
+          corrosionBonus: stats.corrosionBonusPerStack, tacticalBreacher: stats.hasTacticalBreacher,
+        });
+        if (hitIds.size > 1) this.emit({ type: 'lightning_arc', x1: fromX, y1: fromY,
+          x2: center.x, y2: center.y });
+      }
     }
 
     if (destroyed && stats.shrapnelCount > 0) {
       this.applyShrapnelSplash(tile, ball.damage, stats);
     }
 
-    if (destroyed && stats.hasFusionInferno && tile.kind !== 'bomb' && Math.random() < 0.18) {
+    if (destroyed && stats.hasFusionInferno && tile.kind !== 'bomb' &&
+        ((tile.burnStacks ?? 0) > 0 || Math.random() < 0.18)) {
       this.board.detonateMicroFusion(
         tile,
         Math.max(3, Math.round(ball.damage * 1.4)),
@@ -1829,6 +1907,16 @@ export class GameEngine {
 
     if (destroyed && ball.pierceLeft > 0) {
       ball.pierceLeft -= 1;
+      if (stats.hasPhantomSwarm && !ball.isPhantom && this.pursuitCount < 6) {
+        const target = this.findNearestSolidTile(center.x, center.y);
+        if (target) {
+          this.pursuitCount++;
+          const to = tileCenter(target);
+          const angle = Math.atan2(to.y - center.y, to.x - center.x);
+          this.spawnPhantomBall(center.x, center.y, Math.cos(angle) * BASE_BALL_SPEED,
+            Math.sin(angle) * BASE_BALL_SPEED, ball.damage, 285);
+        }
+      }
       return;
     }
 
@@ -1961,6 +2049,7 @@ export class GameEngine {
       const target = adjacent[i]!;
       if (target.hp > 0) {
         this.board.damageTile(target, splashDamage, this.handleBoardEvent, false, {
+          burnStacks: stats.hasFusionInferno ? Math.max(1, stats.burnStacksPerHit) : 0,
           combo: this.combo,
           empMult: stats.empBonusMult,
           bossDamageBonus: stats.bossDamageBonus,
@@ -2089,6 +2178,48 @@ export class GameEngine {
     });
   }
 
+  private resetReactions(): void {
+    this.turnKills = 0;
+    this.stolenShield = false;
+    this.shocked.clear();
+    this.shattered.clear();
+    this.pursuitCount = 0;
+  }
+
+  private restoreShield(amount: number): void {
+    if (this.abyssPower === 'abyss_bargain') return;
+    const before = this.coreShield;
+    this.coreShield = Math.min(this.getEffectiveMaxShield(), this.coreShield + amount);
+    if (this.coreShield > before) {
+      this.spawnFloatingText(BOARD_WIDTH / 2, LAUNCH_Y - 40, '护盾 +' + (this.coreShield - before), 185, 1);
+    }
+  }
+
+  private takeCoreDamage(amount: number, reason: NonNullable<DefeatReason>): boolean {
+    if (amount <= 0) return false;
+    const blocked = Math.min(this.coreShield, amount);
+    this.coreShield -= blocked;
+    const lost = Math.min(this.coreHealth, amount - blocked);
+    this.coreHealth -= lost;
+    let text = [blocked && '护盾 −' + blocked, lost && '生命 −' + lost].filter(Boolean).join('  ');
+    if (blocked > 0 && this.abyssPower === 'nano_repair') this.overdriveCharge = 100;
+    else if (blocked > 0 && this.coreShield === 0) {
+      this.overdriveCharge = Math.min(100, this.overdriveCharge + 50);
+    }
+    if (this.coreHealth === 0 && this.rescueReady) {
+      this.coreHealth = 1;
+      this.rescueReady = false;
+      text = '纳米急救 · 保留 1 生命';
+    }
+    this.spawnFloatingText(BOARD_WIDTH / 2, LAUNCH_Y - 80, text, lost ? 350 : 185, 1.2);
+    this.emit({ type: 'core_damage', amount, shieldLeft: this.coreShield,
+      maxShield: this.getEffectiveMaxShield(), reason: text });
+    if (this.coreHealth > 0) return false;
+    this.defeatReason = reason;
+    this.triggerGameOver();
+    return true;
+  }
+
   private finishTurn(): void {
     this.overdriveCritBonusThisTurn = 0;
     this.overdrivePhantomSplitThisTurn = false;
@@ -2140,66 +2271,32 @@ export class GameEngine {
 
     const bossStillAlive = this.board.hasBoss();
 
-    // 2. Check Boss Kill reward or Boss Enrage countdown (after burn ticks too!)
+    // Resolve all incoming damage together. A kill reward cannot cancel a lethal breach.
+    let incoming = outcome.shieldDamage;
+    // Clearing the board always succeeds, even with too few targets for a combo.
+    if (this.endlessAbyss && !wasBossTurn && this.board.tiles.some(t => isSolidTile(t.kind) && t.hp > 0)) {
+      const trial = abyssTrial(this.wave);
+      const failed = trial.id === 'hunt' ? this.turnKills < 3 :
+        trial.id === 'combo' ? this.combo < 18 : this.board.tiles.some(t => t.isElite && t.hp > 0);
+      if (failed) incoming++;
+    }
+    let reason: NonNullable<DefeatReason> = outcome.bossBreached ? 'boss_breach' : 'health_depleted';
+    if (wasBossTurn && bossStillAlive) {
+      this.bossTurnsLeft = Math.max(0, (this.bossTurnsLeft ?? 1) - 1);
+      if (this.bossTurnsLeft === 0 && !outcome.bossBreached) {
+        incoming += this.enrageDamage++;
+        reason = 'boss_enrage';
+      }
+    }
+    if (this.takeCoreDamage(incoming, reason)) return;
     if (wasBossTurn && !bossStillAlive) {
       this.bossTurnsLeft = null;
-      const maxShield = this.getEffectiveMaxShield();
-      const extraHeal = this.getMetaBonuses().bossKillHealShield ? 1 : 0;
-      this.coreShield = Math.min(maxShield, this.coreShield + 1 + extraHeal);
-      this.rerollsLeft += 1;
-    } else if (wasBossTurn && bossStillAlive) {
-      this.bossTurnsLeft = Math.max(0, (this.bossTurnsLeft ?? 1) - 1);
-      if (this.bossTurnsLeft <= 0) {
-        this.coreShield = 0;
-        this.defeatReason = 'boss_enrage';
-        this.emit({
-          type: 'core_damage',
-          amount: this.getEffectiveMaxShield(),
-          shieldLeft: 0,
-          maxShield: this.getEffectiveMaxShield(),
-          reason: '首领狂暴湮灭',
-        });
-        this.triggerGameOver();
-        return;
-      }
+      this.restoreShield(this.getMetaBonuses().bossKillHealShield ? 2 : 1);
+      this.rerollsLeft++;
+      this.rescueReady = this.runDrinks.has('drink_nano_shield');
+      if (this.runDrinks.has('drink_lucky_fizz')) this.bonusPerk(false);
     }
-
-    if (outcome.bossBreached) {
-      this.coreShield = 0;
-      this.defeatReason = 'boss_breach';
-      this.emit({
-        type: 'core_damage',
-        amount: this.getEffectiveMaxShield(),
-        shieldLeft: 0,
-        maxShield: this.getEffectiveMaxShield(),
-        reason: '首领巨核突破防线',
-      });
-      this.triggerGameOver();
-      return;
-    }
-
-    if (outcome.shieldDamage > 0) {
-      this.coreShield = Math.max(0, this.coreShield - outcome.shieldDamage);
-      this.spawnFloatingText(
-        BOARD_WIDTH / 2,
-        LAUNCH_Y - 75,
-        `核心护盾 -${outcome.shieldDamage}`,
-        0,
-        1.3,
-      );
-      this.emit({
-        type: 'core_damage',
-        amount: outcome.shieldDamage,
-        shieldLeft: this.coreShield,
-        maxShield: this.getEffectiveMaxShield(),
-        reason: '敌方方块突破防线',
-      });
-      if (this.coreShield <= 0) {
-        this.defeatReason = 'shield_depleted';
-        this.triggerGameOver();
-        return;
-      }
-    }
+    this.resetReactions();
 
     if (stats.autoOverdrivePerTurn > 0) {
       this.chargeOverdrive(stats.autoOverdrivePerTurn);
@@ -2221,12 +2318,15 @@ export class GameEngine {
 
     if (this.board.hasBoss()) {
       this.bossTurnsLeft = getCrisisTierConfig(this.crisisTier).bossTurns;
+      this.enrageDamage = 2;
+      if (this.runDrinks.has('drink_volt_soda')) this.overdriveCharge = 100;
     } else {
       this.bossTurnsLeft = null;
     }
 
     this.saveBestScore();
     this.emit({ type: 'wave_clear', wave: clearedWave });
+    if (this.abyssPower === 'abyss_bargain' && !wasBossTurn) this.overdriveCharge = 100;
 
     if (wasBossTurn && !bossStillAlive && clearedWave === 15 && !this.endlessAbyss) {
       this.victoryAchieved = true;
@@ -2236,14 +2336,14 @@ export class GameEngine {
         this.score,
         this.crisisTier,
         true,
-        metaBonuses.coinMult,
+        metaBonuses.coinMult * this.runCoinDrinkMult,
       );
-      this.lastRunParagonXp = calculateRunParagonXp(
+      this.lastRunParagonXp = Math.round(this.runXpDrinkMult * calculateRunParagonXp(
         this.wave,
         this.score,
         this.crisisTier,
         true,
-      );
+      ));
       const nextTier = Math.min(5, this.crisisTier + 1);
       if (nextTier > this.unlockedTier) {
         this.unlockedTier = nextTier;
@@ -2261,13 +2361,18 @@ export class GameEngine {
     }
 
     if (wasBossTurn && !bossStillAlive) {
-      this.eventChoices = [...BOSS_EVENTS];
+      this.eventChoices = this.endlessAbyss ? [...ABYSS_POWERS] : [...BOSS_EVENTS];
       this.phase = 'EVENT_SELECT';
       return;
     }
 
     if (clearedWave % 2 === 0) {
       this.perkChoices = rollPerkChoices(this.perks, 3);
+      if (this.perkChoices.length === 0) {
+        this.overdriveCharge = 100;
+        this.phase = 'AIMING';
+        return;
+      }
       this.phase = 'PERK_SELECT';
       this.emit({ type: 'perk_prompt', choices: [...this.perkChoices] });
       return;
@@ -2299,11 +2404,16 @@ export class GameEngine {
       }
     } else if (ev.type === 'brick_destroy') {
       this.runKills += 1;
+      if (this.mode === 'roguelite' && ++this.turnKills === 4) this.restoreShield(1);
       this.addScore(10 + this.wave * 5);
       this.chargeOverdrive(3.8, stats);
     } else if (ev.type === 'shield_break') {
       if (stats.hasTacticalBreacher && ev.fullBreak) {
         this.chargeOverdrive(15);
+        if (!this.stolenShield) {
+          this.stolenShield = true;
+          this.restoreShield(1);
+        }
       }
       this.spawnFloatingText(
         ev.x,

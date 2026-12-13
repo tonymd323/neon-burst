@@ -10,6 +10,10 @@ import {
 import { BoardManager } from '../src/game/board';
 import { GameEngine } from '../src/game/engine';
 import {
+  PERK_DEFS,
+  rollPerkChoices,
+  abyssTrial,
+  getStageInfo,
   computeActiveSynergies,
   computePerkStats,
   createEmptyPerks,
@@ -191,7 +195,7 @@ describe('Roguelike Enemy Mechanics', () => {
 });
 
 describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => {
-  it('Core Shield loses 1 on normal breach, 2 on elite breach, and triggers shield_depleted defeat at 0', () => {
+  it('shields absorb normal and elite breaches before HP, and escapes give no kill credit', () => {
     const engine = new GameEngine();
     engine.startGame('roguelite');
     expect(engine.getSnapshot().coreShield).toBe(3);
@@ -202,16 +206,22 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
     expect(engine.getSnapshot().coreShield).toBe(2);
     expect(engine.getSnapshot().phase).toBe('AIMING');
 
-    // Elite breach (-2 -> 0 -> GAME_OVER)
+    // Losing the last shield leaves health intact and charges the counterattack.
     engine.board.tiles = [makeTile({ id: 102, kind: 'square', col: 1, row: 9, isElite: true })];
     runEmptyVolley(engine);
     const snap = engine.getSnapshot();
     expect(snap.coreShield).toBe(0);
-    expect(snap.phase).toBe('GAME_OVER');
-    expect(snap.defeatReason).toBe('shield_depleted');
+    expect(snap.coreHealth).toBe(3);
+    expect(snap.overdriveCharge).toBe(62);
+    expect(snap.score).toBe(0);
+    expect(snap.phase).toBe('PERK_SELECT');
+    engine.selectPerk(snap.perkChoices[0]!.id);
+    engine.board.tiles = [0, 1, 2].map(col => makeTile({ id: 105 + col, kind: 'square', col, row: 9 }));
+    runEmptyVolley(engine);
+    expect(engine.getSnapshot()).toMatchObject({ phase: 'GAME_OVER', coreHealth: 0, defeatReason: 'health_depleted' });
   });
 
-  it('Boss breach triggers instant boss_breach defeat', () => {
+  it('boss ram costs four points and pushes back the boss if the player survives', () => {
     const engine = new GameEngine();
     engine.startGame('roguelite');
     engine.board.tiles = [
@@ -228,11 +238,16 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
     ];
     runEmptyVolley(engine);
     const snap = engine.getSnapshot();
-    expect(snap.phase).toBe('GAME_OVER');
-    expect(snap.defeatReason).toBe('boss_breach');
+    expect(snap).toMatchObject({ phase: 'AIMING', coreShield: 0, coreHealth: 2 });
+    const boss = engine.board.getBossTile()!;
+    expect(boss.row).toBeLessThan(8);
+    boss.row = 8;
+    engine.board.tiles = [boss];
+    runEmptyVolley(engine);
+    expect(engine.getSnapshot().defeatReason).toBe('boss_breach');
   });
 
-  it('Boss 5-turn enrage countdown triggers boss_enrage defeat if not killed in time', () => {
+  it('boss enrage escalates from two damage to three and four, allowing a comeback', () => {
     const engine = new GameEngine();
     engine.startGame('roguelite');
 
@@ -259,6 +274,10 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
       runEmptyVolley(engine);
     }
 
+    expect(engine.getSnapshot()).toMatchObject({ coreShield: 1, coreHealth: 3, bossAttack: 3 });
+    runEmptyVolley(engine);
+    expect(engine.getSnapshot()).toMatchObject({ coreShield: 0, coreHealth: 1, bossAttack: 4 });
+    runEmptyVolley(engine);
     const endSnap = engine.getSnapshot();
     expect(endSnap.phase).toBe('GAME_OVER');
     expect(endSnap.defeatReason).toBe('boss_enrage');
@@ -313,7 +332,11 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
 
     // Continue into endless abyss (wave 16)
     engine.continueEndlessAbyss();
+    expect(engine.getSnapshot().phase).toBe('EVENT_SELECT');
+    expect(engine.getSnapshot().eventChoices.map(e => e.name)).toEqual(['反击壁垒', '轨道齐射', '燃血引擎']);
+    engine.selectBossEvent('core_expand');
     snap = engine.getSnapshot();
+    expect(snap.abyssPower).toBe('core_expand');
     expect(snap.phase).toBe('AIMING');
     expect(snap.endlessAbyss).toBe(true);
     expect(snap.wave).toBe(16);
@@ -600,6 +623,7 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
 
     // Earn a run's worth of coins to unlock heavy_roller (100) and octo_punk (150)
     engine.board.tiles = [makeTile({ id: 501, kind: 'boss_core', col: 3, row: 8, widthCells: 2, heightCells: 2, hp: 999, maxHp: 999 })];
+    engine.board.tiles.push(...[0, 1].map(col => makeTile({ id: 911 + col, kind: 'square', col, row: 9, isElite: true })));
     runEmptyVolley(engine);
     // Wait until enough coins via a high-score victory run
     const coinsAfterLoss = engine.getMetaState().inkCoins;
@@ -714,6 +738,7 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
       makeTile({ id: 701, kind: 'boss_core', col: 3, row: 8, widthCells: 2, heightCells: 2, hp: 999, maxHp: 999 }),
     ];
     const coinsBefore = engine.getMetaState().inkCoins;
+    engine.board.tiles.push(...[0, 1].map(col => makeTile({ id: 911 + col, kind: 'square', col, row: 9, isElite: true })));
     runEmptyVolley(engine);
 
     const gameOverSnap = engine.getSnapshot();
@@ -1028,5 +1053,90 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
     // Exactly 1 bottle of each armed drink is consumed on run start
     expect(engine.getMetaState().drinkInventory.drink_volt_soda).toBe(voltStockBeforeRun - 1);
     expect(engine.getMetaState().drinkInventory.drink_lucky_fizz).toBe(fizzStockBeforeRun - 1);
+  });
+});
+
+describe('Climb decisions', () => {
+  it('reserves one slot for a reaction and stops offering capped perks', () => {
+    const perks = createEmptyPerks();
+    perks.cryo_lock = 1;
+    expect(rollPerkChoices(perks, 3, () => 0)[0]!.id).toBe('plasma_burn');
+    for (const def of Object.values(PERK_DEFS)) perks[def.id] = def.maxStacks;
+    expect(rollPerkChoices(perks)).toEqual([]);
+    expect(computeActiveSynergies(perks)).toHaveLength(6);
+  });
+
+  it('maps existing upgrades to starting skills without leaking into Zen', () => {
+    const engine = new GameEngine();
+    const m = createDefaultMetaState();
+    m.heroLevels.inkling_ace = 5;
+    m.equipLevels.splat_nozzle = 3;
+    m.paragon.points.offense = 10;
+    m.paragon.points.arcane = 10;
+    engine.restoreProgress(m);
+    engine.startGame('roguelite', { promptStarter: true });
+    engine.selectStarterCore('thunder_core');
+    expect(engine.getSnapshot().activeSynergies).toEqual(expect.arrayContaining(['thermal_shock', 'phantom_swarm']));
+    engine.startGame('zen');
+    expect(engine.getSnapshot().perks).toEqual(createEmptyPerks());
+  });
+
+  it('nano saves a lethal turn only once until a boss is killed', () => {
+    const engine = new GameEngine();
+    const m = createDefaultMetaState();
+    m.drinkInventory.drink_nano_shield = 1;
+    m.armedDrinks = ['drink_nano_shield'];
+    engine.restoreProgress(m);
+    engine.startGame('roguelite');
+    const flank = () => [0, 1, 6, 7].map(col => makeTile({ id: 70 + col, kind: 'square', row: 9, col, isElite: true }));
+    engine.board.tiles = flank();
+    runEmptyVolley(engine);
+    expect(engine.getSnapshot()).toMatchObject({coreShield: 0, coreHealth: 1, phase: 'AIMING'});
+    engine.board.tiles = flank();
+    runEmptyVolley(engine);
+    expect(engine.getSnapshot().phase).toBe('GAME_OVER');
+    engine.startGame('roguelite');
+    expect(engine.getSnapshot().runDrinks).toEqual([]);
+  });
+
+  it('recharges and grants a bonus perk at boss milestones without consuming more bottles', () => {
+    const engine = new GameEngine();
+    const m = createDefaultMetaState();
+    m.armedDrinks = ['drink_volt_soda', 'drink_lucky_fizz'];
+    for (const drink of m.armedDrinks) m.drinkInventory[drink] = 2;
+    engine.restoreProgress(m);
+    engine.startGame('roguelite');
+    for (let i = 0; i < 4; i++) {
+      engine.board.tiles = [];
+      runEmptyVolley(engine);
+      const snap = engine.getSnapshot();
+      if (snap.phase === 'PERK_SELECT') engine.selectPerk(snap.perkChoices[0]!.id);
+    }
+    expect(engine.getSnapshot().overdriveCharge).toBe(100);
+    engine.board.tiles = [];
+    runEmptyVolley(engine);
+    expect(Object.values(engine.getSnapshot().perks).reduce((a, b) => a + b)).toBe(3);
+    expect(engine.getMetaState().drinkInventory.drink_volt_soda).toBe(1);
+  });
+
+  it('triggers a single ice explosion per target and turn, even during a dense volley', () => {
+    const events: GameEvent[] = [];
+    const engine = new GameEngine(ev => events.push(ev));
+    engine.startGame('roguelite');
+    engine.selectPerk('cryo_lock');
+    engine.selectPerk('plasma_burn');
+    engine.board.tiles = [makeTile({ id: 88, kind: 'boss_core', widthCells: 2, heightCells: 2,
+      hp: 10000, maxHp: 10000, col: 3, row: 5 })];
+    runEmptyVolley(engine);
+    expect(events.filter(e => e.type === 'bomb_explode')).toHaveLength(1);
+    expect(engine.board.getBossTile()!.hp).toBeLessThan(9500);
+  });
+
+  it('rotates abyss objectives, and stage growth stays finite beyond the old exponential wall', () => {
+    expect([16, 21, 26, 31].map(w => abyssTrial(w).id)).toEqual(['hunt','combo','elite','hunt']);
+    expect(getStageInfo(16).mult).toBe(3.45);
+    expect(getStageInfo(100).mult).toBeGreaterThan(getStageInfo(30).mult);
+    expect(getStageInfo(100).mult).toBeLessThan(8);
+    expect(Number.isFinite(getStageInfo(10000).mult)).toBe(true);
   });
 });

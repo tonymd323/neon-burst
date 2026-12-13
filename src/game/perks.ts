@@ -237,11 +237,21 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
 };
 
 export const SYNERGY_DEFS: Record<SynergyId, SynergyDef> = {
+  thermal_shock: {
+    id: 'thermal_shock', name: '冰火崩裂', icon: '❄️',
+    description: '叠满 3 层灼烧引发冰爆，冻结疾行怪并溅射周围。每个目标每轮一次',
+    keyPerk: 'cryo_lock', supportPerks: ['plasma_burn'], minTotalStacks: 2,
+  },
+  arc_corrosion: {
+    id: 'arc_corrosion', name: '电蚀连锁', icon: '⚡',
+    description: '电弧传播腐蚀，暴击已腐蚀的目标引发放电，削去最大生命的 20%（首领 6%），每个目标每轮一次',
+    keyPerk: 'corrosion', supportPerks: ['thunder_crit'], minTotalStacks: 2,
+  },
   storm_matrix: {
     id: 'storm_matrix',
     name: '雷暴矩阵',
     icon: '🌩️',
-    description: '暴击必触发双重跳跃电弧，且每次电弧额外充能 +2.5% 超载',
+    description: '暴击追加一次跳电并回能，电弧末端折返首个目标',
     keyPerk: 'thunder_crit',
     supportPerks: ['overdrive_surge', 'cryo_lock', 'combo_overclock'],
     minTotalStacks: 3,
@@ -250,7 +260,7 @@ export const SYNERGY_DEFS: Record<SynergyId, SynergyDef> = {
     id: 'phantom_swarm',
     name: '幻影洪流',
     icon: '🌌',
-    description: '所有幻影分身球伤害提升至 100%，主球穿透击碎时额外提速',
+    description: '分身继承全额弹伤，主球穿透击杀时向最近敌人发射追击分身',
     keyPerk: 'phase_pierce',
     supportPerks: ['twin_volley', 'prism_split', 'chaotic_split'],
     minTotalStacks: 3,
@@ -259,7 +269,7 @@ export const SYNERGY_DEFS: Record<SynergyId, SynergyDef> = {
     id: 'fusion_inferno',
     name: '聚变炼狱',
     icon: '🌋',
-    description: '击碎怪物有 18% 概率原地引发微型聚变爆破，破片与燃烧伤害 +50%',
+    description: '击碎燃烧目标必定爆破，破片传火，燃烧增伤 50%',
     keyPerk: 'heavy_impact',
     supportPerks: ['shatter_shrapnel', 'plasma_burn', 'glass_cannon'],
     minTotalStacks: 3,
@@ -268,7 +278,7 @@ export const SYNERGY_DEFS: Record<SynergyId, SynergyDef> = {
     id: 'tactical_breacher',
     name: '战术破甲',
     icon: '🎯',
-    description: '震碎护盾使目标陷入「破防易伤 (+40% 全伤)」并回复 15% 超载',
+    description: '破盾使目标易伤 40% 并回能，每轮首次破盾夺取 1 点护盾',
     keyPerk: 'emp_breaker',
     supportPerks: ['corrosion', 'echo_bounce', 'blood_overdrive'],
     minTotalStacks: 2,
@@ -280,6 +290,8 @@ export const SYNERGY_LIST: SynergyDef[] = [
   SYNERGY_DEFS.phantom_swarm,
   SYNERGY_DEFS.fusion_inferno,
   SYNERGY_DEFS.tactical_breacher,
+  SYNERGY_DEFS.thermal_shock,
+  SYNERGY_DEFS.arc_corrosion,
 ];
 
 export const BOSS_EVENTS: BossEventDef[] = [
@@ -287,7 +299,7 @@ export const BOSS_EVENTS: BossEventDef[] = [
     id: 'nano_repair',
     name: '纳米维修站',
     icon: '🛠️',
-    description: '回复 2 点核心护盾（溢满转为 +45% 超载），并获得 +1 词条刷新次数',
+    description: '修复 1 点生命与 2 点护盾，溢盾转为 45% 超载，刷新 +1',
   },
   {
     id: 'core_expand',
@@ -299,8 +311,28 @@ export const BOSS_EVENTS: BossEventDef[] = [
     id: 'abyss_bargain',
     name: '深渊能量交易',
     icon: '🩸',
-    description: '消耗 1 点护盾（保底留 1 点），直接获得 1 件高阶词条并蓄满 100% 超载',
+    description: '献出 1 点生命（最低保留 1），获得高阶词条并蓄满超载',
   },
+];
+
+export const ABYSS_TRIALS = [
+  { id: 'hunt', goal: '击杀 3 敌' },
+  { id: 'combo', goal: '达成 18 连击' },
+  { id: 'elite', goal: '清除精英' },
+] as const;
+
+export function abyssTrial(wave: number) {
+  return ABYSS_TRIALS[Math.floor(Math.max(0, wave - 16) / 5) % ABYSS_TRIALS.length]!;
+}
+
+// Reuse the three supply slots. A new choice replaces the previous stance.
+export const ABYSS_POWERS: BossEventDef[] = [
+  { id: 'nano_repair', name: '反击壁垒', icon: '🛡️',
+    description: '立即修复 1 生命并充满护盾。每轮 15 连击回 1 盾，护盾受击后蓄满超载' },
+  { id: 'core_expand', name: '轨道齐射', icon: '🔮',
+    description: '每轮第 12、24、36 连击锁定血量最高目标，贯穿整列，造成目标最大生命 6% 的伤害' },
+  { id: 'abyss_bargain', name: '燃血引擎', icon: '🩸',
+    description: '献出 1 生命（最低留 1）。每波蓄满超载，黄金弹必定暴击，护盾无法回复' },
 ];
 
 const ALL_PERK_IDS: PerkId[] = Object.keys(PERK_DEFS) as PerkId[];
@@ -342,6 +374,8 @@ export interface PerkStats {
   hasPhantomSwarm: boolean;
   hasFusionInferno: boolean;
   hasTacticalBreacher: boolean;
+  thermalShock: boolean;
+  arcCorrosion: boolean;
 }
 
 export interface StageInfo {
@@ -364,7 +398,8 @@ export function getStageInfo(wave: number): StageInfo {
   return {
     chapter: 4,
     name: '阶段 IV · 深渊超频',
-    mult: 3.45 * Math.pow(1.13, Math.max(0, wave - 16)),
+    // Base HP already grows with wave and ammo. Keep additional pressure sublinear.
+    mult: 3.45 + 1.15 * Math.log1p(Math.max(0, wave - 16) / 10),
   };
 }
 
@@ -476,7 +511,7 @@ export function rollPerkChoices(
 
   const belowMax: PerkDef[] = [];
   const belowMaxExcluded: PerkDef[] = [];
-  const maxed: PerkDef[] = [];
+
 
   for (const id of ALL_PERK_IDS) {
     const def = PERK_DEFS[id];
@@ -487,12 +522,15 @@ export function rollPerkChoices(
       } else {
         belowMax.push(def);
       }
-    } else {
-      maxed.push(def);
     }
   }
 
-  const primary = pickWeightedUnique(belowMax, count, rng, current);
+  // Reserve one slot for a reachable reaction. Other slots stay open to pivots.
+  const finishers = belowMax.filter(def => getSynergyHintForPerk(current, def.id));
+  const first = pickWeightedUnique(finishers, 1, rng);
+  const primary = [...first, ...pickWeightedUnique(
+    belowMax.filter(def => def !== first[0]), count - first.length, rng, current,
+  )];
   if (primary.length >= count) {
     return primary;
   }
@@ -502,15 +540,7 @@ export function rollPerkChoices(
     rng,
     current,
   );
-  if (primary.length + secondary.length >= count) {
-    return [...primary, ...secondary];
-  }
-  const fallback = pickWeightedUnique(
-    maxed,
-    count - primary.length - secondary.length,
-    rng,
-  );
-  return [...primary, ...secondary, ...fallback];
+  return [...primary, ...secondary];
 }
 
 export function computePerkStats(perks: Record<PerkId, number>): PerkStats {
@@ -570,6 +600,8 @@ export function computePerkStats(perks: Record<PerkId, number>): PerkStats {
     hasPhantomSwarm,
     hasFusionInferno,
     hasTacticalBreacher,
+    thermalShock: activeSynergies.includes('thermal_shock'),
+    arcCorrosion: activeSynergies.includes('arc_corrosion'),
   };
 }
 

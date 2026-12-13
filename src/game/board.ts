@@ -103,6 +103,7 @@ export interface DamageTileOptions {
   applyCryo?: boolean;
   burnStacks?: number;
   tacticalBreacher?: boolean;
+  discharge?: boolean;
 }
 
 export interface RoguelikeAdvanceOutcome {
@@ -459,10 +460,10 @@ export class BoardManager {
       const stacks = tile.burnStacks ?? 0;
       const mult = fusionInferno ? 1.5 : 1;
       const cap = tile.kind === 'boss_core' ? 0.18 : 0.24;
-      const burnDmg = Math.max(
+      const burnDmg = Math.min(tile.hp, Math.max(
         stacks * 2,
         Math.round(tile.hp * Math.min(cap, stacks * 0.06 * mult)),
-      );
+      ));
       const center = tileCenter(tile);
       onEvent?.({ type: 'burn_tick', x: center.x, y: center.y, damage: burnDmg });
       tile.hp = Math.max(0, tile.hp - burnDmg);
@@ -558,21 +559,21 @@ export class BoardManager {
       } else {
         breachedCount++;
         shieldDamage += tile.isElite ? 2 : 1;
-        const center = tileCenter(tile);
-        onEvent?.({
-          type: 'brick_destroy',
-          x: center.x,
-          y: center.y,
-          hue: tile.hue,
-          kind: tile.kind,
-          combo: 1,
-        });
+        // Escapes aren't kills. Never grant score, recharge or kill-chain rewards.
       }
     }
 
     this.tiles = survivors;
     if (bossBreached) {
-      return { bossBreached: true, shieldDamage: 99, breachedCount: breachedCount + 1 };
+      // Surviving a ram buys another shot. Return the boss to an empty footprint.
+      const boss = this.getBossTile()!;
+      for (let row = 1; row <= 8; row++) {
+        if (!this.isOccupiedExcluding(boss.col, row, 2, 2, boss.id)) {
+          boss.row = row;
+          break;
+        }
+      }
+      return { bossBreached: true, shieldDamage: shieldDamage + 4, breachedCount: breachedCount + 1 };
     }
     return { bossBreached: false, shieldDamage, breachedCount };
   }
@@ -682,7 +683,8 @@ export class BoardManager {
       rawDamage *= 1.2;
     }
 
-    const appliedDamage = Math.max(1, Math.round(rawDamage));
+    if (source?.discharge) rawDamage += tile.maxHp * (tile.kind === 'boss_core' ? 0.06 : 0.2);
+    const appliedDamage = Math.min(tile.hp, Math.max(1, Math.round(rawDamage)));
     tile.hp = Math.max(0, tile.hp - appliedDamage);
     tile.hitFlash = 1;
     tile.squash = 0.25;
@@ -818,7 +820,8 @@ export class BoardManager {
           });
         }
 
-        victim.hp = Math.max(0, victim.hp - blastDamage);
+        const dealt = Math.min(victim.hp, blastDamage);
+        victim.hp -= dealt;
         victim.hitFlash = 1;
         victim.squash = 0.25;
 
@@ -830,7 +833,7 @@ export class BoardManager {
           hue: victim.hue,
           combo: baseCombo + chainStep,
           crit: false,
-          damage: blastDamage,
+          damage: dealt,
         });
 
         if (victim.hp <= 0) {
@@ -857,6 +860,7 @@ export class BoardManager {
     blastDamage: number,
     combo: number,
     onEvent?: (ev: GameEvent) => void,
+    applyCryo = false,
   ): void {
     const center = tileCenter(originTile);
     onEvent?.({
@@ -880,7 +884,7 @@ export class BoardManager {
 
     for (const v of victims) {
       if (v.hp > 0) {
-        this.damageTile(v, blastDamage, onEvent, false, { combo });
+        this.damageTile(v, blastDamage, onEvent, false, { combo, applyCryo });
       }
     }
   }

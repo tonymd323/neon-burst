@@ -1,5 +1,6 @@
 import {
-  BOSS_EVENTS,
+  ABYSS_POWERS,
+  abyssTrial,
   CRISIS_TIERS,
   PERK_DEFS,
   STARTER_CORES,
@@ -22,6 +23,9 @@ import {
   HERO_DEFS,
   HERO_LIST,
   HERO_MAX_LEVEL,
+  HERO_MASTERY,
+  EQUIP_MASTERY,
+  TACTICAL_DRINK_DEFS,
   JOURNEY_MILESTONES,
   MAX_ARMED_DRINKS,
   OVERCLOCK_BOOST_COST,
@@ -30,8 +34,6 @@ import {
   PARAGON_BRANCH_MAX,
   PARAGON_MAX_LEVEL,
   TACTICAL_DRINK_LIST,
-  calculateRunInkCoins,
-  calculateRunParagonXp,
   computeMetaBonuses,
   countPendingMetaBadges,
   getEquipActionCost,
@@ -191,11 +193,11 @@ function rarityLabel(rarity: PerkRarity): string {
 function defeatReasonText(reason: DefeatReason): string {
   switch (reason) {
     case 'boss_breach':
-      return '👑 首领巨核突破底线防线';
+      return '首领撞破防线';
     case 'boss_enrage':
-      return '⏱️ 首领限时狂暴湮灭';
-    case 'shield_depleted':
-      return '🛡️ 核心防线护盾耗尽';
+      return '首领狂暴击破核心';
+    case 'health_depleted':
+      return '核心生命耗尽';
     default:
       return '防线失守';
   }
@@ -228,6 +230,7 @@ export class GameHUD {
   private readonly scoreValue: HTMLElement;
   private readonly bestValue: HTMLElement;
   private readonly shieldPill: HTMLDivElement;
+  private readonly healthValue: HTMLElement;
   private readonly shieldValue: HTMLElement;
   private readonly buildBtn: HTMLButtonElement;
   private readonly muteBtn: HTMLButtonElement;
@@ -419,8 +422,9 @@ export class GameHUD {
     bestPill.append(this.bestValue);
 
     this.shieldPill = el('div', 'stat-pill is-shield');
-    this.shieldPill.append(el('span', 'stat-label', '防线'));
-    this.shieldValue = el('strong', 'stat-value', '♥♥♥');
+    this.healthValue = el('strong', 'stat-value core-health');
+    this.shieldPill.append(this.healthValue);
+    this.shieldValue = el('strong', 'stat-value');
     this.shieldPill.append(this.shieldValue);
 
     stats.append(this.wavePill, scorePill, bestPill, this.shieldPill);
@@ -611,7 +615,7 @@ export class GameHUD {
       'is-roguelite',
       '🔥 涂地肉鸽挑战',
       '阶梯闯关',
-      '初始流派3选1 · 护盾防线 · 15波首领激战',
+      '3 点生命 · 单轮四杀回盾 · 15 波后进入深渊',
     );
     const zenCard = this.createModeCard(
       'zen',
@@ -778,7 +782,7 @@ export class GameHUD {
     this.eventModal = this.buildChoiceModal(
       'event-modal',
       '🛸 击败首领 · 战后补给奇遇',
-      '已自动回复 +1 防线护盾，再选一项战术补给',
+      '选择一项补给',
       this.eventSlots,
       (id) => this.callbacks.onSelectBossEvent(id as BossEventId),
     );
@@ -825,7 +829,7 @@ export class GameHUD {
     const overHeader = el('div', 'gameover-header');
     this.gameOverTitle = el('h2', 'gameover-title', '霓虹崩解');
     this.gameOverMode = el('div', 'gameover-mode', '霓虹肉鸽 · 危机 I');
-    this.defeatReasonEl = el('div', 'defeat-reason', '🛡️ 核心防线护盾耗尽');
+    this.defeatReasonEl = el('div', 'defeat-reason', '核心生命耗尽');
     overHeader.append(this.gameOverTitle, this.gameOverMode, this.defeatReasonEl);
 
     const overGrid = el('div', 'gameover-grid');
@@ -1513,6 +1517,8 @@ export class GameHUD {
       head.append(nameWrap, lvlBadge);
 
       const passive = el('div', 'meta-card-desc', `${hero.passiveTitle}：${hero.passiveDesc}`);
+      const [first, second] = HERO_MASTERY[hero.id];
+      passive.append(el('div', 'mastery-line', 'Lv.3 ' + PERK_DEFS[first].name + ' · Lv.5 ' + PERK_DEFS[second].name));
       info.append(head, passive);
 
       if (hero.legendaryEffect) {
@@ -1614,6 +1620,7 @@ export class GameHUD {
           el('span', `meta-lvl-badge ${!unlocked ? 'is-locked' : ''}`, lvlText),
         );
         const desc = el('div', 'meta-card-desc', eq.desc);
+        desc.append(el('div', 'mastery-line', 'Lv.3 起手 · ' + PERK_DEFS[EQUIP_MASTERY[eq.id]].name));
         info.append(head, desc);
 
         if (eq.legendaryEffect) {
@@ -2260,6 +2267,20 @@ export class GameHUD {
       this.buildBody.append(sec);
     }
 
+    const defense = el('div', 'build-section');
+    defense.append(el('div', 'build-section-title',
+      '生命 ' + snap.coreHealth + '/' + snap.maxCoreHealth + '　护盾 ' + snap.coreShield + '/' + snap.maxCoreShield));
+    defense.append(el('div', 'syn-row-desc', '护盾先承伤，破盾回能 50%。单轮击杀 4 个敌人回复 1 盾。生命归零时战败。'));
+    const power = ABYSS_POWERS.find(p => p.id === snap.abyssPower);
+    for (const item of [...(power ? [power] : []), ...snap.runDrinks.map(id => TACTICAL_DRINK_DEFS[id])]) {
+      const row = el('div', 'syn-row is-active');
+      row.append(badge(item.id, item.name), el('div', 'syn-row-desc', 'desc' in item ? item.desc : item.description));
+      defense.append(row);
+    }
+    if (snap.endlessAbyss) defense.append(el('div', 'syn-row-desc',
+      '深渊每 5 波更换挑战。超过 120 颗的主弹折算为等量伤害。'));
+    this.buildBody.append(defense);
+
     const synSec = el('div', 'build-section');
     synSec.append(el('div', 'build-section-title', '流派羁绊觉醒（满足词条层数自动激活）'));
     const activeSet = new Set(snap.activeSynergies);
@@ -2576,7 +2597,7 @@ export class GameHUD {
         this.syncStarterChoices(snapshot);
       }
       if (snapshot.phase === 'EVENT_SELECT') {
-        this.syncEventChoices();
+        this.syncEventChoices(snapshot);
       }
       if (snapshot.phase === 'VICTORY_PROMPT') {
         this.victoryTitle.textContent = `🎉 危机 ${romanTier(snapshot.crisisTier)} 通关成功！`;
@@ -2585,19 +2606,8 @@ export class GameHUD {
             ? `已解锁「危机 ${romanTier(snapshot.unlockedTier)}」高阶挑战，可携神装继续冲榜`
             : '已征服最高危机 V！可继续闯入无尽深渊刷爆全球纪录';
         this.victoryScoreValue.textContent = formatNumber(snapshot.score);
-        const estCoins = calculateRunInkCoins(
-          snapshot.wave,
-          snapshot.score,
-          snapshot.crisisTier,
-          true,
-          computeMetaBonuses(this.callbacks.getMetaState()).coinMult,
-        );
-        const estXp = calculateRunParagonXp(
-          snapshot.wave,
-          snapshot.score,
-          snapshot.crisisTier,
-          true,
-        );
+        const estCoins = snapshot.lastRunCoinsEarned;
+        const estXp = snapshot.lastRunParagonXp;
         paintText(this.victoryCoinBadge, `🪙 结算 +${formatNumber(estCoins)} 喷墨币 · ⚡ +${formatNumber(estXp)} 超频经验`);
       }
     }
@@ -2622,7 +2632,7 @@ export class GameHUD {
       this.synergyStrip.innerHTML = '';
       for (const synId of snapshot.activeSynergies) {
         const def = SYNERGY_DEFS[synId];
-        this.synergyStrip.append(badge(def.id, def.name, 'synergy-chip'));
+        this.synergyStrip.append(badge(def.id, snapshot.activeSynergies.length > 3 ? '' : def.name, 'synergy-chip'));
       }
       const showTop =
         snapshot.phase !== 'MENU' &&
@@ -2643,42 +2653,39 @@ export class GameHUD {
           : '🎲 本局刷新次数已用完（击败首领 +1）');
     }
 
-    const shieldKey = `${snapshot.coreShield}/${snapshot.maxCoreShield}`;
+    const shieldKey = [snapshot.mode, snapshot.coreHealth, snapshot.coreShield, snapshot.maxCoreShield].join('/');
     if (shieldKey !== this.prevShieldKey) {
       this.prevShieldKey = shieldKey;
-      if (snapshot.maxCoreShield > 3) {
-        this.shieldValue.textContent = `♥${Math.max(0, snapshot.coreShield)}/${snapshot.maxCoreShield}`;
-      } else {
-        const hearts =
-          '♥'.repeat(Math.max(0, snapshot.coreShield)) +
-          '♡'.repeat(Math.max(0, snapshot.maxCoreShield - snapshot.coreShield));
-        this.shieldValue.textContent = hearts || '0';
-      }
-      this.shieldPill.classList.toggle(
-        'is-critical',
-        snapshot.mode === 'roguelite' && snapshot.coreShield <= 1,
-      );
+      this.healthValue.replaceChildren(emblem('heart'), String(snapshot.coreHealth));
+      this.shieldValue.replaceChildren(emblem('shield'), String(snapshot.coreShield));
+      this.shieldPill.setAttribute('aria-label', '生命 ' + snapshot.coreHealth + '，护盾 ' + snapshot.coreShield);
+      this.shieldPill.classList.toggle('is-critical', snapshot.coreHealth <= 1 && !snapshot.coreShield);
     }
 
-    const stageKey = `${snapshot.mode}:${snapshot.stageName}:${snapshot.crisisTier}:${snapshot.endlessAbyss}`;
+    const stageKey = `${snapshot.wave}:${snapshot.abyssPower}:${snapshot.mode}:${snapshot.stageName}:${snapshot.crisisTier}:${snapshot.endlessAbyss}`;
     if (stageKey !== this.prevStageKey) {
       this.prevStageKey = stageKey;
       if (snapshot.mode === 'zen') {
         this.stageBadge.textContent = '🫧 禅意无尽 · 自由解压';
       } else {
-        const abyssTag = snapshot.endlessAbyss ? ' · 无尽深渊' : '';
-        this.stageBadge.textContent = `${snapshot.stageName} · 危机${romanTier(snapshot.crisisTier)}${abyssTag}`;
+        const stance = ABYSS_POWERS.find(p => p.id === snapshot.abyssPower);
+        this.stageBadge.textContent = stance
+          ? stance.name + (snapshot.bossTurnsLeft === null ? ' · ' + abyssTrial(snapshot.wave).goal + ' 或清场，否则 −1' : '')
+          : `${snapshot.stageName} · 危机${romanTier(snapshot.crisisTier)}`;
       }
     }
 
-    if (snapshot.bossTurnsLeft !== this.prevBossTurns) {
+    if (snapshot.bossTurnsLeft !== this.prevBossTurns || snapshot.bossTurnsLeft === 0) {
       this.prevBossTurns = snapshot.bossTurnsLeft;
       if (snapshot.bossTurnsLeft === null) {
         this.bossAlert.classList.add('is-hidden');
       } else {
         this.bossAlert.classList.remove('is-hidden');
         const bName = snapshot.bossName ?? '首领';
-        this.bossAlert.textContent = `⚠️ ${bName} 狂暴 ${snapshot.bossTurnsLeft}回合`;
+        const warning = snapshot.bossTurnsLeft > 1
+          ? bName + ' · ' + snapshot.bossTurnsLeft + ' 回合后狂暴'
+          : '本轮狂暴 −' + snapshot.bossAttack;
+        if (this.bossAlert.textContent !== warning) this.bossAlert.textContent = warning;
         this.bossAlert.classList.toggle('is-urgent', snapshot.bossTurnsLeft <= 2);
       }
     }
@@ -2866,10 +2873,14 @@ export class GameHUD {
     }
   }
 
-  private syncEventChoices(): void {
+  private syncEventChoices(snapshot: GameSnapshot): void {
+    const abyss = snapshot.endlessAbyss;
+    this.eventModal.querySelector('.perk-title')!.textContent = abyss ? '深渊战术' : '战后补给';
+    this.eventModal.querySelector('.perk-subtitle')!.textContent = abyss
+      ? '本层每波' + abyssTrial(snapshot.wave).goal + '或清场，否则受 1 伤害。首领战除外' : '生命 ' + snapshot.coreHealth + ' / 3　护盾 ' + snapshot.coreShield + ' / ' + snapshot.maxCoreShield;
     for (let i = 0; i < this.eventSlots.length; i++) {
       const slot = this.eventSlots[i]!;
-      const ev = BOSS_EVENTS[i];
+      const ev = snapshot.eventChoices[i];
       if (!ev) {
         slot.id = null;
         slot.button.classList.add('is-hidden');
@@ -2880,8 +2891,8 @@ export class GameHUD {
       slot.button.classList.add(ev.id === 'abyss_bargain' ? 'is-cursed' : 'is-epic');
       setEmblem(slot.icon, ev.id);
       slot.name.textContent = ev.name;
-      slot.rarity.textContent = ev.id === 'abyss_bargain' ? '高风险交易' : '战后补给';
-      slot.tag.textContent = '立即生效';
+      slot.rarity.classList.add('is-hidden');
+      slot.tag.textContent = abyss ? (snapshot.abyssPower === ev.id ? '续用' : '5 波') : '立即生效';
       slot.desc.textContent = ev.description;
       slot.extra.className = 'perk-synergy-hint is-hidden';
     }
@@ -2913,7 +2924,7 @@ export class GameHUD {
       const synHint = getSynergyHintForPerk(perks, choice.id);
       if (synHint) {
         slot.extra.className = 'perk-synergy-hint';
-        slot.extra.replaceChildren(emblem(synHint.id), ` 装备即觉醒【${synHint.name}】羁绊！`);
+        slot.extra.replaceChildren(emblem(synHint.id), ' ' + synHint.name + ' · ' + synHint.description);
       } else {
         slot.extra.className = 'perk-synergy-hint is-hidden';
       }

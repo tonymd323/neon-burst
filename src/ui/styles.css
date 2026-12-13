@@ -3432,3 +3432,16 @@ button:focus-visible {
 .gear-sticker .emblem, .hero-stage-level .emblem, .rank-meta .emblem, .meta-wallet-pill .emblem { width: 15px; height: 15px; }
 .rank-right { flex-shrink: 0; max-width: 57%; }
 .rank-score { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
+
+.stat-pill.is-shield .stat-value {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  line-height: 1;
+  font-size: 11px;
+  letter-spacing: 0;
+}
+.stat-pill.is-shield .core-health { color: #ffa1bc; }
+.is-shield .emblem { width: 13px; height: 13px; }
+.mastery-line { color: #8debed; font-weight: 700; margin-top: 3px; }
+.synergy-chip:has(.emblem:only-child) { padding-inline: 3px; }

@@ -79,6 +79,22 @@ export function getSeasonTheme(seasonNumber: number): SeasonThemeDef {
   };
 }
 
+// Derived from existing levels so returning players immediately inherit their builds.
+export const HERO_MASTERY: Record<HeroId, [PerkId, PerkId]> = {
+  inkling_ace: ['twin_volley', 'phase_pierce'],
+  octo_punk: ['thunder_crit', 'corrosion'],
+  reef_tech: ['combo_overclock', 'cryo_lock'],
+  gold_captain: ['emp_breaker', 'echo_bounce'],
+  abyss_valkyrie: ['phase_pierce', 'prism_split'],
+  inferno_reaper: ['plasma_burn', 'shatter_shrapnel'],
+};
+export const EQUIP_MASTERY: Record<EquipId, PerkId> = {
+  splat_nozzle: 'prism_split', heavy_roller: 'shatter_shrapnel',
+  dual_squelcher: 'thunder_crit', thunderfury_nozzle: 'overdrive_surge',
+  hellfire_cannon: 'heavy_impact', ink_tank_plus: 'combo_overclock',
+  bubbler_badge: 'emp_breaker', golden_egg_charm: 'echo_bounce', soulstone_relic: 'cryo_lock',
+};
+
 export const HERO_DEFS: Record<HeroId, HeroDef> = {
   inkling_ace: {
     id: 'inkling_ace',
@@ -363,10 +379,10 @@ export interface ParagonBranchDef {
 }
 
 export const PARAGON_BRANCHES: ParagonBranchDef[] = [
-  { id: 'offense', name: '火力', icon: '🔥', perPointDesc: '每点全伤 +1%（上限 25）' },
-  { id: 'precision', name: '暴击', icon: '🎯', perPointDesc: '每点暴击 +0.4%、暴伤 +0.015×' },
-  { id: 'arcane', name: '充能', icon: '⚡', perPointDesc: '每点充能 +1.2%、开局能量 +0.8%' },
-  { id: 'fortune', name: '收益', icon: '🪙', perPointDesc: '每点金币 +2.5%、得分 +0.4%' },
+  { id: 'offense', name: '火力', icon: '🔥', perPointDesc: '每点全伤 +1% · 10 点解锁灼烧' },
+  { id: 'precision', name: '暴击', icon: '🎯', perPointDesc: '每点暴击 +0.4%、暴伤 +0.015× · 10 点解锁雷霆' },
+  { id: 'arcane', name: '充能', icon: '⚡', perPointDesc: '每点充能 +1.2%、开局能量 +0.8% · 10 点解锁冻结' },
+  { id: 'fortune', name: '收益', icon: '🪙', perPointDesc: '每点金币 +2.5%、得分 +0.4% · 10 点解锁返场' },
 ];
 
 export interface JourneyMilestoneDef {
@@ -454,28 +470,28 @@ export const TACTICAL_DRINK_DEFS: Record<TacticalDrinkId, TacticalDrinkDef> = {
     name: '雷暴能量特饮',
     icon: '⚡',
     cost: 60,
-    desc: '下局开局自带 +25% 大招充能（单局消耗）',
+    desc: '开局充能 25%，每次进入首领战自动蓄满超载',
   },
   drink_nano_shield: {
     id: 'drink_nano_shield',
     name: '纳米气泡护盾水',
     icon: '🛡️',
     cost: 80,
-    desc: '下局肉鸽开局临时核心护盾 +1（单局消耗）',
+    desc: '护盾上限 +1，每次击败首领后重置一次免死，保留 1 生命',
   },
   drink_lucky_fizz: {
     id: 'drink_lucky_fizz',
     name: '幸运骰子汽水',
     icon: '🎲',
     cost: 55,
-    desc: '下局开局额外获得 +2 次词条刷新（单局消耗）',
+    desc: '开局刷新 +2，每次击败首领额外获得一个未满级词条',
   },
   drink_overclock_shot: {
     id: 'drink_overclock_shot',
     name: '超频浓缩特调',
     icon: '🧪',
     cost: 90,
-    desc: '下局结算超频经验 +50% 且喷墨币 +30%（单局消耗）',
+    desc: '结算经验 +50%、金币 +30%，每轮首次 20 连击自动发射追击激光',
   },
 };
 
@@ -1170,6 +1186,15 @@ export function computeMetaBonuses(state: MetaState): MetaBonuses {
   startOverdriveCharge += pts.arcane * 0.8;
   coinMult += pts.fortune * 0.025;
   scoreBonusMult += pts.fortune * 0.004;
+
+  if (hLvl >= 3) startingPerks.push(HERO_MASTERY[hero.id][0]);
+  if (hLvl >= 5) startingPerks.push(HERO_MASTERY[hero.id][1]);
+  if (wLvl >= 3) startingPerks.push(EQUIP_MASTERY[weaponDef.id]);
+  if (cLvl >= 3) startingPerks.push(EQUIP_MASTERY[charmDef.id]);
+  if (pts.offense >= 10) startingPerks.push('plasma_burn');
+  if (pts.precision >= 10) startingPerks.push('thunder_crit');
+  if (pts.arcane >= 10) startingPerks.push('cryo_lock');
+  if (pts.fortune >= 10) startingPerks.push('echo_bounce');
 
   // 7. Season Resonance (pure Ink Coin farming bonus — keeps leaderboard score fair!)
   const seasonSt = getSeasonState();

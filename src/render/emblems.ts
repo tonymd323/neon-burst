@@ -121,6 +121,8 @@ const art: Record<ArtId, string> = {
   storm_matrix: dot(20,31,13,sky,ink) + dot(39,24,17,sky,ink) + p('M17 26Q23 20 33 26L48 24L53 36L19 43Z',sky,'none') + at(bolt,32,41,.73),
   phantom_swarm: wings + at(ghost(lilac),32,35,.84) + glint(30,8,7),
   fusion_inferno: flame + at(bomb,30,39,.7),
+  thermal_shock: at(flame,25,28,.85,-14) + at(flake,41,39,.75),
+  arc_corrosion: bottle(mint, bolt) + at(bolt,46,20,.65,17),
   tactical_breacher: target + glint(11,17,8),
   nano_repair: med, core_expand: wings + at(crystal,32,34,.9), abyss_bargain: ghost('#b398f7') + at(heart,43,46,.53),
   machine, capsule, dice, gift, xp, coin, star, spark, heart, crystal, plugin, shield, fire: flame, lightning: bolt, book, bag,

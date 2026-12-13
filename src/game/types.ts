@@ -261,7 +261,9 @@ export type SynergyId =
   | 'storm_matrix'
   | 'phantom_swarm'
   | 'fusion_inferno'
-  | 'tactical_breacher';
+  | 'tactical_breacher'
+  | 'thermal_shock'
+  | 'arc_corrosion';
 
 export interface SynergyDef {
   id: SynergyId;
@@ -275,7 +277,7 @@ export interface SynergyDef {
 
 export type BossEventId = 'nano_repair' | 'core_expand' | 'abyss_bargain';
 
-export type DefeatReason = 'shield_depleted' | 'boss_breach' | 'boss_enrage' | null;
+export type DefeatReason = 'health_depleted' | 'boss_breach' | 'boss_enrage' | null;
 
 export interface StarterCoreDef {
   id: StarterCoreId;
@@ -450,6 +452,11 @@ export interface GameSnapshot {
   scoreMultiplier: number;
   stageChapter: number;
   stageName: string;
+  coreHealth: number;
+  maxCoreHealth: number;
+  runDrinks: TacticalDrinkId[];
+  abyssPower: BossEventId | null;
+  bossAttack: number;
   coreShield: number;
   maxCoreShield: number;
   bossTurnsLeft: number | null;
