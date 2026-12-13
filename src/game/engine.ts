@@ -73,7 +73,7 @@ import {
   rollWeaponRemodels,
   summarizeTopPerks,
 } from './perks';
-import { BoardManager, isSolidTile } from './board';
+import { BoardManager, isSolidTile, pendingBreach } from './board';
 import { migrateLocalSave, progressKeys } from './progress';
 import {
   AFFIX_REFORGE_COST,
@@ -1503,6 +1503,10 @@ export class GameEngine {
 
   getSnapshot(): GameSnapshot {
     const stage = getStageInfo(this.wave);
+    const boss = this.bossTurnsLeft === null ? null : this.board.getBossTile();
+    const charging = this.endlessAbyss && !boss
+      ? this.board.tiles.find(t => t.chargeTurns && t.hp > (t.burnStacks ?? 0) * 2 && !pendingBreach(t))
+      : undefined;
     const activeModeBest =
       this.mode === 'roguelite' ? this.bestRogueliteScore : this.bestZenScore;
 
@@ -1544,6 +1548,9 @@ export class GameEngine {
       runDrinks: Array.from(this.runDrinks),
       abyssPower: this.abyssPower,
       bossAttack: this.enrageDamage,
+      bossChargingLine: !!boss && pendingBreach(boss) > 0,
+      chargeTurns: charging?.chargeTurns ?? 0,
+      chargeDamage: charging?.chargeDamage ?? 0,
       coreShield: this.coreShield,
       maxCoreShield: this.getEffectiveMaxShield(),
       bossTurnsLeft: this.bossTurnsLeft,
@@ -2938,7 +2945,7 @@ export class GameEngine {
     }
   }
 
-  private takeCoreDamage(amount: number, reason: NonNullable<DefeatReason>): boolean {
+  private takeCoreDamage(amount: number, source: string, reason: NonNullable<DefeatReason>): boolean {
     if (amount <= 0) return false;
     const blocked = Math.min(this.coreShield, amount);
     this.coreShield -= blocked;
@@ -2953,11 +2960,10 @@ export class GameEngine {
     if (this.coreHealth === 0 && this.rescueReady) {
       this.coreHealth = 1;
       this.rescueReady = false;
-      text = '纳米急救 · 保留 1 生命';
+      text = (blocked ? '护盾 −' + blocked + ' · ' : '') + '急救保留 1 生命';
     }
-    this.spawnFloatingText(BOARD_WIDTH / 2, LAUNCH_Y - 80, text, lost ? 350 : 185, 1.2);
     this.emit({ type: 'core_damage', amount, shieldLeft: this.coreShield,
-      maxShield: this.getEffectiveMaxShield(), reason: text });
+      maxShield: this.getEffectiveMaxShield(), reason: text, source, blocked, lost });
     if (this.coreHealth > 0) return false;
     this.defeatReason = reason;
     this.triggerGameOver();
@@ -3017,23 +3023,33 @@ export class GameEngine {
     const bossStillAlive = this.board.hasBoss();
 
     // Resolve all incoming damage together. A kill reward cannot cancel a lethal breach.
-    let incoming = outcome.shieldDamage;
+    const sources: string[] = [];
+    const ordinary = outcome.breachedCount - outcome.eliteBreaches - Number(outcome.bossBreached);
+    if (ordinary) sources.push('普通突破 −' + ordinary);
+    if (outcome.eliteBreaches) sources.push('精英突破 −' + outcome.eliteBreaches * 2);
+    if (outcome.bossBreached) sources.push('首领撞击 −4');
+    if (outcome.chargedDamage) sources.push('闪电蓄力 −' + outcome.chargedDamage);
+    let incoming = outcome.shieldDamage + outcome.chargedDamage;
     // Clearing the board always succeeds, even with too few targets for a combo.
     if (this.endlessAbyss && !wasBossTurn && this.board.tiles.some(t => isSolidTile(t.kind) && t.hp > 0)) {
       const trial = abyssTrial(this.wave);
       const failed = trial.id === 'hunt' ? this.turnKills < 3 :
         trial.id === 'combo' ? this.combo < 18 : this.board.tiles.some(t => t.isElite && t.hp > 0);
-      if (failed) incoming++;
+      if (failed) {
+        sources.push('试炼失败 −1');
+        incoming++;
+      }
     }
     let reason: NonNullable<DefeatReason> = outcome.bossBreached ? 'boss_breach' : 'health_depleted';
     if (wasBossTurn && bossStillAlive) {
       this.bossTurnsLeft = Math.max(0, (this.bossTurnsLeft ?? 1) - 1);
       if (this.bossTurnsLeft === 0 && !outcome.bossBreached) {
+        sources.push('首领狂暴 −' + this.enrageDamage);
         incoming += this.enrageDamage++;
         reason = 'boss_enrage';
       }
     }
-    if (this.takeCoreDamage(incoming, reason)) return;
+    if (this.takeCoreDamage(incoming, sources.join(' · '), reason)) return;
     if (wasBossTurn && !bossStillAlive) {
       this.bossTurnsLeft = null;
       this.stolenShieldThisCycle = false;
@@ -3063,7 +3079,8 @@ export class GameEngine {
     });
 
     if (this.board.hasBoss()) {
-      this.bossTurnsLeft = getCrisisTierConfig(this.crisisTier).bossTurns;
+      const baseTurns = getCrisisTierConfig(this.crisisTier).bossTurns;
+      this.bossTurnsLeft = Math.max(3, baseTurns - (this.wave >= 45 ? 2 : this.wave >= 25 ? 1 : 0));
       this.enrageDamage = 2;
       if (this.runDrinks.has('drink_volt_soda')) this.overdriveCharge = 100;
     } else {

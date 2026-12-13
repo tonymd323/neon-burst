@@ -107,7 +107,20 @@ export interface DamageTileOptions {
   discharge?: boolean;
 }
 
+// A fast enemy can always take its second step when that step crosses the line.
+export function breachDamage(tile: Tile): number {
+  return tile.kind === 'boss_core' ? 4 : tile.isElite ? 2 : 1;
+}
+
+export function pendingBreach(tile: Tile): number {
+  if (!isSolidTile(tile.kind) || tile.hp <= (tile.burnStacks ?? 0) * 2) return 0;
+  const steps = tile.fastStep && !tile.cryoFrozen ? 2 : 1;
+  return tile.row + tile.heightCells - 1 + steps >= 10 ? breachDamage(tile) : 0;
+}
+
 export interface RoguelikeAdvanceOutcome {
+  eliteBreaches: number;
+  chargedDamage: number;
   bossBreached: boolean;
   shieldDamage: number;
   breachedCount: number;
@@ -440,6 +453,17 @@ export class BoardManager {
     }
     if (mode === 'roguelite') {
       this.applyLateDualAffixElites(spawned, wave, tierCfg.tier, rng);
+      // Mark an exposed target without displacing devices or consuming layout RNG.
+      if (wave >= 17 && (wave % 5 === 2 || (wave >= 31 && wave % 5 === 4))) {
+        const target = spawned.filter(t => isSolidTile(t.kind) && t.kind !== 'bomb' &&
+          !this.tiles.some(other => other.row > t.row && isSolidTile(other.kind) &&
+            other.col <= t.col && t.col < other.col + other.widthCells))
+          .sort((a, b) => b.row - a.row || b.hp - a.hp)[0];
+        if (target) {
+          target.chargeTurns = wave % 5 === 4 || wave >= 46 ? 1 : 2;
+          target.chargeDamage = wave >= 41 ? 2 : 1;
+        }
+      }
     }
 
     this.lastWaveMeta = plan.meta;
@@ -556,6 +580,7 @@ export class BoardManager {
       for (const tile of this.tiles) {
         if (
           tile.kind !== 'boss_core' &&
+          !pendingBreach(tile) &&
           isSolidTile(tile.kind) &&
           tile.hp > 0 &&
           (tile.shieldHp ?? 0) <= 0
@@ -601,11 +626,16 @@ export class BoardManager {
     let bossBreached = false;
     let shieldDamage = 0;
     let breachedCount = 0;
+    let eliteBreaches = 0;
+    let chargedDamage = 0;
     const survivors: Tile[] = [];
 
     for (const tile of this.tiles) {
       const reachesLine = isSolidTile(tile.kind) && tile.row + tile.heightCells - 1 >= 10;
       if (!reachesLine) {
+        if (tile.chargeTurns && --tile.chargeTurns === 0) {
+          chargedDamage += tile.chargeDamage ?? 1;
+        }
         survivors.push(tile);
         continue;
       }
@@ -614,7 +644,8 @@ export class BoardManager {
         survivors.push(tile);
       } else {
         breachedCount++;
-        shieldDamage += tile.isElite ? 2 : 1;
+        if (tile.isElite) eliteBreaches++;
+        shieldDamage += breachDamage(tile);
         // Escapes aren't kills. Never grant score, recharge or kill-chain rewards.
       }
     }
@@ -629,9 +660,10 @@ export class BoardManager {
           break;
         }
       }
-      return { bossBreached: true, shieldDamage: shieldDamage + 4, breachedCount: breachedCount + 1 };
+      shieldDamage += breachDamage(boss);
+      breachedCount++;
     }
-    return { bossBreached: false, shieldDamage, breachedCount };
+    return { bossBreached, shieldDamage, breachedCount, eliteBreaches, chargedDamage };
   }
 
   triggerZenShield(onEvent?: (ev: GameEvent) => void): number {

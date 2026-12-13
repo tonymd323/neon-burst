@@ -401,6 +401,8 @@ export interface Tile {
   regenRate?: number;
   fastStep?: boolean;
   isElite?: boolean;
+  chargeTurns?: number;
+  chargeDamage?: number;
   corroded?: boolean;
   cryoFrozen?: boolean;
   burnStacks?: number;
@@ -480,7 +482,7 @@ export type GameEvent =
   | { type: 'burn_tick'; x: number; y: number; damage: number }
   | { type: 'boss_phase'; x: number; y: number; name: string }
   | { type: 'synergy_unlock'; id: SynergyId; name: string; icon: string }
-  | { type: 'core_damage'; amount: number; shieldLeft: number; maxShield: number; reason: string }
+  | { type: 'core_damage'; amount: number; shieldLeft: number; maxShield: number; reason: string; source: string; blocked: number; lost: number }
   | { type: 'black_hole_swallow'; x: number; y: number }
   | { type: 'tier_victory'; tier: number; wave: number; unlockedTier: number }
   | { type: 'bomb_explode'; x: number; y: number; radius: number }
@@ -530,6 +532,9 @@ export interface GameSnapshot {
   runDrinks: TacticalDrinkId[];
   abyssPower: BossEventId | null;
   bossAttack: number;
+  bossChargingLine: boolean;
+  chargeTurns: number;
+  chargeDamage: number;
   coreShield: number;
   maxCoreShield: number;
   bossTurnsLeft: number | null;

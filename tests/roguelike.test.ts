@@ -7,7 +7,7 @@ import {
   type GameEvent,
   type Tile,
 } from '../src/game/types';
-import { BoardManager } from '../src/game/board';
+import { BoardManager, pendingBreach } from '../src/game/board';
 import { GameEngine } from '../src/game/engine';
 import {
   PERK_DEFS,
@@ -1374,5 +1374,77 @@ describe('Hammer and pact routes', () => {
     for (let i = 0; i < 3; i++) e.selectPerk('wall_ricochet_trigger');
     runEmptyVolley(e);
     expect(events.filter(ev => ev.type === 'splitter_trigger')).toHaveLength(2);
+  });
+});
+
+describe('Incoming damage and abyss pressure', () => {
+  it('predicts normal, blitz and boss breaches and ignores frozen or dying enemies', () => {
+    const board = new BoardManager();
+    board.tiles = [
+      makeTile({id: 1, col: 0, row: 9, kind: 'square'}),
+      makeTile({id: 2, col: 1, row: 8, kind: 'square', fastStep: true, isElite: true}),
+      makeTile({id: 3, col: 2, row: 8, kind: 'square', fastStep: true, cryoFrozen: true, isElite: true}),
+      makeTile({id: 4, col: 3, row: 9, kind: 'square', burnStacks: 2, hp: 4}),
+      makeTile({id: 5, col: 5, row: 8, kind: 'boss_core', widthCells: 2, heightCells: 2}),
+    ];
+    expect(board.tiles.map(pendingBreach)).toEqual([1, 2, 0, 0, 4]);
+    expect(board.advanceRoguelikeTurn(undefined, true)).toMatchObject({
+      shieldDamage: 7, bossBreached: true, breachedCount: 3, eliteBreaches: 1,
+    });
+  });
+
+  it('resolves simultaneous hits once, with a breakdown matching shield and life lost', () => {
+    const events: GameEvent[] = [];
+    const e = new GameEngine(ev => events.push(ev));
+    e.startGame('roguelite');
+    e.board.tiles = [
+      makeTile({id: 41, col: 0, row: 9, kind: 'square'}),
+      makeTile({id: 42, col: 1, row: 9, kind: 'square', isElite: true}),
+      makeTile({id: 43, col: 6, row: 1, kind: 'square', chargeTurns: 1, chargeDamage: 1}),
+    ];
+    e.updateAim(200, 120);
+    e.launchAim();
+    e.recallBalls();
+    expect(events.filter(ev => ev.type === 'core_damage')).toMatchObject([{
+      amount: 4, blocked: 3, lost: 1, source: '普通突破 −1 · 精英突破 −2 · 闪电蓄力 −1',
+    }]);
+    expect(e.getSnapshot()).toMatchObject({coreHealth: 2, coreShield: 0});
+  });
+
+  it('gives a charged enemy one attack, cancelled by destruction or a breach', () => {
+    const board = new BoardManager();
+    const target = makeTile({id: 1, col: 0, row: 1, kind: 'square', chargeTurns: 2, chargeDamage: 2});
+    board.tiles = [target];
+    expect(board.advanceRoguelikeTurn().chargedDamage).toBe(0);
+    expect(board.advanceRoguelikeTurn().chargedDamage).toBe(2);
+    expect(board.advanceRoguelikeTurn().chargedDamage).toBe(0);
+    board.tiles = [{...target, chargeTurns: 1, row: 9}];
+    expect(board.advanceRoguelikeTurn()).toMatchObject({chargedDamage: 0, shieldDamage: 1});
+    board.tiles = [{...target, chargeTurns: 1}];
+    board.damageTile(board.tiles[0]!, 999);
+    expect(board.advanceRoguelikeTurn().chargedDamage).toBe(0);
+  });
+
+  it('scales the warning window and damage only in the abyss', () => {
+    const board = new BoardManager();
+    for (const [wave, turns, damage] of [[12, 0, 0], [17, 2, 1], [34, 1, 1], [42, 2, 2], [47, 1, 2]] as const) {
+      board.reset(91);
+      board.spawnWave(wave, 'roguelite', 35);
+      const marked = board.tiles.filter(t => t.chargeTurns);
+      expect(marked).toHaveLength(turns ? 1 : 0);
+      if (turns) expect(marked[0]).toMatchObject({chargeTurns: turns, chargeDamage: damage});
+    }
+    board.reset(91);
+    board.spawnWave(47, 'zen', 35);
+    expect(board.tiles.some(t => t.chargeTurns)).toBe(false);
+  });
+
+  it.each([[20, 5], [25, 4], [45, 3], [80, 3]])('warns before wave %i enrage', (wave, turns) => {
+    const e = new GameEngine();
+    e.startGame('roguelite');
+    Object.assign(e, {wave: wave - 1, endlessAbyss: true});
+    e.board.tiles = [];
+    runEmptyVolley(e);
+    expect(e.getSnapshot()).toMatchObject({wave, bossTurnsLeft: turns, bossAttack: 2});
   });
 });

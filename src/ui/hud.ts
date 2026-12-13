@@ -61,6 +61,7 @@ import type {
   GameMode,
   GamePhase,
   GameSnapshot,
+  GameEvent,
   HeroId,
   JourneyMilestoneId,
   MetaRarity,
@@ -409,7 +410,8 @@ export class GameHUD {
   private prevRemodelKey = '';
   private prevShieldKey = '';
   private prevStageKey = '';
-  private prevBossTurns: number | null | undefined = undefined;
+  private readonly damageNote = el('div', 'damage-note');
+  private lastDamageSource = '';
   private prevUnlockedTier = -1;
   private prevVictoryFlag: boolean | null = null;
   private prevDefeatReason: DefeatReason | undefined = undefined;
@@ -1096,7 +1098,9 @@ export class GameHUD {
     metaPanel.append(metaHead, metaTabs, this.metaBonusBar, this.metaBody);
     this.metaModal.append(metaPanel);
 
+    this.damageNote.setAttribute('role', 'status');
     this.root.append(
+      this.damageNote,
       this.topBar,
       this.subBar,
       this.synergyStrip,
@@ -2378,6 +2382,9 @@ export class GameHUD {
     const basics = group('核心、护盾与深渊');
     for (const c of Object.values(STARTER_CORES)) entry(basics, badge(c.id, c.name), [c.description, c.ultimateDesc]);
     entry(basics, badge('shield', '生存与充能'), [
+      '红色向下箭头表示本轮触底。普通怪扣 1，精英扣 2，首领扣 4。首领撞击当轮不会再狂暴。',
+      '第 17 波起，闪电怪会蓄力。黄色数字是剩余轮数，红色闪电是本轮伤害。打碎它就能阻止攻击。',
+      '第 25、45 波起，首领狂暴倒计时各缩短一轮，最少 3 轮。',
       '先扣护盾，再扣生命。破盾回能 50%，击败首领回 1 盾。累计击杀也能修盾，每两波最多 1 次。',
       '肉鸽每轮可以放一次大招。再充满时，能量会留到下一轮。',
       '第 15 波后可进深渊，每 5 波更换战术。主弹超过 120 颗的部分会折算成伤害。',
@@ -2760,6 +2767,26 @@ export class GameHUD {
     }
   }
 
+  showDamage(ev: Extract<GameEvent, {type: 'core_damage'}>): void {
+    this.lastDamageSource = ev.source;
+    const broken = ev.blocked > 0 && ev.shieldLeft === 0;
+    const sources = el('strong');
+    for (const source of ev.source.split(' · ')) sources.append(el('span', undefined, source));
+    this.damageNote.replaceChildren(sources, el('span', undefined, (broken ? '破盾 · ' : '') + ev.reason));
+    this.damageNote.classList.toggle('lost-hp', ev.lost > 0);
+    this.damageNote.getAnimations().forEach(anim => anim.cancel());
+    this.damageNote.animate([
+      { opacity: 0, transform: 'translateY(6px)' },
+      { opacity: 1, transform: 'translateY(0)', offset: 0.08 },
+      { opacity: 1, offset: 0.82 },
+      { opacity: 0, transform: 'translateY(-5px)' },
+    ], 2100);
+    if (broken) this.shieldPill.animate([
+      { boxShadow: '0 0 18px 5px #84faff', transform: 'scale(1.14)' },
+      { boxShadow: 'none', transform: 'scale(1)' },
+    ], 520);
+  }
+
   sync(snapshot: GameSnapshot): void {
     this.lastSnapshot = snapshot;
     this.currentMode = snapshot.mode;
@@ -2777,6 +2804,11 @@ export class GameHUD {
     if (phaseChanged) {
       this.prevPhase = snapshot.phase;
       this.root.dataset.phase = snapshot.phase;
+      if (snapshot.phase === 'GAME_OVER') this.damageNote.getAnimations().forEach(anim => anim.cancel());
+      if (snapshot.phase === 'MENU' || snapshot.phase === 'STARTER_SELECT') {
+        this.lastDamageSource = '';
+        this.damageNote.getAnimations().forEach(anim => anim.cancel());
+      }
 
       const showTop =
         snapshot.phase !== 'MENU' &&
@@ -2877,32 +2909,28 @@ export class GameHUD {
       this.shieldPill.classList.toggle('is-critical', snapshot.coreHealth <= 1 && !snapshot.coreShield);
     }
 
-    const stageKey = `${snapshot.wave}:${snapshot.abyssPower}:${snapshot.mode}:${snapshot.stageName}:${snapshot.crisisTier}:${snapshot.endlessAbyss}`;
+    const stageKey = `${snapshot.wave}:${snapshot.abyssPower}:${!!snapshot.chargeTurns}:${snapshot.mode}:${snapshot.stageName}:${snapshot.crisisTier}:${snapshot.endlessAbyss}`;
     if (stageKey !== this.prevStageKey) {
       this.prevStageKey = stageKey;
       if (snapshot.mode === 'zen') {
         this.stageBadge.textContent = '🫧 禅意无尽 · 自由解压';
       } else {
         const stance = ABYSS_POWERS.find(p => p.id === snapshot.abyssPower);
-        this.stageBadge.textContent = stance
-          ? stance.name + (snapshot.bossTurnsLeft === null ? ' · ' + abyssTrial(snapshot.wave).goal + ' 或清场，否则 −1' : '')
-          : `${snapshot.stageName} · 危机${romanTier(snapshot.crisisTier)}`;
+        const goal = abyssTrial(snapshot.wave).goal + ' 或清场，否则 −1';
+        this.stageBadge.textContent = !stance ? `${snapshot.stageName} · 危机${romanTier(snapshot.crisisTier)}`
+          : snapshot.bossTurnsLeft !== null ? stance.name : snapshot.chargeTurns ? goal : stance.name + ' · ' + goal;
       }
     }
 
-    if (snapshot.bossTurnsLeft !== this.prevBossTurns || snapshot.bossTurnsLeft === 0) {
-      this.prevBossTurns = snapshot.bossTurnsLeft;
-      if (snapshot.bossTurnsLeft === null) {
-        this.bossAlert.classList.add('is-hidden');
-      } else {
-        this.bossAlert.classList.remove('is-hidden');
-        const bName = snapshot.bossName ?? '首领';
-        const warning = snapshot.bossTurnsLeft > 1
-          ? bName + ' · ' + snapshot.bossTurnsLeft + ' 回合后狂暴'
-          : '本轮狂暴 −' + snapshot.bossAttack;
-        if (this.bossAlert.textContent !== warning) this.bossAlert.textContent = warning;
-        this.bossAlert.classList.toggle('is-urgent', snapshot.bossTurnsLeft <= 2);
-      }
+    const turns = snapshot.bossTurnsLeft;
+    const warning = snapshot.chargeTurns
+      ? (snapshot.chargeTurns === 1 ? '本轮击碎⚡免' : snapshot.chargeTurns + '轮内击碎⚡免') + snapshot.chargeDamage + '伤'
+      : turns === null || snapshot.bossHpRatio === null ? '' : snapshot.bossChargingLine
+      ? '本轮撞击 −4' : (turns > 1 ? turns + ' 轮后' : '本轮') + '狂暴 −' + snapshot.bossAttack;
+    if (this.bossAlert.textContent !== warning) {
+      this.bossAlert.textContent = warning;
+      this.bossAlert.classList.toggle('is-hidden', !warning);
+      this.bossAlert.classList.toggle('is-urgent', snapshot.chargeTurns === 1 || snapshot.bossChargingLine || (turns !== null && turns <= 1));
     }
 
     if (snapshot.wave !== this.prevWave) {
@@ -2967,7 +2995,7 @@ export class GameHUD {
         ? (isManualSettle
             ? `🎉 已征服危机 ${romanTier(snapshot.crisisTier)} 第15波 · 主动收官上传战绩`
             : `🎉 征服危机 ${romanTier(snapshot.crisisTier)} 第15波`)
-        : defeatReasonText(snapshot.defeatReason);
+        : (!isManualSettle && this.lastDamageSource) || defeatReasonText(snapshot.defeatReason);
     }
 
     if (snapshot.dangerWarning !== this.prevDanger) {

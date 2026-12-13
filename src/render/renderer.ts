@@ -1,3 +1,4 @@
+import { pendingBreach } from '../game/board';
 import { drawLauncherArt, shotHue } from './launcher';
 import { emblem } from './emblems';
 import {
@@ -554,11 +555,15 @@ export class NeonRenderer {
         break;
       }
       case 'core_damage': {
-        this.flashHue = 0;
-        this.flashAlpha = 0.56;
-        this.addShake(9);
-        this.spawnRing(BOARD_WIDTH * 0.5, LAUNCH_Y - 14, 14, 165, 0.44, 0, true);
-        this.spawnRadialSparks(BOARD_WIDTH * 0.5, LAUNCH_Y - 12, 24, 0, 100, 310, 3.0, 6.0, 0.24, 0.5, true);
+        const hue = ev.lost ? 350 : 194;
+        const broken = ev.blocked > 0 && ev.shieldLeft === 0;
+        this.flashHue = hue;
+        this.flashAlpha = ev.lost ? 0.46 : 0.23;
+        this.addShake(ev.lost ? 8 : 4);
+        const x = BOARD_WIDTH * 0.5;
+        if (broken) this.spawnCrystalShards(x, LAUNCH_Y - 26, 24, 193, 1.65);
+        this.spawnRing(x, LAUNCH_Y - 14, 14, 165, 0.44, hue, true);
+        this.spawnRadialSparks(x, LAUNCH_Y - 12, 24, hue, 100, 310, 3.0, 6.0, 0.24, 0.5, true);
         break;
       }
       case 'black_hole_swallow': {
@@ -1099,6 +1104,30 @@ export class NeonRenderer {
       ctx.translate(cx, cy);
       if (kick) ctx.scale(1 + kick, 1 - kick * 0.68);
       drawTileArtwork(ctx, tile, w, h, this.time, snapshot.bossTurnsLeft, this.atlas);
+      ctx.restore();
+    }
+    if (snapshot.mode !== 'roguelite') return;
+    for (const t of tiles) {
+      const breach = pendingBreach(t);
+      if (!breach && (!t.chargeTurns || t.hp <= (t.burnStacks ?? 0) * 2)) continue;
+      const due = breach || t.chargeTurns === 1;
+      const label = breach ? '↓−' + breach : due ? '⚡−' + t.chargeDamage : '⚡' + t.chargeTurns + '轮';
+      const x = GRID_OFFSET_X + (t.col + t.widthCells / 2) * CELL_SIZE;
+      const y = GRID_OFFSET_Y + t.row * CELL_SIZE + 9;
+      ctx.save();
+      ctx.translate(x, y);
+      ctx.fillStyle = due ? '#c81a48' : '#ffcf50';
+      ctx.strokeStyle = '#1b1029';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.roundRect(-19, -9, 38, 18, 7);
+      ctx.fill();
+      ctx.stroke();
+      ctx.fillStyle = due ? '#fff' : '#261536';
+      ctx.font = '900 13px system-ui';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(label, 0, 0, 34);
       ctx.restore();
     }
   }

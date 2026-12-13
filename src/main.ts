@@ -103,6 +103,7 @@ async function uploadRunToCloud(snapshot: GameSnapshot): Promise<void> {
 
 const engine = new GameEngine((ev: GameEvent) => {
   renderer?.handleEvent(ev);
+  if (ev.type === 'core_damage') hudRef?.showDamage(ev);
   synth?.handleEvent(ev);
   if (ev.type === 'game_over') {
     void progress.flush();

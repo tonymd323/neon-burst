@@ -3553,3 +3553,29 @@ button:focus-visible {
   .perk-card .perk-name { font-size: 13px; }
   .perk-card.is-recommended .perk-rarity-tag { font-size: 10px; padding-inline: 4px; }
 }
+
+.damage-note {
+  position: absolute;
+  top: max(8px, env(safe-area-inset-top));
+  inset-inline: 0;
+  margin: auto;
+  z-index: 12;
+  width: fit-content;
+  max-width: 94%;
+  display: grid;
+  text-align: center;
+  pointer-events: none;
+  opacity: 0;
+  background: #10172df7;
+  border: 2px solid currentColor;
+  border-radius: 13px;
+  padding: 5px 14px;
+  box-shadow: 0 3px 0 #080919;
+  color: #72edff;
+  font-size: 13px;
+  font-weight: 800;
+}
+.damage-note strong { color: white; display: flex; flex-wrap: wrap; justify-content: center; column-gap: 12px; }
+.damage-note strong span { white-space: nowrap; }
+.damage-note.lost-hp { color: #ff879e; }
+.boss-alert { white-space: nowrap; }
