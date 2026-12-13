@@ -10,11 +10,15 @@ import { tileRect } from '../src/game/physics';
 import { BoardManager, isSolidTile } from '../src/game/board';
 import { GameEngine } from '../src/game/engine';
 import {
+  BOSS_EVENTS,
   PERK_DEFS,
+  SYNERGY_DEFS,
+  WEAPON_REMODEL_DEFS,
   computePerkStats,
   createEmptyPerks,
   rollPerkChoices,
 } from '../src/game/perks';
+import { emblemSource } from '../src/render/emblems';
 
 interface PoolItem {
   id: number;
@@ -79,8 +83,22 @@ describe('ObjectPool', () => {
 });
 
 describe('perks', () => {
-  it('defines all 16 perks and rolls choices without exceeding maxStacks', () => {
-    expect(Object.keys(PERK_DEFS)).toHaveLength(16);
+  it('defines all 22 perks, 8 synergies, 8 weapon remodels, 5 boss events with valid vector emblems', () => {
+    expect(Object.keys(PERK_DEFS)).toHaveLength(22);
+    expect(Object.keys(SYNERGY_DEFS)).toHaveLength(8);
+    expect(Object.keys(WEAPON_REMODEL_DEFS)).toHaveLength(8);
+    expect(BOSS_EVENTS).toHaveLength(5);
+
+    for (const id of [
+      ...Object.keys(PERK_DEFS),
+      ...Object.keys(SYNERGY_DEFS),
+      ...Object.keys(WEAPON_REMODEL_DEFS),
+      ...BOSS_EVENTS.map((e) => e.id),
+    ]) {
+      const src = emblemSource(id as Parameters<typeof emblemSource>[0]);
+      expect(src.startsWith('data:image/svg+xml')).toBe(true);
+    }
+
     const perks = createEmptyPerks();
     perks.twin_volley = PERK_DEFS.twin_volley.maxStacks;
     perks.thunder_crit = 1;

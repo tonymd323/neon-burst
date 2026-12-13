@@ -70,6 +70,17 @@ function makeTile(overrides: Partial<Tile> & Pick<Tile, 'id' | 'kind' | 'col' | 
   };
 }
 
+function resolveIntermissionChoices(engine: GameEngine): void {
+  const cur = engine.getSnapshot();
+  if (cur.phase === 'PERK_SELECT') {
+    engine.selectPerk(cur.perkChoices[0]!.id);
+  } else if (cur.phase === 'REMODEL_SELECT') {
+    engine.selectWeaponRemodel(cur.remodelChoices[0]!.id);
+  } else if (cur.phase === 'EVENT_SELECT') {
+    engine.selectBossEvent('core_expand');
+  }
+}
+
 function runEmptyVolley(engine: GameEngine): void {
   const snap = engine.getSnapshot();
   engine.updateAim(snap.launchX, LAUNCH_Y - 240);
@@ -255,9 +266,7 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
     for (let w = 1; w <= 4; w++) {
       engine.board.tiles.length = 0;
       runEmptyVolley(engine);
-      if (engine.getSnapshot().phase === 'PERK_SELECT') {
-        engine.selectPerk(engine.getSnapshot().perkChoices[0]!.id);
-      }
+      resolveIntermissionChoices(engine);
     }
 
     expect(engine.getSnapshot().wave).toBe(5);
@@ -293,29 +302,24 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
     let snap = engine.getSnapshot();
     expect(snap.phase).toBe('AIMING');
     expect(snap.starterCore).toBe('phantom_core');
-    expect(snap.totalBalls).toBe(10);
+    expect(snap.totalBalls).toBe(9);
     expect(snap.perks.phase_pierce).toBe(1);
-    expect(snap.perks.twin_volley).toBe(1);
+    expect(snap.perks.twin_volley).toBe(0);
 
-    // Glass cannon cuts shield cap by 1 and boosts damage 1.65x; chaotic_split multiplies ball count 1.35x
+    // Glass cannon cuts shield cap by 1 and boosts damage 1.48x; chaotic_split multiplies ball count 1.25x
     const perks = createEmptyPerks();
     perks.glass_cannon = 1;
     perks.chaotic_split = 1;
     const stats = computePerkStats(perks);
-    expect(stats.damageMultiplier).toBe(1.65);
+    expect(stats.damageMultiplier).toBe(1.48);
     expect(stats.shieldCapPenalty).toBe(1);
-    expect(stats.ballCountMultiplier).toBe(1.35);
+    expect(stats.ballCountMultiplier).toBe(1.25);
 
     // Advance rapidly through wave 14 -> wave 15 Boss, then defeat Boss 15
     for (let w = 1; w <= 14; w++) {
       engine.board.tiles.length = 0;
       runEmptyVolley(engine);
-      const cur = engine.getSnapshot();
-      if (cur.phase === 'PERK_SELECT') {
-        engine.selectPerk(cur.perkChoices[0]!.id);
-      } else if (cur.phase === 'EVENT_SELECT') {
-        engine.selectBossEvent('core_expand');
-      }
+      resolveIntermissionChoices(engine);
     }
 
     expect(engine.getSnapshot().wave).toBe(15);
@@ -346,7 +350,7 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
   it('awakens Build Synergies, previews synergy hints, and supports perk rerolls', () => {
     const perks = createEmptyPerks();
     perks.thunder_crit = 1;
-    perks.overdrive_surge = 1;
+    perks.overdrive_surge = 2;
     expect(computeActiveSynergies(perks)).toEqual([]);
 
     const hint = getSynergyHintForPerk(perks, 'thunder_crit');
@@ -414,7 +418,7 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
       }
     }
     let guard = 0;
-    while (!thunderEngine.getSnapshot().overdriveReady && guard < 12) {
+    while (!thunderEngine.getSnapshot().overdriveReady && guard < 20) {
       guard++;
       const s = thunderEngine.getSnapshot();
       thunderEngine.updateAim(s.launchX + 20, LAUNCH_Y - 140);
@@ -424,9 +428,7 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
         thunderEngine.update(0.016);
         st++;
       }
-      if (thunderEngine.getSnapshot().phase === 'PERK_SELECT') {
-        thunderEngine.selectPerk(thunderEngine.getSnapshot().perkChoices[0]!.id);
-      }
+      resolveIntermissionChoices(thunderEngine);
     }
     expect(thunderEngine.getSnapshot().overdriveReady).toBe(true);
     thunderEvents.length = 0;
@@ -444,7 +446,7 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
       }
     }
     guard = 0;
-    while (!fusionEngine.getSnapshot().overdriveReady && guard < 12) {
+    while (!fusionEngine.getSnapshot().overdriveReady && guard < 20) {
       guard++;
       const s = fusionEngine.getSnapshot();
       fusionEngine.updateAim(s.launchX - 20, LAUNCH_Y - 140);
@@ -454,9 +456,7 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
         fusionEngine.update(0.016);
         st++;
       }
-      if (fusionEngine.getSnapshot().phase === 'PERK_SELECT') {
-        fusionEngine.selectPerk(fusionEngine.getSnapshot().perkChoices[0]!.id);
-      }
+      resolveIntermissionChoices(fusionEngine);
     }
     expect(fusionEngine.getSnapshot().overdriveReady).toBe(true);
     // Leave 1 controlled bomb to verify detonation + 2 newly air-dropped bombs
@@ -635,12 +635,7 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
     for (let w = 1; w <= 15; w++) {
       engine.board.tiles.length = 0;
       runEmptyVolley(engine);
-      const cur = engine.getSnapshot();
-      if (cur.phase === 'PERK_SELECT') {
-        engine.selectPerk(cur.perkChoices[0]!.id);
-      } else if (cur.phase === 'EVENT_SELECT') {
-        engine.selectBossEvent('core_expand');
-      }
+      resolveIntermissionChoices(engine);
     }
     expect(engine.getSnapshot().phase).toBe('VICTORY_PROMPT');
     const coinsBeforeVictory = engine.getMetaState().inkCoins;
@@ -685,12 +680,7 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
       for (let w = 1; w <= 15; w++) {
         engine.board.tiles.length = 0;
         runEmptyVolley(engine);
-        const cur = engine.getSnapshot();
-        if (cur.phase === 'PERK_SELECT') {
-          engine.selectPerk(cur.perkChoices[0]!.id);
-        } else if (cur.phase === 'EVENT_SELECT') {
-          engine.selectBossEvent('core_expand');
-        }
+        resolveIntermissionChoices(engine);
       }
       engine.settleVictory();
     }
@@ -930,9 +920,12 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
     const snap = engine.getSnapshot();
     expect(snap.heroId).toBe('abyss_valkyrie');
     expect(snap.heroInkHue).toBe(HERO_DEFS.abyss_valkyrie.inkHue);
-    // Starting legendary perks granted automatically on Turn 1!
-    expect(snap.perks.thunder_crit).toBe(1);
-    expect(snap.perks.corrosion).toBe(1);
+    // Meta mastery & seasonal weapons grant draft affinity instead of free Wave-1 stacks
+    expect(snap.perks.thunder_crit).toBe(0);
+    expect(snap.perks.corrosion).toBe(0);
+    expect(computeMetaBonuses(engine.getMetaState()).affinityPerks).toEqual(
+      expect.arrayContaining(['thunder_crit', 'corrosion']),
+    );
 
     // 2. Mystic Affix Reforge deducts 35 coins and never rolls identical affix back-to-back
     const coinsBeforeReforge = engine.getMetaState().inkCoins;
@@ -1057,16 +1050,18 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
 });
 
 describe('Climb decisions', () => {
-  it('reserves one slot for a reaction and stops offering capped perks', () => {
+  it('drafts diverse perk choices without forcing reactions and stops offering capped perks', () => {
     const perks = createEmptyPerks();
     perks.cryo_lock = 1;
-    expect(rollPerkChoices(perks, 3, () => 0)[0]!.id).toBe('plasma_burn');
+    const rolled = rollPerkChoices(perks, 3, () => 0);
+    expect(rolled).toHaveLength(3);
+    expect(new Set(rolled.map((c) => c.id)).size).toBe(3);
     for (const def of Object.values(PERK_DEFS)) perks[def.id] = def.maxStacks;
     expect(rollPerkChoices(perks)).toEqual([]);
-    expect(computeActiveSynergies(perks)).toHaveLength(6);
+    expect(computeActiveSynergies(perks)).toHaveLength(8);
   });
 
-  it('maps existing upgrades to starting skills without leaking into Zen', () => {
+  it('converts meta mastery into draft affinities with 0 free Wave-1 synergies without leaking into Zen', () => {
     const engine = new GameEngine();
     const m = createDefaultMetaState();
     m.heroLevels.inkling_ace = 5;
@@ -1076,7 +1071,10 @@ describe('Climb decisions', () => {
     engine.restoreProgress(m);
     engine.startGame('roguelite', { promptStarter: true });
     engine.selectStarterCore('thunder_core');
-    expect(engine.getSnapshot().activeSynergies).toEqual(expect.arrayContaining(['thermal_shock', 'phantom_swarm']));
+    expect(engine.getSnapshot().activeSynergies).toEqual([]);
+    expect(computeMetaBonuses(engine.getMetaState()).affinityPerks).toEqual(
+      expect.arrayContaining(['twin_volley', 'phase_pierce', 'prism_split', 'plasma_burn', 'frost_nova']),
+    );
     engine.startGame('zen');
     expect(engine.getSnapshot().perks).toEqual(createEmptyPerks());
   });
@@ -1109,8 +1107,7 @@ describe('Climb decisions', () => {
     for (let i = 0; i < 4; i++) {
       engine.board.tiles = [];
       runEmptyVolley(engine);
-      const snap = engine.getSnapshot();
-      if (snap.phase === 'PERK_SELECT') engine.selectPerk(snap.perkChoices[0]!.id);
+      resolveIntermissionChoices(engine);
     }
     expect(engine.getSnapshot().overdriveCharge).toBe(100);
     engine.board.tiles = [];
@@ -1119,12 +1116,15 @@ describe('Climb decisions', () => {
     expect(engine.getMetaState().drinkInventory.drink_volt_soda).toBe(1);
   });
 
-  it('triggers a single ice explosion per target and turn, even during a dense volley', () => {
+  it('triggers a single ice explosion per target and turn when Thermal Shock Duo awakens', () => {
     const events: GameEvent[] = [];
     const engine = new GameEngine(ev => events.push(ev));
     engine.startGame('roguelite');
     engine.selectPerk('cryo_lock');
     engine.selectPerk('plasma_burn');
+    engine.selectPerk('plasma_burn');
+    engine.selectPerk('plasma_burn');
+    expect(engine.getSnapshot().activeSynergies).toContain('thermal_shock');
     engine.board.tiles = [makeTile({ id: 88, kind: 'boss_core', widthCells: 2, heightCells: 2,
       hp: 10000, maxHp: 10000, col: 3, row: 5 })];
     runEmptyVolley(engine);
@@ -1132,11 +1132,188 @@ describe('Climb decisions', () => {
     expect(engine.board.getBossTile()!.hp).toBeLessThan(9500);
   });
 
-  it('rotates abyss objectives, and stage growth stays finite beyond the old exponential wall', () => {
+  it('rotates abyss objectives, and stage growth escalates challenge without overflowing finite bounds', () => {
     expect([16, 21, 26, 31].map(w => abyssTrial(w).id)).toEqual(['hunt','combo','elite','hunt']);
-    expect(getStageInfo(16).mult).toBe(3.45);
+    expect(getStageInfo(16).mult).toBe(3.85);
+    expect(getStageInfo(35).mult).toBeGreaterThan(14);
     expect(getStageInfo(100).mult).toBeGreaterThan(getStageInfo(30).mult);
-    expect(getStageInfo(100).mult).toBeLessThan(8);
+    expect(getStageInfo(100).mult).toBeLessThan(120);
     expect(Number.isFinite(getStageInfo(10000).mult)).toBe(true);
+  });
+});
+
+describe('Multi-Dimensional Roguelike Systems & Manual Run Settlement', () => {
+  it('supports manual settlement from active phases, guards Wave-1 0-score farming, and preserves Wave-15 victory', () => {
+    const events: GameEvent[] = [];
+    const engine = new GameEngine((ev) => events.push(ev));
+
+    // 1. Wave-1 0-score immediate settle -> awards 0 coins & 0 XP (anti-exploit)
+    engine.startGame('roguelite');
+    const coinsInitial = engine.getMetaState().inkCoins;
+    expect(engine.settleCurrentRun()).toBe(true);
+    let snap = engine.getSnapshot();
+    expect(snap.phase).toBe('GAME_OVER');
+    expect(snap.defeatReason).toBe('manual_settle');
+    expect(snap.lastRunCoinsEarned).toBe(0);
+    expect(snap.lastRunParagonXp).toBe(0);
+    expect(engine.getMetaState().inkCoins).toBe(coinsInitial);
+
+    // Settling while already GAME_OVER or MENU returns false cleanly
+    expect(engine.settleCurrentRun()).toBe(false);
+
+    // 2. Manual settle mid-run while FIRING -> stops balls, awards coins/XP, emits game_over, valid for leaderboard
+    engine.startGame('roguelite', { promptStarter: true });
+    engine.selectStarterCore('thunder_core');
+    engine.board.tiles = [makeTile({ id: 901, kind: 'square', col: 3, row: 4, hp: 100, maxHp: 100 })];
+    for (let w = 1; w <= 4; w++) {
+      engine.board.tiles = [];
+      runEmptyVolley(engine);
+      resolveIntermissionChoices(engine);
+    }
+    // Deal real damage & score on Wave 5 then manually settle mid-flight
+    engine.updateAim(200, 140);
+    expect(engine.launchAim()).toBe(true);
+    for (let f = 0; f < 10; f++) engine.update(0.016);
+    engine.update(3.5); // Ensure minimum duration passes
+    events.length = 0;
+    const coinsBeforeMidSettle = engine.getMetaState().inkCoins;
+    expect(engine.settleCurrentRun()).toBe(true);
+    snap = engine.getSnapshot();
+    expect(snap.phase).toBe('GAME_OVER');
+    expect(snap.defeatReason).toBe('manual_settle');
+    expect(snap.ballsInFlight).toBe(0);
+    expect(snap.victoryAchieved).toBe(false);
+    expect(snap.lastRunCoinsEarned).toBeGreaterThan(0);
+    expect(engine.getMetaState().inkCoins).toBe(coinsBeforeMidSettle + snap.lastRunCoinsEarned);
+    expect(events.some((e) => e.type === 'game_over')).toBe(true);
+    expect(
+      validateScorePayload({
+        mode: snap.mode,
+        score: snap.score,
+        wave: snap.wave,
+        crisisTier: snap.crisisTier,
+        starterCore: snap.starterCore ?? '',
+        topPerks: snap.topPerksSummary,
+        maxCombo: snap.maxCombo,
+        victory: snap.victoryAchieved,
+        durationSec: Math.max(1, snap.runDurationSec),
+      }).ok,
+    ).toBe(true);
+
+    // 3. Manual settle during Endless Abyss (Wave 16+) preserves victoryAchieved: true
+    engine.startGame('roguelite');
+    for (let w = 1; w <= 15; w++) {
+      engine.board.tiles.length = 0;
+      runEmptyVolley(engine);
+      resolveIntermissionChoices(engine);
+    }
+    engine.continueEndlessAbyss();
+    engine.selectBossEvent('core_expand');
+    expect(engine.getSnapshot().wave).toBe(16);
+    expect(engine.settleCurrentRun()).toBe(true);
+    expect(engine.getSnapshot()).toMatchObject({
+      phase: 'GAME_OVER',
+      defeatReason: 'manual_settle',
+      victoryAchieved: true,
+    });
+  });
+
+  it('auto-slots Magicraft 3-slot Circuit, supports hot-swapping, and casts downstream payload spells', () => {
+    const events: GameEvent[] = [];
+    const engine = new GameEngine((ev) => events.push(ev));
+    engine.startGame('roguelite');
+    engine.selectPerk('wall_ricochet_trigger');
+    engine.selectPerk('plasma_burn');
+    engine.selectPerk('frost_nova');
+    engine.selectPerk('echo_bounce');
+
+    let snap = engine.getSnapshot();
+    // Auto-slotted first Modifier, Trigger, Payload
+    expect(snap.circuitSlots).toEqual(['echo_bounce', 'wall_ricochet_trigger', 'plasma_burn']);
+    // Hot-swap Payload slot to frost_nova; rejecting wrong role in Slot 2
+    expect(engine.setCircuitSlot(2, 'echo_bounce')).toBe(false);
+    expect(engine.setCircuitSlot(2, 'frost_nova')).toBe(true);
+    expect(engine.getSnapshot().circuitSlots[2]).toBe('frost_nova');
+
+    // Bank off left wall to arm wall_ricochet_trigger and verify frost_nova payload freezes blitz target (1 row instead of 2)
+    const target = makeTile({
+      id: 950,
+      kind: 'square',
+      col: 1,
+      row: 4,
+      hp: 400,
+      maxHp: 400,
+      fastStep: true,
+      isElite: true,
+    });
+    engine.board.tiles = [target];
+    engine.updateAim(6, 375);
+    expect(engine.launchAim()).toBe(true);
+    for (let s = 0; s < 500 && engine.getSnapshot().phase === 'FIRING'; s++) {
+      engine.update(0.016);
+    }
+    expect(target.row).toBe(5);
+  });
+
+  it('offers Daedalus Weapon Remodels at Wave 3 & Wave 9 and applies weapon/remodel trade-offs', () => {
+    const engine = new GameEngine();
+    engine.startGame('roguelite');
+    for (let w = 1; w <= 2; w++) {
+      engine.board.tiles.length = 0;
+      runEmptyVolley(engine);
+      resolveIntermissionChoices(engine);
+    }
+    engine.board.tiles.length = 0;
+    runEmptyVolley(engine);
+    const wave3Snap = engine.getSnapshot();
+    expect(wave3Snap.phase).toBe('REMODEL_SELECT');
+    expect(wave3Snap.remodelChoices).toHaveLength(3);
+    expect(new Set(wave3Snap.remodelChoices.map((c) => c.id)).size).toBe(3);
+
+    expect(engine.selectWeaponRemodel('remodel_heavy_slug')).toBe(true);
+    expect(engine.getSnapshot().weaponRemodels).toEqual(['remodel_heavy_slug']);
+
+    // Advance through Wave 9 for the second remodel
+    for (let w = 4; w <= 8; w++) {
+      engine.board.tiles.length = 0;
+      runEmptyVolley(engine);
+      resolveIntermissionChoices(engine);
+    }
+    engine.board.tiles.length = 0;
+    runEmptyVolley(engine);
+    const wave9Snap = engine.getSnapshot();
+    expect(wave9Snap.phase).toBe('REMODEL_SELECT');
+    expect(wave9Snap.remodelChoices.some((c) => c.id === 'remodel_heavy_slug')).toBe(false);
+    expect(engine.selectWeaponRemodel(wave9Snap.remodelChoices[0]!.id)).toBe(true);
+    expect(engine.getSnapshot().weaponRemodels).toHaveLength(2);
+  });
+
+  it('caps per-turn shield sustain and reinforces Boss Phase-2 emergency shield on late waves', () => {
+    const engine = new GameEngine();
+    engine.startGame('roguelite');
+    // Chip 1 shield
+    engine.board.tiles = [makeTile({ id: 970, kind: 'square', col: 0, row: 9 })];
+    runEmptyVolley(engine);
+    expect(engine.getSnapshot().coreShield).toBe(2);
+
+    // Killing 4 bricks in a single turn NO LONGER grants an instant free shield
+    engine.board.tiles = [0, 1, 2, 3].map((col) =>
+      makeTile({ id: 980 + col, kind: 'square', col, row: 4, hp: 1, maxHp: 1 }),
+    );
+    engine.updateAim(GRID_OFFSET_X + 1.5 * CELL_SIZE, GRID_OFFSET_Y + 4.5 * CELL_SIZE);
+    engine.launchAim();
+    for (let s = 0; s < 500 && engine.getSnapshot().phase === 'FIRING'; s++) {
+      engine.update(0.016);
+    }
+    expect(engine.getSnapshot().coreShield).toBe(2);
+
+    // Wave 15 Boss Phase-2 adds +2 emergency shield
+    const board = new BoardManager();
+    board.spawnWave(15, 'roguelite', 20, { crisisTier: 1 });
+    const boss = board.getBossTile()!;
+    boss.shieldHp = 0;
+    board.damageTile(boss, Math.ceil(boss.maxHp * 0.55));
+    expect(boss.bossPhaseTriggered).toBe(true);
+    expect(boss.shieldHp).toBeGreaterThanOrEqual(2);
   });
 });

@@ -1,10 +1,10 @@
 import type {
   BallSkinId, BossEventId, CubePowerId, EquipAffixId, ParagonBranchId, PerkId,
-  StarterCoreId, SynergyId, TacticalDrinkId,
+  StarterCoreId, SynergyId, TacticalDrinkId, WeaponRemodelId,
 } from '../game/types';
 
 type ArtId = PerkId | StarterCoreId | BossEventId | SynergyId | EquipAffixId | CubePowerId
-  | ParagonBranchId | TacticalDrinkId | BallSkinId | 'capsule' | 'machine' | 'dice' | 'xp'
+  | ParagonBranchId | TacticalDrinkId | BallSkinId | WeaponRemodelId | 'capsule' | 'machine' | 'dice' | 'xp'
   | 'jackpot' | 'gift' | 'bag' | 'crystal' | 'coin' | 'plugin' | 'star' | 'spark' | 'heart'
   | 'lightning' | 'fire' | 'shield' | 'soda' | 'skin' | 'sound' | 'mute' | 'book' | 'trophy';
 
@@ -114,6 +114,16 @@ const art: Record<ArtId, string> = {
   cryo_lock: flake, prism_split: crystal,
   combo_overclock: at(orb(lilac,blue),32,32,.87) + p('M15 31C-8 46 10 60 40 39C65 25 61 8 48 18','none',ink,7)
     + p('M15 31C-8 46 10 60 40 39C65 25 61 8 48 18','none',peach,3.7) + glint(48,14,9) + face(30,27,.83),
+  gravity_well_shot: at(orb(lilac,'#6c5bb3'),32,32,.88) + p('M10 34Q32 14 54 34','none',ink,6)
+    + p('M10 34Q32 14 54 34','none',sky,3) + p('M14 44Q32 54 50 44','none',mint,2.6) + glint(49,15,8) + face(32,31,.9),
+  hover_nova: dot(32,32,23,'none',ink,6) + dot(32,32,23,'none',peach,3) + at(flame,32,32,.72) + glint(15,15,7,sun),
+  wall_ricochet_trigger: p('M10 49L28 16L53 38','none',ink,7.5) + p('M10 49L28 16L53 38','none',sky,3.6)
+    + at(bolt,28,17,.65) + at(star,49,38,.55) + glint(13,18,7),
+  execute_relay: p('M14 14L49 49M49 14L14 49','none',ink,6.5) + p('M14 14L49 49M49 14L14 49','none',mint,3)
+    + at(bottle('#a9eb87', star),32,32,.65) + glint(50,15,7),
+  frost_nova: dot(32,32,24,'none',sky,3) + at(flake,32,32,.86) + glint(14,15,8) + glint(50,48,7),
+  void_implosion: orb('#583d82','#2b1a4a') + p('M14 32Q32 18 50 32Q32 46 14 32Z',lilac,ink,2.4)
+    + dot(32,32,6,sun,ink,2) + glint(14,14,8,lilac) + glint(50,48,7,sky),
   glass_cannon: p('M14 47Q12 58 27 58H43L47 49L38 39Z',lilac) + group(p('M8 20H43L53 15V45L43 40H8Z',blush)
     + p('M46 14H56V46H46Z',sun) + p('M26 20L21 30L30 29L24 40'), 'rotate(-23 32 32)') + dot(25,48,10,peach,ink) + dot(25,48,4,milk),
   blood_overdrive: heart + at(bolt,32,28,.73),
@@ -124,7 +134,23 @@ const art: Record<ArtId, string> = {
   thermal_shock: at(flame,25,28,.85,-14) + at(flake,41,39,.75),
   arc_corrosion: bottle(mint, bolt) + at(bolt,46,20,.65,17),
   tactical_breacher: target + glint(11,17,8),
+  blizzard_prism: at(flake,24,35,.8) + at(crystal,42,26,.78,12) + glint(14,13,7),
+  void_plague: orb('#67489e','#3a2463') + at(bottle('#a9eb87',star),41,38,.74,10) + glint(15,15,9,sun),
   nano_repair: med, core_expand: wings + at(crystal,32,34,.9), abyss_bargain: ghost('#b398f7') + at(heart,43,46,.53),
+  circuit_overclock: plugin + at(bolt,32,32,.72) + glint(50,15,7),
+  forge_anvil: hammer + at(star,46,18,.68) + glint(15,48,7),
+  remodel_scatter_fan: at(orb(sky,blue),22,22,.56) + at(orb(mint,sky),44,24,.56) + at(orb(blush,rose),32,44,.6)
+    + p('M32 54L20 26M32 54L44 26M32 54L32 42','none',sun,2.6),
+  remodel_heavy_slug: at(bomb,32,32,.92) + p('M13 32Q32 12 51 32','none',sun,3) + glint(49,15,8),
+  remodel_ricochet_fang: p('M10 46L30 14L52 44','none',ink,7) + p('M10 46L30 14L52 44','none',peach,3.4)
+    + at(bolt,31,19,.56) + glint(51,16,8),
+  remodel_pierce_lance: target + p('M12 52L52 12','none',ink,6.5) + p('M12 52L52 12','none',mint,3.2) + glint(52,12,8),
+  remodel_orbit_turret: at(orb(lilac,blue),32,32,.75) + dot(13,22,7,mint,ink,2.4) + dot(51,42,7,sun,ink,2.4),
+  remodel_sticky_mine: at(bomb,31,34,.84) + p('M10 14H24M40 50H54','none',blush,3) + at(bolt,46,19,.56),
+  remodel_boomerang_arc: p('M14 48C8 14 54 10 50 44','none',ink,7.5) + p('M14 48C8 14 54 10 50 44','none',mint,3.6)
+    + at(orb(sun,peach),50,44,.52),
+  remodel_gatling_pulse: p('M12 18H44V46H12Z',lilac) + p('M44 22H57V28H44ZM44 36H57V42H44Z',sun)
+    + dot(26,32,7,milk,ink,2.2) + at(bolt,26,32,.52),
   machine, capsule, dice, gift, xp, coin, star, spark, heart, crystal, plugin, shield, fire: flame, lightning: bolt, book, bag,
   jackpot: gift + at(crown,32,17,.58), trophy: crown,
   offense: at(flame,31,33,.95) + glint(12,14,8), precision: target, arcane: battery, fortune: coin,
@@ -177,6 +203,8 @@ const symbols: Record<string, ArtId> = {
   '🧲': 'echo_bounce', '❄️': 'cryo_lock', '🛰️': 'combo_overclock', '🩸': 'blood_overdrive',
   '🌋': 'fusion_inferno', '☢️': 'toxic_plasma', '🌀': 'cube_echo_volley',
   '🌈': 'prism_rainbow', '🌸': 'sakura_pop', '🧪': 'corrosion', '🌌': 'void_star',
+  '🔌': 'circuit_overclock', '⚒️': 'forge_anvil', '📐': 'remodel_scatter_fan', '🔩': 'remodel_ricochet_fang',
+  '🕳️': 'void_implosion',
 };
 const symbolsRE = new RegExp('(' + Object.keys(symbols).join('|') + ')', 'u');
 export function paintText(node: HTMLElement, text: string): void {

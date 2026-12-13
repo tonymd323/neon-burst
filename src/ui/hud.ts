@@ -1,12 +1,16 @@
 import {
   ABYSS_POWERS,
   abyssTrial,
+  CIRCUIT_ROLE_LABELS,
   CRISIS_TIERS,
   PERK_DEFS,
+  SCHOOL_LABELS,
   STARTER_CORES,
   SYNERGY_DEFS,
   SYNERGY_LIST,
+  WEAPON_REMODEL_DEFS,
   getSynergyHintForPerk,
+  getSynergyProgress,
 } from '../game/perks';
 import {
   AFFIX_REFORGE_COST,
@@ -47,6 +51,7 @@ import type {
   BallSkinId,
   BossEventId,
   CapsuleReward,
+  CircuitSlotIndex,
   CubePowerId,
   DefeatReason,
   EquipId,
@@ -63,6 +68,8 @@ import type {
   PerkRarity,
   StarterCoreId,
   TacticalDrinkId,
+  WeaponRemodelDef,
+  WeaponRemodelId,
 } from '../game/types';
 import {
   TUTORIAL_DISPLAY_ORDER,
@@ -92,6 +99,9 @@ export interface HudCallbacks {
   onSelectBossEvent: (id: BossEventId) => void;
   onContinueEndless: () => void;
   onSettleVictory: () => void;
+  onSettleRun: () => void;
+  onSelectRemodel: (id: WeaponRemodelId) => void;
+  onSetCircuitSlot: (slotIndex: CircuitSlotIndex, perkId: PerkId | null) => boolean;
   onReturnMenu: () => void;
   onToggleMute: () => void;
   onToggleFastForward: () => void;
@@ -198,6 +208,8 @@ function defeatReasonText(reason: DefeatReason): string {
       return '首领狂暴击破核心';
     case 'health_depleted':
       return '核心生命耗尽';
+    case 'manual_settle':
+      return '主动收官结算 · 战绩与奖励已统计';
     default:
       return '防线失守';
   }
@@ -292,6 +304,9 @@ export class GameHUD {
   private readonly perkSlots: ChoiceSlotRefs[] = [];
   private readonly rerollBtn: HTMLButtonElement;
 
+  private readonly remodelModal: HTMLDivElement;
+  private readonly remodelSlots: ChoiceSlotRefs[] = [];
+
   private readonly buildModal: HTMLDivElement;
   private readonly buildTabBuild: HTMLButtonElement;
   private readonly buildTabCodex: HTMLButtonElement;
@@ -302,7 +317,9 @@ export class GameHUD {
   private readonly pauseModal: HTMLDivElement;
   private readonly pauseMetaEl: HTMLDivElement;
   private readonly pauseMuteBtn: HTMLButtonElement;
+  private readonly pauseSettleBtn: HTMLButtonElement;
   private readonly pauseQuitBtn: HTMLButtonElement;
+  private pauseSettleArmed = false;
   private pauseQuitArmed = false;
 
   // First-Encounter Tutorial Modal
@@ -385,6 +402,7 @@ export class GameHUD {
   private prevOverdriveArmed: boolean | null = null;
   private prevDanger: boolean | null = null;
   private prevPerkKey = '';
+  private prevRemodelKey = '';
   private prevShieldKey = '';
   private prevStageKey = '';
   private prevBossTurns: number | null | undefined = undefined;
@@ -615,7 +633,7 @@ export class GameHUD {
       'is-roguelite',
       '🔥 涂地肉鸽挑战',
       '阶梯闯关',
-      '3 点生命 · 单轮四杀回盾 · 15 波后进入深渊',
+      '3 生命 · 魔导3槽回路 · 武器改造与双人羁绊',
     );
     const zenCard = this.createModeCard(
       'zen',
@@ -657,6 +675,15 @@ export class GameHUD {
     if (perkModalCard) {
       perkModalCard.append(this.rerollBtn);
     }
+
+    // 6a. Weapon Remodel Modal (Daedalus-style mid-run forge)
+    this.remodelModal = this.buildChoiceModal(
+      'remodel-modal',
+      '⚒️ 武器形态改造 · 3选1',
+      '工匠锻造：重塑弹道几何特性，包含强力收益与战术取舍',
+      this.remodelSlots,
+      (id) => this.callbacks.onSelectRemodel(id as WeaponRemodelId),
+    );
 
     // 6b. Build & Object Codex Inspector Modal
     this.buildModal = el('div', 'modal-overlay is-top-layer');
@@ -731,6 +758,20 @@ export class GameHUD {
       this.closePauseModal();
     });
 
+    this.pauseSettleBtn = el('button', 'action-btn is-accent', '🏁 结束本局并结算上榜');
+    this.pauseSettleBtn.type = 'button';
+    this.pauseSettleBtn.addEventListener('click', () => {
+      this.pauseSettleBtn.blur();
+      if (!this.pauseSettleArmed) {
+        this.pauseSettleArmed = true;
+        this.pauseSettleBtn.textContent = '🏁 再次点击确认结算战绩并上榜';
+        this.pauseSettleBtn.classList.add('is-confirm');
+        return;
+      }
+      this.closePauseModal();
+      this.callbacks.onSettleRun();
+    });
+
     const pauseCodexBtn = el('button', 'action-btn is-secondary', '🎒 构筑与物体图鉴');
     pauseCodexBtn.type = 'button';
     pauseCodexBtn.addEventListener('click', () => {
@@ -754,13 +795,13 @@ export class GameHUD {
       this.callbacks.onStartMode(this.currentMode, this.selectedCrisisTier);
     });
 
-    this.pauseQuitBtn = el('button', 'action-btn is-danger', '🏠 放弃本局并返回主菜单');
+    this.pauseQuitBtn = el('button', 'action-btn is-danger', '🏠 直接放弃返回主菜单（不结算）');
     this.pauseQuitBtn.type = 'button';
     this.pauseQuitBtn.addEventListener('click', () => {
       this.pauseQuitBtn.blur();
       if (!this.pauseQuitArmed) {
         this.pauseQuitArmed = true;
-        this.pauseQuitBtn.textContent = '⚠️ 再次点击确认放弃当前对局';
+        this.pauseQuitBtn.textContent = '⚠️ 再次点击确认放弃（不结算不留档）';
         this.pauseQuitBtn.classList.add('is-confirm');
         return;
       }
@@ -770,6 +811,7 @@ export class GameHUD {
 
     pauseActions.append(
       resumeBtn,
+      this.pauseSettleBtn,
       pauseCodexBtn,
       this.pauseMuteBtn,
       restartBtn,
@@ -1055,6 +1097,7 @@ export class GameHUD {
       this.menuModal,
       this.starterModal,
       this.perkModal,
+      this.remodelModal,
       this.eventModal,
       this.victoryModal,
       this.gameOverModal,
@@ -1258,15 +1301,21 @@ export class GameHUD {
       this.pauseMetaEl.textContent = `${modeLabel} · 第 ${snap.wave} 波 · 得分 ${formatNumber(snap.score)}`;
       this.pauseMuteBtn.textContent = snap.muted ? '🔇 音效：静音' : '🔊 音效：开启';
     }
+    this.pauseSettleArmed = false;
+    this.pauseSettleBtn.textContent = '🏁 结束本局并结算上榜';
+    this.pauseSettleBtn.classList.remove('is-confirm');
     this.pauseQuitArmed = false;
-    this.pauseQuitBtn.textContent = '🏠 放弃本局并返回主菜单';
+    this.pauseQuitBtn.textContent = '🏠 直接放弃返回主菜单（不结算）';
     this.pauseQuitBtn.classList.remove('is-confirm');
     this.setModalOpen(this.pauseModal, true);
   }
 
   closePauseModal(): void {
+    this.pauseSettleArmed = false;
+    this.pauseSettleBtn.textContent = '🏁 结束本局并结算上榜';
+    this.pauseSettleBtn.classList.remove('is-confirm');
     this.pauseQuitArmed = false;
-    this.pauseQuitBtn.textContent = '🏠 放弃本局并返回主菜单';
+    this.pauseQuitBtn.textContent = '🏠 直接放弃返回主菜单（不结算）';
     this.pauseQuitBtn.classList.remove('is-confirm');
     this.setModalOpen(this.pauseModal, false);
   }
@@ -1518,7 +1567,7 @@ export class GameHUD {
 
       const passive = el('div', 'meta-card-desc', `${hero.passiveTitle}：${hero.passiveDesc}`);
       const [first, second] = HERO_MASTERY[hero.id];
-      passive.append(el('div', 'mastery-line', 'Lv.3 ' + PERK_DEFS[first].name + ' · Lv.5 ' + PERK_DEFS[second].name));
+      passive.append(el('div', 'mastery-line', '流派亲和 Lv.3 ' + PERK_DEFS[first].name + ' · Lv.5 ' + PERK_DEFS[second].name));
       info.append(head, passive);
 
       if (hero.legendaryEffect) {
@@ -2267,10 +2316,87 @@ export class GameHUD {
       this.buildBody.append(sec);
     }
 
+    // 1. Magicraft 3-Slot Core Circuit (Interactive)
+    const circuitSec = el('div', 'build-section');
+    circuitSec.append(el('div', 'build-section-title', '🔌 魔导三槽回路（①塑形 ➔ ②触发 ➔ ③载荷，点击切换）'));
+    const ownedPerks = (Object.keys(snap.perks) as PerkId[]).filter((id) => (snap.perks[id] ?? 0) > 0);
+    const slotMeta: Array<{ idx: CircuitSlotIndex; role: 'modifier' | 'trigger' | 'payload'; title: string; emptyTip: string }> = [
+      { idx: 0, role: 'modifier', title: '① 塑形导轨', emptyTip: '空槽（获得塑形类词条后自动装入，增幅下游回路威力）' },
+      { idx: 1, role: 'trigger', title: '② 触发媒介', emptyTip: '空槽（获得触发类词条后自动装入，决定何时激发载荷）' },
+      { idx: 2, role: 'payload', title: '③ 元素载荷', emptyTip: '空槽（获得元素类词条后自动装入，触发后释放法术）' },
+    ];
+    for (const sm of slotMeta) {
+      const equippedId = snap.circuitSlots[sm.idx];
+      const card = el('div', equippedId ? 'circuit-slot-card is-active' : 'circuit-slot-card');
+      const head = el('div', 'circuit-slot-head');
+      head.append(el('span', 'circuit-slot-role', sm.title));
+      if (equippedId) {
+        const def = PERK_DEFS[equippedId];
+        head.append(badge(def.id, `${def.name} Lv.${snap.perks[equippedId] ?? 1}`));
+      } else {
+        head.append(el('span', 'auth-note', '未装配'));
+      }
+      card.append(head);
+      card.append(
+        el(
+          'div',
+          'syn-row-desc',
+          equippedId ? (PERK_DEFS[equippedId].circuitDesc ?? PERK_DEFS[equippedId].description) : sm.emptyTip,
+        ),
+      );
+      const candidates = ownedPerks.filter((id) => PERK_DEFS[id].role === sm.role);
+      if (candidates.length > 0) {
+        const chipRow = el('div', 'circuit-chip-row');
+        for (const cid of candidates) {
+          const def = PERK_DEFS[cid];
+          const btn = el(
+            'button',
+            cid === equippedId ? 'circuit-chip is-active' : 'circuit-chip',
+            `${def.name}`,
+          );
+          btn.type = 'button';
+          btn.prepend(emblem(def.id), ' ');
+          btn.addEventListener('click', () => {
+            btn.blur();
+            const nextId = cid === equippedId ? null : cid;
+            if (this.callbacks.onSetCircuitSlot(sm.idx, nextId)) {
+              this.renderBuildContents();
+            }
+          });
+          chipRow.append(btn);
+        }
+        card.append(chipRow);
+      }
+      circuitSec.append(card);
+    }
+    this.buildBody.append(circuitSec);
+
+    // 2. Weapon Signature & Daedalus Remodels
+    const weaponSec = el('div', 'build-section');
+    weaponSec.append(el('div', 'build-section-title', '⚒️ 武器固有弹道与形态改造'));
+    const eqDef = EQUIP_DEFS[snap.equippedWeapon] ?? EQUIP_DEFS.splat_nozzle;
+    const wBox = el('div', 'syn-row');
+    wBox.append(el('div', 'syn-row-head', eqDef.name), el('div', 'syn-row-desc', eqDef.desc));
+    weaponSec.append(wBox);
+    if (snap.weaponRemodels.length === 0) {
+      weaponSec.append(el('div', 'syn-row-desc', '第 3 / 9 波胜利后可选择达达罗斯「武器形态改造」（每项含强力重构与取舍）'));
+    } else {
+      for (const rid of snap.weaponRemodels) {
+        const rDef = WEAPON_REMODEL_DEFS[rid];
+        const rBox = el('div', 'syn-row is-active');
+        const rHead = el('div', 'syn-row-head');
+        rHead.append(badge(rDef.id, rDef.name), el('span', undefined, rDef.tag));
+        rBox.append(rHead, el('div', 'syn-row-desc', `${rDef.description} · ${rDef.tradeoff}`));
+        weaponSec.append(rBox);
+      }
+    }
+    this.buildBody.append(weaponSec);
+
     const defense = el('div', 'build-section');
     defense.append(el('div', 'build-section-title',
       '生命 ' + snap.coreHealth + '/' + snap.maxCoreHealth + '　护盾 ' + snap.coreShield + '/' + snap.maxCoreShield));
-    defense.append(el('div', 'syn-row-desc', '护盾先承伤，破盾回能 50%。单轮击杀 4 个敌人回复 1 盾。生命归零时战败。'));
+    defense.append(el('div', 'syn-row-desc',
+      `护盾先承伤，破盾回能 50%。累计击破充能修盾（每 2 波限回 1 盾，当前 ${snap.shieldChargeProgress.current}/${snap.shieldChargeProgress.target}）。生命归零时战败。`));
     const power = ABYSS_POWERS.find(p => p.id === snap.abyssPower);
     for (const item of [...(power ? [power] : []), ...snap.runDrinks.map(id => TACTICAL_DRINK_DEFS[id])]) {
       const row = el('div', 'syn-row is-active');
@@ -2282,16 +2408,14 @@ export class GameHUD {
     this.buildBody.append(defense);
 
     const synSec = el('div', 'build-section');
-    synSec.append(el('div', 'build-section-title', '流派羁绊觉醒（满足词条层数自动激活）'));
+    synSec.append(el('div', 'build-section-title', '流派双重羁绊（需核心与协同各投多层）'));
     const activeSet = new Set(snap.activeSynergies);
     for (const syn of SYNERGY_LIST) {
       const isActive = activeSet.has(syn.id);
       const row = el('div', isActive ? 'syn-row is-active' : 'syn-row');
       const keyDef = PERK_DEFS[syn.keyPerk];
       const supportNames = syn.supportPerks.map((id) => PERK_DEFS[id].name).join('/');
-      const keyStacks = snap.perks[syn.keyPerk] ?? 0;
-      let supStacks = 0;
-      for (const sp of syn.supportPerks) supStacks += snap.perks[sp] ?? 0;
+      const prog = getSynergyProgress(snap.perks, syn);
 
       const head = el('div', 'syn-row-head');
       head.append(
@@ -2301,7 +2425,7 @@ export class GameHUD {
           undefined,
           isActive
             ? '✨ 已觉醒'
-            : `${keyStacks + supStacks}/${syn.minTotalStacks} (${keyDef.name}+${supportNames})`,
+            : `${prog.keyStacks + prog.supportTotal}/${syn.minTotalStacks} (${keyDef.name}≥${syn.minKeyStacks}+${supportNames}≥${syn.minSupportStacks})`,
         ),
       );
       row.append(head, el('div', 'syn-row-desc', syn.description));
@@ -2577,7 +2701,7 @@ export class GameHUD {
       this.subBar.classList.toggle('is-hidden', !showTop);
       this.synergyStrip.classList.toggle(
         'is-hidden',
-        !showTop || snapshot.activeSynergies.length === 0,
+        !showTop || (snapshot.activeSynergies.length === 0 && snapshot.weaponRemodels.length === 0),
       );
 
       const showBottom = snapshot.phase === 'AIMING' || snapshot.phase === 'FIRING';
@@ -2589,6 +2713,7 @@ export class GameHUD {
       this.setModalOpen(this.menuModal, snapshot.phase === 'MENU');
       this.setModalOpen(this.starterModal, snapshot.phase === 'STARTER_SELECT');
       this.setModalOpen(this.perkModal, snapshot.phase === 'PERK_SELECT');
+      this.setModalOpen(this.remodelModal, snapshot.phase === 'REMODEL_SELECT');
       this.setModalOpen(this.eventModal, snapshot.phase === 'EVENT_SELECT');
       this.setModalOpen(this.victoryModal, snapshot.phase === 'VICTORY_PROMPT');
       this.setModalOpen(this.gameOverModal, snapshot.phase === 'GAME_OVER');
@@ -2626,13 +2751,18 @@ export class GameHUD {
       this.shieldPill.classList.toggle('is-hidden', snapshot.mode !== 'roguelite');
     }
 
-    const synKey = snapshot.activeSynergies.join(',');
+    const synKey = [...snapshot.activeSynergies, ...snapshot.weaponRemodels].join(',');
     if (synKey !== this.prevSynergyKey) {
       this.prevSynergyKey = synKey;
       this.synergyStrip.innerHTML = '';
+      const badgeTotal = snapshot.activeSynergies.length + snapshot.weaponRemodels.length;
       for (const synId of snapshot.activeSynergies) {
         const def = SYNERGY_DEFS[synId];
-        this.synergyStrip.append(badge(def.id, snapshot.activeSynergies.length > 3 ? '' : def.name, 'synergy-chip'));
+        this.synergyStrip.append(badge(def.id, badgeTotal > 3 ? '' : def.name, 'synergy-chip'));
+      }
+      for (const rid of snapshot.weaponRemodels) {
+        const def = WEAPON_REMODEL_DEFS[rid];
+        this.synergyStrip.append(badge(def.id, badgeTotal > 3 ? '' : def.name, 'synergy-chip'));
       }
       const showTop =
         snapshot.phase !== 'MENU' &&
@@ -2640,7 +2770,7 @@ export class GameHUD {
         snapshot.phase !== 'VICTORY_PROMPT';
       this.synergyStrip.classList.toggle(
         'is-hidden',
-        !showTop || snapshot.activeSynergies.length === 0,
+        !showTop || badgeTotal === 0,
       );
     }
 
@@ -2736,17 +2866,22 @@ export class GameHUD {
       this.prevVictoryFlag = snapshot.victoryAchieved;
       this.prevDefeatReason = snapshot.defeatReason;
 
-      const isVictory = snapshot.victoryAchieved && snapshot.defeatReason === null;
+      const isManualSettle = snapshot.defeatReason === 'manual_settle';
+      const isVictory = snapshot.victoryAchieved && (snapshot.defeatReason === null || isManualSettle);
       this.gameOverPanel.classList.toggle('is-victory', isVictory);
       this.gameOverTitle.classList.toggle('is-victory', isVictory);
-      this.gameOverTitle.textContent = isVictory ? '🏆 凯旋荣耀' : '霓虹崩解';
+      this.gameOverTitle.textContent = isManualSettle
+        ? (isVictory ? '🏆 深渊凯旋结算' : '🏁 战术主动结算')
+        : (isVictory ? '🏆 凯旋荣耀' : '霓虹崩解');
       this.gameOverMode.textContent =
         snapshot.mode === 'zen'
           ? '禅意无尽 (Zen 解压)'
           : `霓虹肉鸽 · 危机 ${romanTier(snapshot.crisisTier)} (×${snapshot.scoreMultiplier})`;
       this.defeatReasonEl.classList.toggle('is-victory', isVictory);
       this.defeatReasonEl.textContent = isVictory
-        ? `🎉 征服危机 ${romanTier(snapshot.crisisTier)} 第15波`
+        ? (isManualSettle
+            ? `🎉 已征服危机 ${romanTier(snapshot.crisisTier)} 第15波 · 主动收官上传战绩`
+            : `🎉 征服危机 ${romanTier(snapshot.crisisTier)} 第15波`)
         : defeatReasonText(snapshot.defeatReason);
     }
 
@@ -2835,13 +2970,23 @@ export class GameHUD {
 
     const perkKey =
       snapshot.phase === 'PERK_SELECT'
-        ? snapshot.perkChoices
+        ? `${snapshot.chamberTheme?.id ?? ''}:${snapshot.chamberTheme?.focusSchool ?? ''}|` +
+          snapshot.perkChoices
             .map((choice) => `${choice.id}:${snapshot.perks[choice.id] ?? 0}`)
             .join('|')
         : '';
     if (perkKey !== this.prevPerkKey) {
       this.prevPerkKey = perkKey;
-      this.syncPerks(snapshot.perkChoices, snapshot.perks);
+      this.syncPerks(snapshot.perkChoices, snapshot.perks, snapshot.chamberTheme);
+    }
+
+    const remodelKey =
+      snapshot.phase === 'REMODEL_SELECT'
+        ? snapshot.remodelChoices.map((r) => r.id).join('|')
+        : '';
+    if (remodelKey !== this.prevRemodelKey) {
+      this.prevRemodelKey = remodelKey;
+      this.syncRemodels(snapshot.remodelChoices);
     }
   }
 
@@ -2898,7 +3043,43 @@ export class GameHUD {
     }
   }
 
-  private syncPerks(choices: PerkDef[], perks: Record<PerkId, number>): void {
+  private syncRemodels(choices: WeaponRemodelDef[]): void {
+    for (let i = 0; i < this.remodelSlots.length; i += 1) {
+      const slot = this.remodelSlots[i]!;
+      const c = choices[i];
+      if (!c) {
+        slot.id = null;
+        slot.button.classList.add('is-hidden');
+        continue;
+      }
+      slot.id = c.id;
+      slot.button.classList.remove('is-hidden', 'is-rare', 'is-epic', 'is-cursed');
+      slot.button.classList.add('is-epic');
+      setEmblem(slot.icon, c.id);
+      slot.name.textContent = c.name;
+      slot.rarity.hidden = false;
+      slot.rarity.textContent = '工匠改造';
+      slot.tag.textContent = c.tag;
+      slot.desc.textContent = c.description;
+      slot.extra.className = 'perk-circuit-line';
+      slot.extra.textContent = `⚖️ ${c.tradeoff}`;
+    }
+  }
+
+  private syncPerks(
+    choices: PerkDef[],
+    perks: Record<PerkId, number>,
+    chamber: GameSnapshot['chamberTheme'],
+  ): void {
+    const titleEl = this.perkModal.querySelector('.perk-title');
+    const subEl = this.perkModal.querySelector('.perk-subtitle');
+    if (titleEl) {
+      titleEl.textContent = chamber?.title ?? '⚡ 词条进化 · 3选1';
+    }
+    if (subEl) {
+      subEl.textContent = chamber?.subtitle ?? '搭配【塑形➔触发➔载荷】回路与双重羁绊，突破深渊阶梯';
+    }
+
     for (let i = 0; i < this.perkSlots.length; i += 1) {
       const slot = this.perkSlots[i]!;
       const choice = choices[i];
@@ -2916,15 +3097,20 @@ export class GameHUD {
       }
       setEmblem(slot.icon, choice.id);
       slot.name.textContent = choice.name;
-      slot.rarity.textContent = rarityLabel(choice.rarity);
-      slot.tag.textContent =
-        nextLevel >= choice.maxStacks ? `Lv.${nextLevel} MAX` : `Lv.${nextLevel}`;
+      slot.rarity.hidden = false;
+      slot.rarity.textContent = `${rarityLabel(choice.rarity)} · ${SCHOOL_LABELS[choice.school]}`;
+      slot.tag.textContent = `${CIRCUIT_ROLE_LABELS[choice.role]} · ${
+        nextLevel >= choice.maxStacks ? `Lv.${nextLevel} MAX` : `Lv.${nextLevel}`
+      }`;
       slot.desc.textContent = choice.description;
 
       const synHint = getSynergyHintForPerk(perks, choice.id);
       if (synHint) {
         slot.extra.className = 'perk-synergy-hint';
         slot.extra.replaceChildren(emblem(synHint.id), ' ' + synHint.name + ' · ' + synHint.description);
+      } else if (choice.circuitDesc) {
+        slot.extra.className = 'perk-circuit-line';
+        slot.extra.textContent = choice.circuitDesc;
       } else {
         slot.extra.className = 'perk-synergy-hint is-hidden';
       }

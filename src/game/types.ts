@@ -17,6 +17,7 @@ export type GamePhase =
   | 'AIMING'
   | 'FIRING'
   | 'PERK_SELECT'
+  | 'REMODEL_SELECT'
   | 'EVENT_SELECT'
   | 'VICTORY_PROMPT'
   | 'GAME_OVER';
@@ -231,6 +232,7 @@ export interface MetaBonuses {
   coinMult: number;
   scoreBonusMult: number;
   startingPerks: PerkId[];
+  affinityPerks: PerkId[];
   bossKillHealShield: boolean;
   comboChargePulse: boolean;
   echoVolleyBonus: boolean;
@@ -238,6 +240,40 @@ export interface MetaBonuses {
 }
 
 export type PerkRarity = 'common' | 'rare' | 'epic' | 'cursed';
+
+export type PerkSchool = 'thunder' | 'frost' | 'flame' | 'acid' | 'kinetic' | 'chaos';
+
+export type CircuitRole = 'modifier' | 'trigger' | 'payload' | 'pact';
+
+export type CircuitSlotIndex = 0 | 1 | 2;
+
+export type BoonChamberThemeId = 'elemental_shrine' | 'circuit_conduit' | 'chaos_gate' | 'duo_altar';
+
+export interface BoonChamberInfo {
+  id: BoonChamberThemeId;
+  title: string;
+  subtitle: string;
+  focusSchool?: PerkSchool;
+}
+
+export type WeaponRemodelId =
+  | 'remodel_scatter_fan'
+  | 'remodel_heavy_slug'
+  | 'remodel_ricochet_fang'
+  | 'remodel_pierce_lance'
+  | 'remodel_orbit_turret'
+  | 'remodel_sticky_mine'
+  | 'remodel_boomerang_arc'
+  | 'remodel_gatling_pulse';
+
+export interface WeaponRemodelDef {
+  id: WeaponRemodelId;
+  name: string;
+  icon: string;
+  tag: string;
+  description: string;
+  tradeoff: string;
+}
 
 export type PerkId =
   | 'twin_volley'
@@ -253,6 +289,12 @@ export type PerkId =
   | 'prism_split'
   | 'plasma_burn'
   | 'combo_overclock'
+  | 'gravity_well_shot'
+  | 'hover_nova'
+  | 'wall_ricochet_trigger'
+  | 'execute_relay'
+  | 'frost_nova'
+  | 'void_implosion'
   | 'glass_cannon'
   | 'blood_overdrive'
   | 'chaotic_split';
@@ -263,7 +305,9 @@ export type SynergyId =
   | 'fusion_inferno'
   | 'tactical_breacher'
   | 'thermal_shock'
-  | 'arc_corrosion';
+  | 'arc_corrosion'
+  | 'blizzard_prism'
+  | 'void_plague';
 
 export interface SynergyDef {
   id: SynergyId;
@@ -272,12 +316,25 @@ export interface SynergyDef {
   description: string;
   keyPerk: PerkId;
   supportPerks: PerkId[];
+  minKeyStacks: number;
+  minSupportStacks: number;
   minTotalStacks: number;
+  schools: [PerkSchool, PerkSchool];
 }
 
-export type BossEventId = 'nano_repair' | 'core_expand' | 'abyss_bargain';
+export type BossEventId =
+  | 'nano_repair'
+  | 'core_expand'
+  | 'abyss_bargain'
+  | 'circuit_overclock'
+  | 'forge_anvil';
 
-export type DefeatReason = 'health_depleted' | 'boss_breach' | 'boss_enrage' | null;
+export type DefeatReason =
+  | 'health_depleted'
+  | 'boss_breach'
+  | 'boss_enrage'
+  | 'manual_settle'
+  | null;
 
 export interface StarterCoreDef {
   id: StarterCoreId;
@@ -296,7 +353,10 @@ export interface PerkDef {
   name: string;
   icon: string;
   rarity: PerkRarity;
+  school: PerkSchool;
+  role: CircuitRole;
   description: string;
+  circuitDesc?: string;
   maxStacks: number;
 }
 
@@ -361,6 +421,14 @@ export interface Ball {
   pierceLeft: number;
   echoed: boolean;
   prismUsed: boolean;
+  wallBounced: boolean;
+  circuitBoosted: boolean;
+  hoverTimer: number;
+  hoverCastsLeft: number;
+  pierceBonusMult: number;
+  isHeavySlug: boolean;
+  isVoltOrb: boolean;
+  isMagmaShell: boolean;
   hue: number;
   trailX: Float32Array;
   trailY: Float32Array;
@@ -382,7 +450,7 @@ export interface LaserBeam {
 }
 
 export interface FloatingText {
-  emblem?: StarterCoreId | SynergyId | 'overdrive_surge';
+  emblem?: StarterCoreId | SynergyId | WeaponRemodelId | 'overdrive_surge';
   active: boolean;
   x: number;
   y: number;
@@ -472,9 +540,15 @@ export interface GameSnapshot {
   topPerksSummary: string;
   heroId: HeroId;
   heroInkHue: number;
+  equippedWeapon: EquipId;
   ballSkin: BallSkinId;
   inkCoins: number;
   lastRunCoinsEarned: number;
   lastRunParagonXp: number;
   paragonLevel: number;
+  weaponRemodels: WeaponRemodelId[];
+  remodelChoices: WeaponRemodelDef[];
+  circuitSlots: [PerkId | null, PerkId | null, PerkId | null];
+  chamberTheme: BoonChamberInfo | null;
+  shieldChargeProgress: { current: number; target: number; readyThisWave: boolean };
 }

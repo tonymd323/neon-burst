@@ -101,6 +101,7 @@ export interface DamageTileOptions {
   bossDamageBonus?: number;
   corrosionBonus?: number;
   applyCryo?: boolean;
+  forceCryo?: boolean;
   burnStacks?: number;
   tacticalBreacher?: boolean;
   discharge?: boolean;
@@ -118,12 +119,14 @@ export class BoardManager {
   private nextTileId = 1;
   private rng: () => number = createMulberry32(createEntropySeed());
   private waveHistory: WaveHistory = createWaveHistory();
+  private lastSpawnWave = 1;
 
   reset(seed?: number): void {
     this.tiles = [];
     this.nextTileId = 1;
     this.lastWaveMeta = null;
     this.waveHistory = createWaveHistory();
+    this.lastSpawnWave = 1;
     this.rng = createMulberry32(seed ?? createEntropySeed());
   }
 
@@ -293,26 +296,70 @@ export class BoardManager {
     return tile;
   }
 
+  private applyLateDualAffixElites(
+    spawned: Tile[],
+    wave: number,
+    crisisTier: number,
+    rng: () => number,
+  ): void {
+    if (wave < 12 && !(crisisTier >= 3 && wave >= 8)) return;
+    const dualChance = 0.22 + Math.min(0.28, Math.max(0, wave - 12) * 0.015);
+    let boardShields = this.tiles.filter((t) => t.kind !== 'boss_core' && (t.shieldHp ?? 0) > 0).length;
+    let boardRegens = this.tiles.filter((t) => t.kind !== 'boss_core' && (t.regenRate ?? 0) > 0).length;
+    let waveShields = spawned.filter((t) => t.kind !== 'boss_core' && (t.shieldHp ?? 0) > 0).length;
+    let waveRegens = spawned.filter((t) => t.kind !== 'boss_core' && (t.regenRate ?? 0) > 0).length;
+    const hasNearbyAttr = (tile: Tile, attr: 'shieldHp' | 'regenRate'): boolean =>
+      this.tiles.some((u) => {
+        if (u.id === tile.id || u.kind === 'boss_core' || !u[attr]) return false;
+        const dist = Math.max(
+          tile.col - u.col - u.widthCells + 1,
+          u.col - tile.col,
+          tile.row - u.row - u.heightCells + 1,
+          u.row - tile.row,
+        );
+        return dist < 2;
+      });
+
+    for (const tile of spawned) {
+      if (!tile.isElite || tile.kind === 'boss_core' || rng() >= dualChance) continue;
+      if ((tile.shieldHp ?? 0) > 0 && !(tile.regenRate ?? 0)) {
+        if (waveRegens < 2 && boardRegens < 4 && !hasNearbyAttr(tile, 'regenRate')) {
+          tile.regenRate = 0.16;
+          waveRegens++;
+          boardRegens++;
+        }
+      } else if (!(tile.shieldHp ?? 0) && ((tile.regenRate ?? 0) > 0 || tile.fastStep)) {
+        if (waveShields < 2 && boardShields < 5 && !hasNearbyAttr(tile, 'shieldHp')) {
+          tile.shieldHp = 1;
+          tile.maxShieldHp = 1;
+          waveShields++;
+          boardShields++;
+        }
+      }
+    }
+  }
+
   spawnWave(
     wave: number,
     mode: GameMode,
     ballCount: number,
     options?: SpawnWaveOptions,
   ): void {
+    this.lastSpawnWave = wave;
     const tierCfg = getCrisisTierConfig(options?.crisisTier ?? 1);
     const stage = getStageInfo(wave);
     const suppressFreeAddBall = Boolean(options?.suppressFreeAddBall && mode === 'roguelite');
     const isBossWave = mode === 'roguelite' && wave >= 5 && wave % 5 === 0;
     const rng = options?.rng ?? this.rng;
 
-    // Balanced HP scaling accounting for heroes, starter gear, and perk synergies
+    // Balanced HP scaling accounting for multi-dimensional circuits and weapon remodels
     const baseHp =
       mode === 'zen'
         ? Math.max(3, Math.round(3 + wave * 1.45 + ballCount * 0.25))
         : Math.max(
             4,
             Math.round(
-              (4 + wave * 2.55 + ballCount * 0.42) * stage.mult * tierCfg.hpMult,
+              (4 + wave * 2.75 + ballCount * 0.44) * stage.mult * tierCfg.hpMult,
             ),
           );
 
@@ -338,8 +385,8 @@ export class BoardManager {
       });
 
       const bossHp = Math.max(
-        75,
-        Math.round(baseHp * (profile.hpMult * 1.32) + ballCount * 3.2 * tierCfg.hpMult),
+        80,
+        Math.round(baseHp * (profile.hpMult * 1.38) + ballCount * 3.4 * tierCfg.hpMult),
       );
       const boss = this.placeTile('boss_core', bossPlan.bossCol, 1, bossHp, 0, 2, 2);
       if (boss) {
@@ -356,13 +403,16 @@ export class BoardManager {
         boss.shieldHp = shieldCount;
         boss.maxShieldHp = shieldCount;
         if (wave >= 15) {
-          boss.regenRate = 0.08;
+          boss.regenRate = 0.09;
         }
       }
 
+      const spawned: Tile[] = [];
       for (const spec of bossPlan.placements) {
-        this.applyGeneratedPlacement(spec, scaledHp);
+        const placed = this.applyGeneratedPlacement(spec, scaledHp);
+        if (placed) spawned.push(placed);
       }
+      this.applyLateDualAffixElites(spawned, wave, tierCfg.tier, rng);
 
       this.lastWaveMeta = bossPlan.meta;
       return;
@@ -383,8 +433,13 @@ export class BoardManager {
       history: this.waveHistory,
     });
 
+    const spawned: Tile[] = [];
     for (const spec of plan.placements) {
-      this.applyGeneratedPlacement(spec, scaledHp);
+      const placed = this.applyGeneratedPlacement(spec, scaledHp);
+      if (placed) spawned.push(placed);
+    }
+    if (mode === 'roguelite') {
+      this.applyLateDualAffixElites(spawned, wave, tierCfg.tier, rng);
     }
 
     this.lastWaveMeta = plan.meta;
@@ -453,16 +508,17 @@ export class BoardManager {
     bossPulseActive = false,
     fusionInferno = false,
   ): RoguelikeAdvanceOutcome {
-    // 0. End-of-turn Plasma Burn true damage (rebalanced so bosses don't melt in 1 turn)
+    // 0. End-of-turn Plasma Burn true damage (rebalanced so bosses require active targeting)
     const burning = this.tiles.filter((t) => isSolidTile(t.kind) && t.hp > 0 && (t.burnStacks ?? 0) > 0);
     for (const tile of burning) {
       if (!this.tiles.includes(tile) || tile.hp <= 0) continue;
       const stacks = tile.burnStacks ?? 0;
-      const mult = fusionInferno ? 1.5 : 1;
-      const cap = tile.kind === 'boss_core' ? 0.18 : 0.24;
+      const mult = fusionInferno ? 1.45 : 1;
+      const cap = tile.kind === 'boss_core' ? 0.105 : 0.2;
+      const perStack = tile.kind === 'boss_core' ? 0.035 : 0.05;
       const burnDmg = Math.min(tile.hp, Math.max(
         stacks * 2,
-        Math.round(tile.hp * Math.min(cap, stacks * 0.06 * mult)),
+        Math.round(tile.hp * Math.min(cap, stacks * perStack * mult)),
       ));
       const center = tileCenter(tile);
       onEvent?.({ type: 'burn_tick', x: center.x, y: center.y, damage: burnDmg });
@@ -629,7 +685,7 @@ export class BoardManager {
     if (source?.corrosionBonus && source.corrosionBonus > 0) {
       tile.corroded = true;
     }
-    if (source?.applyCryo && tile.fastStep) {
+    if (source?.forceCryo || (source?.applyCryo && tile.fastStep)) {
       tile.cryoFrozen = true;
     }
     if (source?.burnStacks && source.burnStacks > 0) {
@@ -673,17 +729,17 @@ export class BoardManager {
       rawDamage *= 1 + source.bossDamageBonus;
     }
     if (tile.armorBroken) {
-      rawDamage *= source?.tacticalBreacher ? 1.4 : 1.25;
+      rawDamage *= source?.tacticalBreacher ? 1.38 : 1.22;
     }
     if (tile.corroded) {
-      const vuln = source?.corrosionBonus && source.corrosionBonus > 0 ? source.corrosionBonus : 0.25;
+      const vuln = source?.corrosionBonus && source.corrosionBonus > 0 ? source.corrosionBonus : 0.2;
       rawDamage *= 1 + vuln;
     }
     if (tile.cryoFrozen) {
-      rawDamage *= 1.2;
+      rawDamage *= 1.18;
     }
 
-    if (source?.discharge) rawDamage += tile.maxHp * (tile.kind === 'boss_core' ? 0.06 : 0.2);
+    if (source?.discharge) rawDamage += tile.maxHp * (tile.kind === 'boss_core' ? 0.035 : 0.15);
     const appliedDamage = Math.min(tile.hp, Math.max(1, Math.round(rawDamage)));
     tile.hp = Math.max(0, tile.hp - appliedDamage);
     tile.hitFlash = 1;
@@ -735,14 +791,17 @@ export class BoardManager {
   private triggerBossPhaseShift(boss: Tile, onEvent?: (ev: GameEvent) => void): void {
     const center = tileCenter(boss);
     const arch = boss.bossArchetype ?? 'aegis';
+    const emergencyShield = this.lastSpawnWave >= 15 ? 2 : 1;
     if (arch === 'aegis' || arch === 'titan') {
-      boss.shieldHp = (boss.shieldHp ?? 0) + 1;
+      boss.shieldHp = (boss.shieldHp ?? 0) + emergencyShield;
       boss.maxShieldHp = Math.max(boss.maxShieldHp ?? 1, boss.shieldHp);
     } else if (arch === 'overmind') {
       boss.hp = Math.min(boss.maxHp, boss.hp + Math.round(boss.maxHp * 0.1));
-      boss.shieldHp = (boss.shieldHp ?? 0) + 1;
+      boss.shieldHp = (boss.shieldHp ?? 0) + emergencyShield;
+      boss.maxShieldHp = Math.max(boss.maxShieldHp ?? 1, boss.shieldHp);
     } else if (arch === 'sovereign') {
-      boss.shieldHp = (boss.shieldHp ?? 0) + 1;
+      boss.shieldHp = (boss.shieldHp ?? 0) + emergencyShield;
+      boss.maxShieldHp = Math.max(boss.maxShieldHp ?? 1, boss.shieldHp);
       for (const col of [2, 5, 1, 6]) {
         if (canPlaceBlackHole({ col, row: 5 }, this.tiles) && this.placeTile('black_hole', col, 5, 1)) {
           break;

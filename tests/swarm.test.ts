@@ -35,8 +35,8 @@ describe('dense volleys', () => {
   // Replay the same 60 frames as the original full-board collision scan.
   // Check outcomes instead of machine-dependent timing thresholds.
   it.each([
-    { speed: 1, hits: 1959, arcs: 203, score: 8616, combo: 1756, ballsInFlight: 233 },
-    { speed: 2.5, hits: 3982, arcs: 410, score: 17464, combo: 3572, ballsInFlight: 194 },
+    { speed: 1, hits: 1923, arcs: 167, score: 8029, combo: 1756, ballsInFlight: 233 },
+    { speed: 2.5, hits: 3914, arcs: 342, score: 16321, combo: 3572, ballsInFlight: 194 },
   ])('preserves the 240-ball replay at $speed×', expected => {
     let hits = 0, arcs = 0;
     const engine = new GameEngine(ev => {

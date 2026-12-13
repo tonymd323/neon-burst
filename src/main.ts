@@ -3,6 +3,7 @@ import {
   LAUNCH_Y,
   type BallSkinId,
   type BossEventId,
+  type CircuitSlotIndex,
   type CubePowerId,
   type EquipId,
   type GameEvent,
@@ -14,6 +15,7 @@ import {
   type PerkId,
   type StarterCoreId,
   type TacticalDrinkId,
+  type WeaponRemodelId,
 } from './game/types';
 import { GameEngine } from './game/engine';
 import { TutorialTracker } from './game/tutorial';
@@ -47,6 +49,15 @@ let runSeason = getActiveStorageSeasonId();
 
 async function uploadRunToCloud(snapshot: GameSnapshot): Promise<void> {
   if (!hudRef) return;
+  if (snapshot.score <= 0) {
+    pendingLastRunUpload = null;
+    if (!accountClient.isLoggedIn()) {
+      hudRef.setCloudRankStatus('🌍 得分为 0 暂不上榜，登录账号可保存进度并查看全球榜', true);
+    } else {
+      hudRef.setCloudRankStatus('🏁 本局得分为 0，未计入赛季榜单', false);
+    }
+    return;
+  }
   if (!accountClient.isLoggedIn()) {
     pendingLastRunUpload = snapshot;
     hudRef.setCloudRankStatus('🌍 登录后可将本局战绩计入全球榜', true);
@@ -79,7 +90,12 @@ async function uploadRunToCloud(snapshot: GameSnapshot): Promise<void> {
   if (typeof res.unlockedTier === 'number') {
     engine.setUnlockedTier(res.unlockedTier);
   }
-  hudRef.setAccountUser(accountClient.getUser());
+  const latestUser = accountClient.getUser();
+  if (latestUser) {
+    engine.syncCloudBestScores(latestUser.bestScores.roguelite, latestUser.bestScores.zen);
+  }
+  hudRef.setAccountUser(latestUser);
+  hudRef.sync(engine.getSnapshot());
   const rankStr = res.rank ? `全球排名 #${res.rank}` : '已记录';
   const pbStr = res.newPersonalBest ? ' · 🎉 新纪录！' : '';
   hudRef.setCloudRankStatus(`🌍 ${rankStr}${pbStr}`, false);
@@ -164,6 +180,28 @@ const hud = new GameHUD(hudRoot, {
     activeSynth.playUiClick();
     engine.settleVictory();
     hud.sync(engine.getSnapshot());
+  },
+  onSettleRun: () => {
+    activeSynth.unlock();
+    activeSynth.playUiClick();
+    activePointerId = null;
+    engine.settleCurrentRun();
+    hud.sync(engine.getSnapshot());
+  },
+  onSelectRemodel: (id: WeaponRemodelId) => {
+    activeSynth.unlock();
+    activeSynth.playUiClick();
+    engine.selectWeaponRemodel(id);
+    hud.sync(engine.getSnapshot());
+  },
+  onSetCircuitSlot: (slotIndex: CircuitSlotIndex, perkId: PerkId | null) => {
+    activeSynth.unlock();
+    const ok = engine.setCircuitSlot(slotIndex, perkId);
+    if (ok) {
+      activeSynth.playUiClick();
+      hud.sync(engine.getSnapshot());
+    }
+    return ok;
   },
   onReturnMenu: () => {
     activeSynth.unlock();

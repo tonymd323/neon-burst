@@ -187,7 +187,7 @@ export const EQUIP_DEFS: Record<EquipId, EquipDef> = {
     name: '增压宽口喷嘴',
     icon: '🔫',
     unlockCost: 0,
-    desc: '开局弹珠 +1（Lv.2/3 各再 +1 球，Lv.4/5 全伤各 +4%）',
+    desc: '均衡速射弹道（每第4发为1.25×高压墨弹），开局弹珠 +1（Lv.2/3 各再+1，Lv.4/5 全伤各+4%）',
   },
   heavy_roller: {
     id: 'heavy_roller',
@@ -196,7 +196,7 @@ export const EQUIP_DEFS: Record<EquipId, EquipDef> = {
     name: '重型滚筒压头',
     icon: '🖌️',
     unlockCost: 100,
-    desc: '基础伤害 +12%（每升1级额外 +6% 伤害）',
+    desc: '重炮压制弹道（弹量-15%但单发×1.32且弹径增大，基础伤害 +12%，每升1级 +5%）',
   },
   dual_squelcher: {
     id: 'dual_squelcher',
@@ -205,7 +205,7 @@ export const EQUIP_DEFS: Record<EquipId, EquipDef> = {
     name: '双枪极速扳机',
     icon: '⚡',
     unlockCost: 160,
-    desc: '暴击率 +7%（每升1级暴击 +3%、暴击伤害 +0.08×）',
+    desc: '双联平行枪管（左右双轨高速连射+22%，单发×0.90极易触发回路），暴击率 +7%',
   },
   thunderfury_nozzle: {
     id: 'thunderfury_nozzle',
@@ -216,8 +216,8 @@ export const EQUIP_DEFS: Record<EquipId, EquipDef> = {
     name: '超导雷弧喷枪',
     icon: '🌩️',
     unlockCost: 260,
-    desc: '全伤 +10%、暴击 +5%（每级全伤 +5%、暴击 +2%）',
-    legendaryEffect: '专属特效：开局自带 1 层【⚡ 雷霆暴击】· 赛季旅程第 II 阶免费领',
+    desc: '每第5发为超导脉冲球（命中必跃迁55%电弧），全伤 +10%、暴击 +5%',
+    legendaryEffect: '专属亲和：【⚡ 暴击雷霆】局内抽取权重 +35%（不白送Wave1词条）· 旅程第II阶免费领',
     startingPerk: 'thunder_crit',
   },
   hellfire_cannon: {
@@ -229,8 +229,8 @@ export const EQUIP_DEFS: Record<EquipId, EquipDef> = {
     name: '热熔高压喷炮',
     icon: '🔥',
     unlockCost: 300,
-    desc: '开局弹珠 +1、首领伤 +10%（每级首领伤 +5%，Lv.3 弹珠再 +1）',
-    legendaryEffect: '专属特效：开局自带 1 层【🔥 等离子灼烧】',
+    desc: '每第5发为熔岩炮弹（附1层灼烧与微爆），开局弹珠 +1、首领伤 +10%',
+    legendaryEffect: '专属亲和：【☄️ 炽焰燃烧】局内抽取权重 +35%（局内构筑更顺滑）',
     startingPerk: 'plasma_burn',
   },
   ink_tank_plus: {
@@ -269,8 +269,8 @@ export const EQUIP_DEFS: Record<EquipId, EquipDef> = {
     name: '霓虹棱镜核心',
     icon: '💎',
     unlockCost: 280,
-    desc: '护盾 +1、充能 +10%、金币 +25%（每级充能 +5%、金币 +15%）',
-    legendaryEffect: '专属特效：开局自带 1 层【☣️ 酸蚀破甲】· 赛季旅程第 V 阶免费领',
+    desc: '护盾 +1、充能 +10%、金币 +25%（每轮首次破盾附加1层腐蚀烙印）',
+    legendaryEffect: '专属亲和：【🧪 腐蚀烙印】局内抽取权重 +35% · 旅程第 V 阶免费领',
     startingPerk: 'corrosion',
   },
 };
@@ -379,10 +379,10 @@ export interface ParagonBranchDef {
 }
 
 export const PARAGON_BRANCHES: ParagonBranchDef[] = [
-  { id: 'offense', name: '火力', icon: '🔥', perPointDesc: '每点全伤 +1% · 10 点解锁灼烧' },
-  { id: 'precision', name: '暴击', icon: '🎯', perPointDesc: '每点暴击 +0.4%、暴伤 +0.015× · 10 点解锁雷霆' },
-  { id: 'arcane', name: '充能', icon: '⚡', perPointDesc: '每点充能 +1.2%、开局能量 +0.8% · 10 点解锁冻结' },
-  { id: 'fortune', name: '收益', icon: '🪙', perPointDesc: '每点金币 +2.5%、得分 +0.4% · 10 点解锁返场' },
+  { id: 'offense', name: '火力', icon: '🔥', perPointDesc: '每点全伤 +1% · 10 点解锁炽焰亲和与载荷增幅' },
+  { id: 'precision', name: '暴击', icon: '🎯', perPointDesc: '每点暴击 +0.4%、暴伤 +0.015× · 10 点解锁雷霆亲和' },
+  { id: 'arcane', name: '充能', icon: '⚡', perPointDesc: '每点充能 +1.2%、开局能量 +0.8% · 10 点解锁极霜亲和' },
+  { id: 'fortune', name: '收益', icon: '🪙', perPointDesc: '每点金币 +2.5%、得分 +0.4% · 10 点解锁返场亲和' },
 ];
 
 export interface JourneyMilestoneDef {
@@ -1036,6 +1036,10 @@ export function computeMetaBonuses(state: MetaState): MetaBonuses {
   let coinMult = 1;
   let scoreBonusMult = 1;
   const startingPerks: PerkId[] = [];
+  const affinityPerks: PerkId[] = [];
+  const pushAffinity = (id?: PerkId): void => {
+    if (id && !affinityPerks.includes(id)) affinityPerks.push(id);
+  };
 
   // 1. Hero passive bonuses (tuned carefully so early waves remain engaging)
   switch (hero.id) {
@@ -1092,9 +1096,7 @@ export function computeMetaBonuses(state: MetaState): MetaBonuses {
       bossDamageMult += 0.1 + (wLvl - 1) * 0.045;
       break;
   }
-  if (weaponDef.startingPerk) {
-    startingPerks.push(weaponDef.startingPerk);
-  }
+  pushAffinity(weaponDef.startingPerk);
 
   // 3. Charm slot bonuses (Lv.1-5 balanced progression)
   const charmDef = EQUIP_DEFS[state.equippedCharm] ?? EQUIP_DEFS.ink_tank_plus;
@@ -1119,9 +1121,7 @@ export function computeMetaBonuses(state: MetaState): MetaBonuses {
       coinMult += 0.25 + (cLvl - 1) * 0.14;
       break;
   }
-  if (charmDef.startingPerk && !startingPerks.includes(charmDef.startingPerk)) {
-    startingPerks.push(charmDef.startingPerk);
-  }
+  pushAffinity(charmDef.startingPerk);
 
   // 4. Diablo Mystic Enchanted Affixes on equipped Weapon & Charm
   const applyAffix = (affixId?: EquipAffixId): void => {
@@ -1187,14 +1187,15 @@ export function computeMetaBonuses(state: MetaState): MetaBonuses {
   coinMult += pts.fortune * 0.025;
   scoreBonusMult += pts.fortune * 0.004;
 
-  if (hLvl >= 3) startingPerks.push(HERO_MASTERY[hero.id][0]);
-  if (hLvl >= 5) startingPerks.push(HERO_MASTERY[hero.id][1]);
-  if (wLvl >= 3) startingPerks.push(EQUIP_MASTERY[weaponDef.id]);
-  if (cLvl >= 3) startingPerks.push(EQUIP_MASTERY[charmDef.id]);
-  if (pts.offense >= 10) startingPerks.push('plasma_burn');
-  if (pts.precision >= 10) startingPerks.push('thunder_crit');
-  if (pts.arcane >= 10) startingPerks.push('cryo_lock');
-  if (pts.fortune >= 10) startingPerks.push('echo_bounce');
+  // Mastery and Paragon milestones unlock draft affinities rather than dumping free Wave-1 perks.
+  if (hLvl >= 3) pushAffinity(HERO_MASTERY[hero.id][0]);
+  if (hLvl >= 5) pushAffinity(HERO_MASTERY[hero.id][1]);
+  if (wLvl >= 3) pushAffinity(EQUIP_MASTERY[weaponDef.id]);
+  if (cLvl >= 3) pushAffinity(EQUIP_MASTERY[charmDef.id]);
+  if (pts.offense >= 10) pushAffinity('plasma_burn');
+  if (pts.precision >= 10) pushAffinity('thunder_crit');
+  if (pts.arcane >= 10) pushAffinity('frost_nova');
+  if (pts.fortune >= 10) pushAffinity('echo_bounce');
 
   // 7. Season Resonance (pure Ink Coin farming bonus — keeps leaderboard score fair!)
   const seasonSt = getSeasonState();
@@ -1224,6 +1225,7 @@ export function computeMetaBonuses(state: MetaState): MetaBonuses {
     coinMult,
     scoreBonusMult,
     startingPerks,
+    affinityPerks,
     bossKillHealShield,
     comboChargePulse,
     echoVolleyBonus,
