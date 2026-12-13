@@ -3,7 +3,9 @@ import {
   type BossArchetype,
   type GameMode,
   type TileKind,
+  type Tile,
 } from './types';
+import { WaveLayout, chooseBossColumn, type WaveSlot } from './waveLayout';
 
 export type WaveArchetype =
   | 'symmetric_cathedral'
@@ -57,6 +59,7 @@ export interface WaveHistory {
   contours: HpContour[];
   bossCols: number[];
   bossStyles: BossEscortStyle[];
+  pendingBossCol?: number;
 }
 
 export interface WaveGenerationMeta {
@@ -88,15 +91,18 @@ export interface NormalWaveInput {
   upperOccupancyRatio: number;
   rng: () => number;
   history: WaveHistory;
+  existing?: readonly Tile[];
 }
 
 export interface BossWaveInput {
+  bossCol?: number;
   wave: number;
   archetype: BossArchetype;
   crisisTier: number;
   suppressFreeAddBall: boolean;
   rng: () => number;
   history: WaveHistory;
+  existing?: readonly Tile[];
 }
 
 const ALL_ARCHETYPES: WaveArchetype[] = [
@@ -126,16 +132,6 @@ const ALL_BOSS_STYLES: BossEscortStyle[] = [
   'laser_battery',
   'asymmetric_swarm',
 ];
-
-const SOLID_SET = new Set<TileKind>([
-  'square',
-  'tri_tl',
-  'tri_tr',
-  'tri_bl',
-  'tri_br',
-  'bomb',
-  'boss_core',
-]);
 
 const TRI_KINDS: TileKind[] = ['tri_tl', 'tri_tr', 'tri_bl', 'tri_br'];
 
@@ -195,27 +191,8 @@ function shuffle<T>(arr: T[], rng: () => number): T[] {
   return arr;
 }
 
-export function mirrorTileKindX(kind: TileKind): TileKind {
-  switch (kind) {
-    case 'tri_tl':
-      return 'tri_tr';
-    case 'tri_tr':
-      return 'tri_tl';
-    case 'tri_bl':
-      return 'tri_br';
-    case 'tri_br':
-      return 'tri_bl';
-    default:
-      return kind;
-  }
-}
-
 function cellKey(col: number, row: number): string {
   return `${col},${row}`;
-}
-
-function isPlanSolid(kind: TileKind): boolean {
-  return SOLID_SET.has(kind);
 }
 
 /**
@@ -230,9 +207,6 @@ function computeContourMultiplier(
   focalCol: number,
   rng: () => number,
 ): number {
-  if (kind === 'bomb') {
-    return 0.52 + rng() * 0.14;
-  }
   const baseShapeMult = TRI_KINDS.includes(kind) ? 0.88 : 1.0;
   const distFromCenter = Math.abs(col - 3.5) / 3.5; // 0..1
   const distFromFocal = Math.abs(col - focalCol) / 7;
@@ -310,13 +284,12 @@ function pickSynergy(wave: number, mode: GameMode, rng: () => number, history: W
  * Generates an algorithmic 2D spatial field of draft cells across rows 1..maxDepth.
  * Each cell is tagged as 'solid' | 'tri' | 'pocket' (ideal gadget/bomb spot) | 'open'.
  */
-type DraftRole = 'solid' | 'tri' | 'pocket' | 'open';
+type DraftRole = WaveSlot['role'];
 
 interface DraftField {
   cells: Map<string, DraftRole>;
   focalCol: number;
   leanRight: boolean;
-  archetype: WaveArchetype;
 }
 
 function buildSpatialField(
@@ -588,582 +561,218 @@ function buildSpatialField(
     }
   }
 
-  return { cells, focalCol, leanRight, archetype };
+  return { cells, focalCol, leanRight };
 }
 
-/**
- * Procedurally synthesizes an infinite variety of Wave 1 (opening) or Normal Waves (Wave 2+),
- * dynamically adapting depth protrusions to live board occupancy and guaranteeing fairness invariants.
- */
+function addGadgets(
+  layout: WaveLayout, synergy: GadgetSynergy, opening: boolean, mode: GameMode, rng: () => number,
+): void {
+  const laser = (): TileKind => mode === 'zen' || rng() < 0.36 ? 'laser_cross' : rng() < 0.5 ? 'laser_h' : 'laser_v';
+  const devices: TileKind[] = [];
+  switch (synergy) {
+    case 'chain_demolition': devices.push('bomb', 'bomb', rng() < 0.6 ? laser() : 'splitter'); break;
+    case 'laser_grid': devices.push(laser(), rng() < 0.5 ? 'laser_v' : 'laser_h', rng() < 0.65 ? 'bomb' : 'splitter'); break;
+    case 'pinball_ricochet': devices.push('bumper', 'splitter', rng() < 0.7 ? 'bumper' : 'bomb'); break;
+    case 'prism_swarm': devices.push('splitter', rng() < 0.55 ? 'splitter' : 'laser_cross', 'bomb'); break;
+    case 'gravity_ambush': devices.push('black_hole', 'bomb', laser()); break;
+    case 'balanced_skirmish': devices.push('bomb', pickOne([laser(), 'bumper', 'splitter'] as const, rng)); break;
+  }
+  // The opening teaches the four basics. Prioritize one of each before duplicates.
+  if (opening) {
+    const basics: TileKind[] = ['bomb', 'splitter', 'laser_cross', 'bumper'];
+    for (const kind of basics) layout.device(kind, kind === 'bomb' ? 1 : 2);
+    if (synergy === 'chain_demolition') layout.device('bomb', 2, { chain: true });
+    else if (synergy !== 'balanced_skirmish') layout.device(devices[0]!, 1);
+    return;
+  }
+  if (mode === 'zen') devices.push(pickOne(['bomb', 'splitter', 'laser_cross', 'bumper'] as const, rng));
+  let placed = 0;
+  for (const kind of devices) {
+    if (layout.device(kind, kind === 'black_hole' ? 2 : 1, { chain: synergy === 'chain_demolition' })) placed++;
+  }
+  // A crowded board can exhaust a family's allowance. Offer a different interaction.
+  if (!placed) {
+    for (const kind of shuffle<TileKind>(['splitter', 'bumper', 'laser_cross', 'bomb'], rng)) {
+      if (layout.device(kind, 1)) break;
+    }
+  }
+}
+
 export function generateNormalWavePlan(input: NormalWaveInput): GeneratedWavePlan {
   const {
-    wave,
-    mode,
-    crisisTier,
-    eliteChanceBoost,
-    avoidBossCenter,
-    suppressFreeAddBall,
-    isOccupied,
-    upperOccupancyRatio,
-    rng,
-    history,
+    wave, mode, crisisTier, eliteChanceBoost, avoidBossCenter, suppressFreeAddBall,
+    isOccupied, upperOccupancyRatio, rng, history, existing = [],
   } = input;
 
-  const isOpening = wave === 1;
-  // Opening wave builds a rich 3-row arena; later waves spawn row 1 + opportunistic depth into row 2 (or 3 if very open)
-  const maxDepth = isOpening
-    ? 3
-    : upperOccupancyRatio < 0.22
-      ? 2
-      : upperOccupancyRatio < 0.45 && rng() < 0.6
-        ? 2
-        : 1;
-
+  const opening = wave === 1;
+  const maxDepth = opening ? 3
+    : upperOccupancyRatio < 0.22 || (upperOccupancyRatio < 0.45 && rng() < 0.6) ? 2 : 1;
   const archetype = pickFresh(ALL_ARCHETYPES, history.archetypes, 3, rng);
   const synergy = pickSynergy(wave, mode, rng, history);
   const contour = pickFresh(ALL_CONTOURS, history.contours, 2, rng);
   const flipped = rng() < 0.5;
   const shift = archetype === 'symmetric_cathedral' ? 0 : randInt(rng, 0, GRID_COLS - 1);
-
   const draft = buildSpatialField(archetype, maxDepth, rng);
-  const placements = new Map<string, GeneratedPlacement>();
-
-  const transformCol = (col: number): number => {
-    const mirrored = flipped ? GRID_COLS - 1 - col : col;
-    return (mirrored + shift) % GRID_COLS;
-  };
-
-  const canUse = (col: number, row: number): boolean => {
-    if (col < 0 || col >= GRID_COLS || row < 1 || row > 3) return false;
-    if (avoidBossCenter && row <= 2 && (col === 3 || col === 4)) return false;
-    if (isOccupied(col, row)) return false;
-    return !placements.has(cellKey(col, row));
-  };
-
+  const transformCol = (c: number) => ((flipped ? GRID_COLS - 1 - c : c) + shift) % GRID_COLS;
   const focalCol = transformCol(draft.focalCol);
-  const pocketSlots: Array<{ col: number; row: number }> = [];
 
-  // 1. Project draft field through geometric transforms into live open coordinates
-  const depthProtrusionLimit = isOpening ? 16 : maxDepth === 2 ? randInt(rng, 2, 4) : 0;
-  let depthUsed = 0;
-
-  // Process row 1 first, then row 2..3
+  // Two turns to go: row 1 will become the boss approach (row 3).
+  // One turn to go: keep both cells of the actual incoming footprint free.
+  const approach = mode === 'roguelite' && wave % 5 === 3;
+  const reserved = avoidBossCenter
+    ? history.pendingBossCol ?? chooseBossColumn(isOccupied, 1, history.bossCols, rng)
+    : undefined;
+  history.pendingBossCol = approach ? chooseBossColumn(isOccupied, 1, history.bossCols, rng) : reserved;
+  const lane = approach ? history.pendingBossCol! + randInt(rng, 0, 1) : reserved;
+  const slots: WaveSlot[] = [];
   for (let row = 1; row <= maxDepth; row++) {
-    const cols = Array.from({ length: GRID_COLS }, (_, i) => i);
-    if (row > 1) shuffle(cols, rng);
-
-    for (const rawCol of cols) {
-      const role = draft.cells.get(cellKey(rawCol, row));
-      if (!role || role === 'open') continue;
-      const col = transformCol(rawCol);
-      if (!canUse(col, row)) continue;
-
-      if (role === 'pocket') {
-        pocketSlots.push({ col, row });
-        continue;
-      }
-
-      if (row > 1) {
-        if (depthUsed >= depthProtrusionLimit) continue;
-        depthUsed++;
-      }
-
-      let kind: TileKind =
-        role === 'tri'
-          ? pickBevelKind(col, row, focalCol, flipped ? !draft.leanRight : draft.leanRight, rng)
-          : 'square';
-      if (flipped && role === 'tri') {
-        kind = mirrorTileKindX(kind);
-      }
-      const hpMult = computeContourMultiplier(contour, col, row, kind, focalCol, rng);
-      placements.set(cellKey(col, row), {
-        kind,
-        col,
-        row,
-        hpMult: isOpening ? hpMult * 0.85 : hpMult,
-      });
+    for (let c = 0; c < GRID_COLS; c++) {
+      const col = transformCol(c);
+      if (isOccupied(col, row)) continue;
+      if (reserved !== undefined && (col === reserved || col === reserved + 1)) continue;
+      slots.push({ col, row, role: draft.cells.get(cellKey(c, row)) ?? 'open' });
     }
   }
-
-  // Collect extra open slots in row 1..maxDepth as fallback pockets
-  for (let row = 1; row <= maxDepth; row++) {
-    for (let col = 0; col < GRID_COLS; col++) {
-      if (canUse(col, row) && !pocketSlots.some((p) => p.col === col && p.row === row)) {
-        pocketSlots.push({ col, row });
-      }
-    }
-  }
-  shuffle(pocketSlots, rng);
-
-  const popPocket = (preferRow?: number): { col: number; row: number } | null => {
-    if (preferRow !== undefined) {
-      const idx = pocketSlots.findIndex((p) => p.row === preferRow && canUse(p.col, p.row));
-      if (idx >= 0) return pocketSlots.splice(idx, 1)[0]!;
-    }
-    while (pocketSlots.length > 0) {
-      const slot = pocketSlots.shift()!;
-      if (canUse(slot.col, slot.row)) return slot;
-    }
-    return null;
-  };
-
-  // Helper to place a tile into a chosen pocket
-  const placeInPocket = (
-    kind: TileKind,
-    preferRow?: number,
-    value = 0,
-  ): GeneratedPlacement | null => {
-    const slot = popPocket(preferRow);
-    if (!slot) return null;
-    const hpMult = isPlanSolid(kind)
-      ? computeContourMultiplier(contour, slot.col, slot.row, kind, focalCol, rng)
-      : 1;
-    const item: GeneratedPlacement = {
-      kind,
-      col: slot.col,
-      row: slot.row,
-      hpMult: isOpening ? hpMult * 0.8 : hpMult,
-      value,
-    };
-    placements.set(cellKey(slot.col, slot.row), item);
-    return item;
-  };
-
-  // 2. Apply Procedural Gadget Synergy Compositor
-  const addBallVal = mode === 'zen' ? 2 : wave >= 6 && wave % 3 === 0 ? 2 : 1;
-
-  const placeSynergyGadgets = (): void => {
-    const laserKind = (): TileKind => {
-      const roll = rng();
-      if (mode === 'zen' || roll < 0.36) return 'laser_cross';
-      return roll < 0.68 ? 'laser_h' : 'laser_v';
-    };
-
-    switch (synergy) {
-      case 'chain_demolition': {
-        placeInPocket('bomb', 1);
-        placeInPocket('bomb', isOpening ? 3 : 1);
-        placeInPocket(rng() < 0.6 ? laserKind() : 'splitter', isOpening ? 2 : 1);
-        if (isOpening || mode === 'zen') placeInPocket('bumper', 2);
-        break;
-      }
-      case 'laser_grid': {
-        placeInPocket(laserKind(), 1);
-        placeInPocket(rng() < 0.55 ? 'laser_v' : 'laser_h', isOpening ? 2 : undefined);
-        placeInPocket(rng() < 0.65 ? 'bomb' : 'splitter', 1);
-        break;
-      }
-      case 'pinball_ricochet': {
-        placeInPocket('bumper', isOpening ? 2 : 1);
-        placeInPocket('splitter', isOpening ? 2 : 1);
-        if (rng() < 0.7 || isOpening) placeInPocket('bumper', isOpening ? 2 : undefined);
-        if (rng() < 0.55) placeInPocket('bomb', 1);
-        break;
-      }
-      case 'prism_swarm': {
-        placeInPocket('splitter', 1);
-        placeInPocket(rng() < 0.55 ? 'splitter' : 'laser_cross', isOpening ? 2 : undefined);
-        placeInPocket('bomb', 1);
-        break;
-      }
-      case 'gravity_ambush': {
-        // Place black hole off-center or row 2 so it creates curve shots without blocking everything
-        placeInPocket('black_hole', maxDepth >= 2 ? 2 : 1);
-        placeInPocket('bomb', 1);
-        placeInPocket(laserKind(), 1);
-        break;
-      }
-      case 'balanced_skirmish': {
-        placeInPocket('bomb', 1);
-        placeInPocket(pickOne(['laser_h', 'laser_v', 'laser_cross', 'bumper', 'splitter'] as const, rng), 1);
-        if (isOpening || mode === 'zen') {
-          placeInPocket(pickOne(['splitter', 'bumper', 'laser_cross'] as const, rng), 2);
-        }
-        break;
-      }
-    }
-
-    // Extra playful gadget on Zen waves
-    if (mode === 'zen' && !isOpening) {
-      const zenExtra = pickOne(['bomb', 'splitter', 'laser_cross', 'bumper'] as const, rng);
-      placeInPocket(zenExtra, 2);
-    }
-
-    // Opening wave always showcases iconic fun gadgets (bomb, splitter, laser, bumper)
-    if (isOpening) {
-      const existingKinds = new Set(Array.from(placements.values()).map((p) => p.kind));
-      if (!existingKinds.has('bomb')) placeInPocket('bomb', 1);
-      if (!existingKinds.has('splitter')) placeInPocket('splitter', 2);
-      if (!existingKinds.has('laser_cross') && !existingKinds.has('laser_h') && !existingKinds.has('laser_v')) {
-        placeInPocket('laser_cross', 2);
-      }
-      if (!existingKinds.has('bumper')) placeInPocket('bumper', 2);
-    }
-  };
-
-  placeSynergyGadgets();
-
-  // 3. Guarantee add_ball pickups (or replace with elite brick when suppressed by cursed bargain)
-  const targetAddBalls = suppressFreeAddBall ? 0 : isOpening ? 2 : 1;
-  let addBallCount = 0;
-  for (let i = 0; i < targetAddBalls; i++) {
-    const preferredRow = isOpening ? 2 : 1;
-    const placed = placeInPocket('add_ball', preferredRow, addBallVal);
-    if (placed) {
-      addBallCount++;
-    } else if (!isOpening) {
-      // If row 1 is full, convert a non-bomb row 1 solid into add_ball so player never starves
-      const candidates = Array.from(placements.values()).filter(
-        (p) => p.row === 1 && p.kind !== 'bomb' && p.kind !== 'add_ball',
-      );
-      if (candidates.length > 0) {
-        const victim = pickOne(candidates, rng);
-        victim.kind = 'add_ball';
-        victim.hpMult = 1;
-        victim.value = addBallVal;
-        addBallCount++;
-      }
-    }
-  }
-  if (suppressFreeAddBall && !isOpening) {
-    const eliteSub = placeInPocket('square', 1);
-    if (eliteSub) {
-      eliteSub.hpMult = 1.12;
-      eliteSub.elite = 'shield';
-      eliteSub.shieldHits = 1;
-    }
+  const layout = new WaveLayout(slots, existing, rng, undefined, lane, history.pendingBossCol);
+  const ballValue = mode === 'zen' || (wave >= 6 && wave % 3 === 0) ? 2 : 1;
+  if (!suppressFreeAddBall) {
+    layout.pickup(ballValue, opening);
+    if (opening) layout.pickup(ballValue, true);
   }
 
-  // 4. Fairness Verifier & Repair Pass
-  // 4a. Ensure minimum solid bricks (at least 3 on row 1 for normal waves, >= 6 total for Wave 1)
-  const minRow1Solids = isOpening ? 4 : 3;
-  let row1Solids = Array.from(placements.values()).filter(
-    (p) => p.row === 1 && isPlanSolid(p.kind),
-  ).length;
-  const repairCols = shuffle([0, 1, 2, 3, 4, 5, 6, 7], rng);
-  for (const col of repairCols) {
-    if (row1Solids >= minRow1Solids) break;
-    if (!canUse(col, 1)) continue;
-    const kind: TileKind = rng() < 0.28 ? pickBevelKind(col, 1, focalCol, draft.leanRight, rng) : 'square';
-    placements.set(cellKey(col, 1), {
-      kind,
-      col,
-      row: 1,
-      hpMult: computeContourMultiplier(contour, col, 1, kind, focalCol, rng) * (isOpening ? 0.85 : 1),
-    });
-    row1Solids++;
-  }
-
-  // 4b. Guarantee playable breachable lane: never seal all 8 cells of row 1 with non-bomb solid bricks
-  const row1NonBombSolids = Array.from(placements.values()).filter(
-    (p) => p.row === 1 && isPlanSolid(p.kind) && p.kind !== 'bomb',
+  // Use both the proposed shape and available area. Leave room for devices and
+  // an open route, instead of adding another complete rank to an already full board.
+  const bodySlots = slots.filter(s => s.role === 'solid' || s.role === 'tri').length;
+  const budget = opening ? Math.max(8, Math.min(11, bodySlots))
+    : Math.max(3, Math.min(8, bodySlots, Math.round(slots.length * 0.55)));
+  const extra = !opening && (suppressFreeAddBall || (wave >= 16 && mode === 'roguelite' && !avoidBossCenter)) ? 1 : 0;
+  const target = Math.max(3, Math.min(budget + extra, slots.length - (suppressFreeAddBall ? 1 : 2)));
+  layout.monsters(
+    target, opening ? 4 : 3,
+    s => pickBevelKind(s.col, s.row, focalCol, flipped ? !draft.leanRight : draft.leanRight, rng),
+    (s, kind) => computeContourMultiplier(contour, s.col, s.row, kind, focalCol, rng) * (opening ? 0.85 : 1),
   );
-  if (row1NonBombSolids.length >= GRID_COLS) {
-    const crack = pickOne(row1NonBombSolids, rng);
-    crack.kind = 'bomb';
-    crack.hpMult = 0.56;
-  }
+  addGadgets(layout, synergy, opening, mode, rng);
 
-  // 4c. On Wave 1, guarantee at least 6 total solids across rows 1..3
-  if (isOpening) {
-    let totalSolids = Array.from(placements.values()).filter((p) => isPlanSolid(p.kind)).length;
-    for (let row = 1; row <= 3 && totalSolids < 6; row++) {
-      for (const col of shuffle([0, 1, 2, 3, 4, 5, 6, 7], rng)) {
-        if (totalSolids >= 6) break;
-        if (!canUse(col, row)) continue;
-        placements.set(cellKey(col, row), {
-          kind: rng() < 0.35 ? pickOne(TRI_KINDS, rng) : 'square',
-          col,
-          row,
-          hpMult: 0.78 + rng() * 0.16,
-        });
-        totalSolids++;
-      }
+  if (mode === 'roguelite' && !opening) {
+    const shield = crisisTier >= 4 && wave >= 11 ? 2 : 1;
+    const regen = crisisTier >= 3 ? 0.28 : 0.22;
+    const pool: EliteAffix[] = wave >= 11 ? ['shield', 'regen', 'blitz'] : ['shield', 'regen'];
+    // Prefer missing affixes, so short waves do not always omit the last one.
+    if (wave >= 6) {
+      shuffle(pool, rng).sort((a, b) => layout.eliteCount(a) - layout.eliteCount(b));
+      for (const affix of pool) layout.elite(affix, affix === 'regen' ? regen : shield);
     }
-  }
-
-  // 5. Procedural Chapter & Crisis Elite Modifiers (Roguelite Wave 4+)
-  const list = Array.from(placements.values());
-  if (mode === 'roguelite' && !isOpening) {
-    const eligibleSolids = shuffle(
-      list.filter((p) => (p.kind === 'square' || TRI_KINDS.includes(p.kind)) && !p.elite),
-      rng,
-    );
-
-    const assignElite = (target: GeneratedPlacement, affix: EliteAffix): void => {
-      target.elite = affix;
-      if (affix === 'shield') {
-        target.shieldHits = crisisTier >= 4 && wave >= 11 ? 2 : 1;
-      } else if (affix === 'regen') {
-        target.regenRate = crisisTier >= 3 ? 0.28 : 0.22;
-      }
-    };
-
-    let idx = 0;
-    if (wave >= 6 && idx < eligibleSolids.length) {
-      assignElite(eligibleSolids[idx++]!, 'shield');
-      if (idx < eligibleSolids.length) {
-        assignElite(eligibleSolids[idx++]!, 'regen');
-      }
+    if (wave >= 11) {
+      if (synergy !== 'gravity_ambush' && rng() < 0.45) layout.device('black_hole', 2);
     }
-
-    if (wave >= 11 && idx < eligibleSolids.length) {
-      assignElite(eligibleSolids[idx++]!, 'blitz');
-      // Extra black hole hazard if wave didn't already roll gravity_ambush
-      const hasHole = list.some((p) => p.kind === 'black_hole');
-      if (!hasHole && rng() < 0.45) {
-        const holeSlot = popPocket(2) ?? popPocket(1);
-        if (holeSlot) {
-          list.push({
-            kind: 'black_hole',
-            col: holeSlot.col,
-            row: holeSlot.row,
-            hpMult: 1,
-          });
-        }
-      }
-    }
-
+    if (suppressFreeAddBall) layout.elite('shield', 1);
     if (wave >= 4 && eliteChanceBoost > 0) {
-      const extraCount =
-        wave >= 16
-          ? Math.min(2, eligibleSolids.length - idx)
-          : idx < eligibleSolids.length && rng() < 0.55 + eliteChanceBoost
-            ? 1
-            : 0;
-      for (let i = 0; i < extraCount && idx < eligibleSolids.length; i++) {
-        const affixPool: EliteAffix[] = wave >= 11 ? ['shield', 'regen', 'blitz'] : ['shield', 'regen'];
-        assignElite(eligibleSolids[idx++]!, pickOne(affixPool, rng));
+      const extraElites = wave >= 16 ? 2 : rng() < 0.55 + eliteChanceBoost ? 1 : 0;
+      for (let i = 0; i < extraElites; i++) {
+        const affix = pickOne(pool, rng);
+        layout.elite(affix, affix === 'regen' ? regen : shield);
       }
     }
-
-    // Wave 16+ endless pressure vanguard
-    if (wave >= 16 && !avoidBossCenter) {
-      const extraSlot = popPocket(2);
-      if (extraSlot) {
-        list.push({
-          kind: 'square',
-          col: extraSlot.col,
-          row: extraSlot.row,
-          hpMult: 0.95,
-          elite: 'shield',
-          shieldHits: 1,
-        });
-      }
-    }
+    if (wave >= 16 && !avoidBossCenter) layout.elite('shield', 1);
   }
 
-  return {
-    placements: list,
-    meta: {
-      archetype,
-      synergy,
-      contour,
-      flipped,
-      shift,
-    },
-  };
+  return { placements: layout.placements, meta: { archetype, synergy, contour, flipped, shift } };
 }
 
-/**
- * Procedurally synthesizes a Boss Arena wave:
- * randomized 2x2 Boss anchor column (2, 3, or 4) + procedural escort formation
- * + archetype-flavored gadgets + dynamic elite bodyguards.
- */
-export function generateBossWavePlan(input: BossWaveInput): {
-  bossCol: number;
-  placements: GeneratedPlacement[];
-  meta: WaveGenerationMeta;
-} {
-  const { wave, archetype, crisisTier, suppressFreeAddBall, rng, history } = input;
-
-  // Pick a fresh Boss anchor column among [2, 3, 4] so Boss isn't always dead-center!
-  const bossCol = pickFresh([2, 3, 4] as const, history.bossCols, 1, rng);
+export function generateBossWavePlan(input: BossWaveInput): GeneratedWavePlan & { bossCol: number } {
+  const { wave, archetype, crisisTier, suppressFreeAddBall, rng, history, existing = [] } = input;
+  const bossCol = input.bossCol ?? history.pendingBossCol ?? chooseBossColumn(
+    (c, r) => existing.some(t => c >= t.col && c < t.col + t.widthCells && r >= t.row && r < t.row + t.heightCells),
+    2, history.bossCols, rng,
+  );
+  history.pendingBossCol = undefined;
+  history.bossCols = [bossCol];
   const style = pickFresh(ALL_BOSS_STYLES, history.bossStyles, 3, rng);
   const contour = pickFresh(ALL_CONTOURS, history.contours, 2, rng);
   const flipped = rng() < 0.5;
-
-  const placements = new Map<string, GeneratedPlacement>();
-  const isBossCell = (col: number, row: number): boolean =>
-    col >= bossCol && col <= bossCol + 1 && row >= 1 && row <= 2;
-
-  const tryAdd = (
-    kind: TileKind,
-    col: number,
-    row: number,
-    hpMult: number,
-    extra?: Partial<GeneratedPlacement>,
-  ): GeneratedPlacement | null => {
-    if (col < 0 || col >= GRID_COLS || row < 1 || row > 3) return null;
-    if (isBossCell(col, row)) return null;
-    const key = cellKey(col, row);
-    if (placements.has(key)) return null;
-    const item: GeneratedPlacement = {
-      kind,
-      col,
-      row,
-      hpMult,
-      ...extra,
-    };
-    placements.set(key, item);
-    return item;
+  const left = bossCol - 1, right = bossCol + 2;
+  const inner = flipped ? bossCol + 1 : bossCol;
+  const outer = flipped ? bossCol : bossCol + 1;
+  const far = GRID_COLS - 1;
+  const slots: WaveSlot[] = [];
+  for (let row = 1; row <= 3; row++) {
+    for (let col = 0; col < GRID_COLS; col++) slots.push({ col, row, role: 'open' });
+  }
+  const mark = (col: number, row: number, role: WaveSlot['role']): void => {
+    slots[(row - 1) * GRID_COLS + col]!.role = role;
   };
-
-  // Available flank columns on left (0..bossCol-1) and right (bossCol+2..7)
-  const leftCols: number[] = [];
-  for (let c = 0; c < bossCol; c++) leftCols.push(c);
-  const rightCols: number[] = [];
-  for (let c = bossCol + 2; c < GRID_COLS; c++) rightCols.push(c);
-
-  const nearLeft = leftCols[leftCols.length - 1]; // bossCol - 1
-  const farLeft = leftCols[0]; // 0
-  const nearRight = rightCols[0]; // bossCol + 2
-  const farRight = rightCols[rightCols.length - 1]; // 7
-
-  const flankShieldElite = wave >= 10 ? ({ elite: 'shield' as const, shieldHits: 1 }) : {};
-  const flankRegenElite = wave >= 15 ? ({ elite: 'regen' as const, regenRate: 0.2 }) : {};
-  const blitzElite = wave >= 15 && crisisTier >= 2 ? ({ elite: 'blitz' as const }) : {};
-
-  let synergy: GadgetSynergy = 'balanced_skirmish';
-
+  const devices: Array<[TileKind, number, number]> = [];
+  let synergy: GadgetSynergy;
+  let guardCount = 4;
   switch (style) {
-    case 'flank_pincers': {
+    case 'flank_pincers':
       synergy = 'chain_demolition';
-      if (nearLeft !== undefined) tryAdd('square', nearLeft, 1, 1.05, flankShieldElite);
-      if (nearRight !== undefined) tryAdd('square', nearRight, 1, 1.05, flankShieldElite);
-      if (farLeft !== undefined) tryAdd('tri_br', farLeft, 1, 0.88, flankRegenElite);
-      if (farRight !== undefined) tryAdd('tri_bl', farRight, 1, 0.88, flankRegenElite);
-      for (const c of leftCols) tryAdd('bomb', c, 1, 0.58);
-      for (const c of rightCols) tryAdd('bomb', c, 1, 0.58);
-      if (nearLeft !== undefined) tryAdd('laser_v', nearLeft, 2, 1);
-      if (nearRight !== undefined) tryAdd('laser_v', nearRight, 2, 1);
+      mark(left, 1, 'solid'); mark(right, 1, 'solid');
+      mark(0, 1, 'tri'); mark(far, 1, 'tri');
+      devices.push(['bomb', 2, left], ['bomb', 2, right], ['laser_v', 3, left], ['laser_v', 3, right]);
       break;
-    }
-
-    case 'angled_bunker': {
+    case 'angled_bunker':
       synergy = 'pinball_ricochet';
-      // Angled bevel deflectors banking shots straight into the Boss's flanks!
-      if (nearLeft !== undefined) tryAdd('tri_bl', nearLeft, 2, 0.92, flankShieldElite);
-      if (nearRight !== undefined) tryAdd('tri_br', nearRight, 2, 0.92, flankShieldElite);
-      if (farLeft !== undefined) tryAdd('square', farLeft, 1, 1.0, flankRegenElite);
-      if (farRight !== undefined) tryAdd('square', farRight, 1, 1.0, flankRegenElite);
-      if (nearLeft !== undefined) tryAdd('bumper', nearLeft, 1, 1);
-      if (nearRight !== undefined) tryAdd('bumper', nearRight, 1, 1);
-      // Protective lower vanguard under one side of Boss
-      tryAdd(flipped ? 'tri_tr' : 'tri_tl', flipped ? bossCol + 1 : bossCol, 3, 0.95);
-      tryAdd('splitter', flipped ? bossCol : bossCol + 1, 3, 1);
+      guardCount = 5;
+      mark(left, 2, 'tri'); mark(right, 2, 'tri');
+      mark(0, 1, 'solid'); mark(far, 1, 'solid');
+      mark(inner, 3, 'tri');
+      devices.push(['bumper', 1, left], ['bumper', 1, right], ['splitter', 3, outer]);
       break;
-    }
-
-    case 'pinball_cage': {
+    case 'pinball_cage':
       synergy = 'pinball_ricochet';
-      if (nearLeft !== undefined) tryAdd('bumper', nearLeft, 2, 1);
-      if (nearRight !== undefined) tryAdd('bumper', nearRight, 2, 1);
-      if (nearLeft !== undefined) tryAdd('square', nearLeft, 1, 1.05, flankShieldElite);
-      if (nearRight !== undefined) tryAdd('square', nearRight, 1, 1.05, flankShieldElite);
-      if (farLeft !== undefined) tryAdd('splitter', farLeft, 2, 1);
-      if (farRight !== undefined) tryAdd('tri_bl', farRight, 1, 0.88);
-      tryAdd('bomb', bossCol, 3, 0.6);
-      tryAdd('tri_br', bossCol + 1, 3, 0.88, blitzElite);
+      mark(left, 1, 'solid'); mark(right, 1, 'solid');
+      mark(flipped ? 0 : far, 1, 'tri'); mark(outer, 3, 'tri');
+      devices.push(['bumper', 2, left], ['bumper', 2, right], ['splitter', 2, flipped ? far : 0], ['bomb', 3, inner]);
       break;
-    }
-
-    case 'demolition_ring': {
+    case 'demolition_ring':
       synergy = 'chain_demolition';
-      // Explosive ring flanking the Boss — rewards precision chain detonations!
-      if (nearLeft !== undefined) tryAdd('bomb', nearLeft, 1, 0.56);
-      if (nearRight !== undefined) tryAdd('bomb', nearRight, 1, 0.56);
-      if (nearLeft !== undefined) tryAdd('bomb', nearLeft, 2, 0.58);
-      if (nearRight !== undefined) tryAdd('bomb', nearRight, 2, 0.58);
-      if (farLeft !== undefined) tryAdd('square', farLeft, 1, 1.08, flankShieldElite);
-      if (farRight !== undefined) tryAdd('square', farRight, 1, 1.08, flankShieldElite);
-      tryAdd('laser_cross', flipped ? bossCol : bossCol + 1, 3, 1);
+      guardCount = 3;
+      mark(0, 1, 'solid'); mark(far, 1, 'solid'); mark(outer, 3, 'tri');
+      devices.push(['bomb', 1, left], ['bomb', 2, left], ['laser_cross', 3, inner]);
       break;
-    }
-
-    case 'laser_battery': {
+    case 'laser_battery':
       synergy = 'laser_grid';
-      // High-tech laser crossfire aimed right through the Boss's row and columns!
-      if (farLeft !== undefined) tryAdd('laser_h', farLeft, 2, 1);
-      if (farRight !== undefined) tryAdd('laser_h', farRight, 2, 1);
-      if (nearLeft !== undefined) tryAdd('square', nearLeft, 1, 1.05, flankShieldElite);
-      if (nearRight !== undefined) tryAdd('square', nearRight, 1, 1.05, flankShieldElite);
-      tryAdd('laser_v', bossCol, 3, 1);
-      tryAdd('square', bossCol + 1, 3, 0.92, flankRegenElite);
-      if (nearLeft !== undefined) tryAdd('bomb', nearLeft, 2, 0.6);
-      if (nearRight !== undefined) tryAdd('splitter', nearRight, 2, 1);
+      guardCount = 3;
+      mark(left, 1, 'solid'); mark(right, 1, 'solid'); mark(outer, 3, 'tri');
+      devices.push(['laser_h', 2, flipped ? far : 0], ['laser_v', 3, inner], ['bomb', 2, left], ['splitter', 2, right]);
       break;
-    }
-
-    case 'asymmetric_swarm': {
+    case 'asymmetric_swarm':
       synergy = wave >= 11 ? 'gravity_ambush' : 'prism_swarm';
-      const heavyCols = flipped ? rightCols : leftCols;
-      const trickCols = flipped ? leftCols : rightCols;
-      for (const c of heavyCols) {
-        tryAdd(rng() < 0.35 ? 'tri_bl' : 'square', c, 1, 1.0, flankShieldElite);
-        if (rng() < 0.65) tryAdd('bomb', c, 2, 0.58);
+      guardCount = 5;
+      for (let c = 0; c < GRID_COLS; c++) {
+        if (c >= bossCol && c < bossCol + 2) continue;
+        const heavy = flipped ? c > bossCol : c < bossCol;
+        mark(c, heavy ? 1 : 2, heavy ? 'solid' : 'tri');
       }
-      for (const c of trickCols) {
-        tryAdd(c === trickCols[0] ? 'splitter' : 'bumper', c, 1, 1);
-        if (wave >= 11 && c === trickCols[trickCols.length - 1]) {
-          tryAdd('black_hole', c, 2, 1);
-        } else {
-          tryAdd('tri_br', c, 2, 0.88, flankRegenElite);
-        }
-      }
-      tryAdd('laser_v', bossCol + (flipped ? 0 : 1), 3, 1);
+      devices.push(['splitter', 1, flipped ? 0 : far], ['bumper', 2, flipped ? far : 0],
+        ['laser_v', 3, inner], [wave >= 11 ? 'black_hole' : 'bomb', 2, flipped ? left : right]);
       break;
-    }
   }
 
-  // Boss archetype signature spice
-  if (archetype === 'overmind' && wave >= 10) {
-    const openCols = shuffle([...leftCols, ...rightCols], rng);
-    for (const c of openCols) {
-      if (tryAdd('splitter', c, 2, 1)) break;
-    }
-  } else if (archetype === 'sovereign' && wave >= 15) {
-    const openCols = shuffle([...leftCols, ...rightCols], rng);
-    for (const c of openCols) {
-      if (tryAdd('black_hole', c, 2, 1)) break;
-    }
-  } else if (archetype === 'titan' && wave >= 20) {
-    const openCols = shuffle([...leftCols, ...rightCols], rng);
-    for (const c of openCols) {
-      if (tryAdd('bomb', c, 2, 0.58)) break;
-    }
-  }
+  for (const [, row, col] of devices) mark(col, row, 'pocket');
+  const layout = new WaveLayout(slots, existing, rng, bossCol);
+  if (!suppressFreeAddBall) layout.pickup(1, false);
+  layout.monsters(
+    guardCount, 0,
+    s => pickBevelKind(s.col, s.row, inner, flipped, rng),
+    (s, kind) => computeContourMultiplier(contour, s.col, s.row, kind, inner, rng),
+  );
+  if (wave >= 10 || suppressFreeAddBall) layout.elite('shield', 1);
+  if (wave >= 15) layout.elite('regen', 0.2);
+  if (wave >= 15 && crisisTier >= 2 && guardCount >= 4) layout.elite('blitz', 1);
+  if (wave >= 10 && guardCount >= 4) layout.elite('shield', 1);
 
-  // Guarantee accessible add_ball pickup unless suppressed by abyss bargain
-  if (!suppressFreeAddBall) {
-    const ballCandidates = shuffle(
-      [
-        { c: farLeft ?? 0, r: 2 },
-        { c: farRight ?? 7, r: 2 },
-        { c: farLeft ?? 0, r: 3 },
-        { c: farRight ?? 7, r: 3 },
-        { c: nearLeft ?? 1, r: 3 },
-        { c: nearRight ?? 6, r: 3 },
-      ],
-      rng,
-    );
-    for (const slot of ballCandidates) {
-      if (tryAdd('add_ball', slot.c, slot.r, 1, { value: 1 })) {
-        break;
-      }
-    }
+  if (archetype === 'overmind') layout.device('splitter', 2);
+  if (archetype === 'sovereign') layout.device('black_hole', 2);
+  for (const [kind, row, col] of devices) {
+    layout.device(kind, row, { chain: style === 'demolition_ring', preferCol: col });
   }
-
+  if (archetype === 'titan') layout.device('bomb', 2);
   return {
     bossCol,
-    placements: Array.from(placements.values()),
-    meta: {
-      archetype: style,
-      synergy,
-      contour,
-      flipped,
-      shift: 0,
-      bossCol,
-    },
+    placements: layout.placements,
+    meta: { archetype: style, synergy, contour, flipped, shift: 0, bossCol },
   };
 }

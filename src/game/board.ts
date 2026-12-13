@@ -11,6 +11,7 @@ import {
   type TileKind,
 } from './types';
 import { tileRect } from './physics';
+import { canPlaceBlackHole, chooseBossColumn, WaveLayout, type WaveSlot } from './waveLayout';
 import { getCrisisTierConfig, getStageInfo } from './perks';
 import {
   createEntropySeed,
@@ -319,7 +320,14 @@ export class BoardManager {
 
     if (isBossWave) {
       const profile = bossProfileForWave(wave);
+      const reserved = this.waveHistory.pendingBossCol;
+      const bossCol = reserved !== undefined && !this.isOccupied(reserved, 1, 2, 2)
+        ? reserved
+        : chooseBossColumn((c, r) => this.isOccupied(c, r, 1, 1), 2, this.waveHistory.bossCols, rng);
+      this.clearBossFootprint(bossCol);
       const bossPlan = generateBossWavePlan({
+        bossCol,
+        existing: this.tiles,
         wave,
         archetype: profile.archetype,
         crisisTier: tierCfg.tier,
@@ -327,8 +335,6 @@ export class BoardManager {
         rng,
         history: this.waveHistory,
       });
-
-      this.clearBossFootprint(bossPlan.bossCol);
 
       const bossHp = Math.max(
         75,
@@ -371,34 +377,13 @@ export class BoardManager {
       suppressFreeAddBall,
       isOccupied: (col, row) => this.isOccupied(col, row, 1, 1),
       upperOccupancyRatio: this.getUpperOccupancyRatio(),
+      existing: this.tiles,
       rng,
       history: this.waveHistory,
     });
 
     for (const spec of plan.placements) {
       this.applyGeneratedPlacement(spec, scaledHp);
-    }
-
-    // Final safety guarantee for add_ball & minimum solids if board was heavily pre-occupied
-    if (!suppressFreeAddBall) {
-      const hasAddBall = this.tiles.some((t) => t.kind === 'add_ball' && t.row <= 2);
-      if (!hasAddBall) {
-        const val = mode === 'zen' ? 2 : wave >= 6 && wave % 3 === 0 ? 2 : 1;
-        for (const col of [0, 7, 2, 5, 1, 6, 3, 4]) {
-          if (avoidBossCenter && (col === 3 || col === 4)) continue;
-          if (this.placeTile('add_ball', col, 1, 1, val)) {
-            break;
-          }
-        }
-      }
-    }
-
-    let solidCount = this.tiles.filter((t) => isSolidTile(t.kind) && t.row === 1).length;
-    for (let col = 0; col < GRID_COLS && solidCount < 3; col++) {
-      if (avoidBossCenter && (col === 3 || col === 4)) continue;
-      if (this.placeTile('square', col, 1, scaledHp(1))) {
-        solidCount++;
-      }
     }
 
     this.lastWaveMeta = plan.meta;
@@ -757,7 +742,7 @@ export class BoardManager {
     } else if (arch === 'sovereign') {
       boss.shieldHp = (boss.shieldHp ?? 0) + 1;
       for (const col of [2, 5, 1, 6]) {
-        if (this.placeTile('black_hole', col, 5, 1)) {
+        if (canPlaceBlackHole({ col, row: 5 }, this.tiles) && this.placeTile('black_hole', col, 5, 1)) {
           break;
         }
       }
@@ -894,7 +879,7 @@ export class BoardManager {
     });
 
     for (const v of victims) {
-      if (v.hp > 0 && this.tiles.includes(v)) {
+      if (v.hp > 0) {
         this.damageTile(v, blastDamage, onEvent, false, { combo });
       }
     }
@@ -902,19 +887,24 @@ export class BoardManager {
 
   /** Drops high-blast bombs onto free cells (used by Fusion Core Overdrive Ultimate). */
   spawnBonusBombs(count: number, blastPower: number): number {
-    let placed = 0;
-    const preferredRows = [3, 4, 2, 5, 1];
-    const preferredCols = [3, 4, 2, 5, 1, 6, 0, 7];
-    for (const row of preferredRows) {
-      for (const col of preferredCols) {
-        if (placed >= count) return placed;
-        const bomb = this.placeTile('bomb', col, row, 2, Math.max(18, Math.round(blastPower)));
-        if (bomb) {
-          placed++;
-        }
+    const slots: WaveSlot[] = [];
+    const reserved = this.waveHistory.pendingBossCol;
+    const boss = this.getBossTile();
+    for (let row = 1; row <= 6; row++) {
+      for (let col = 0; col < GRID_COLS; col++) {
+        if (row <= 2 && reserved !== undefined && (col === reserved || col === reserved + 1)) continue;
+        if (boss && row === boss.row + boss.heightCells && (col === boss.col || col === boss.col + 1)) continue;
+        slots.push({ row, col, role: 'open' });
       }
     }
-    return placed;
+    const layout = new WaveLayout(slots, this.tiles, this.rng);
+    for (let i = 0; i < count; i++) {
+      if (!layout.device('bomb', 3, { airdrop: true })) break;
+    }
+    for (const { col, row } of layout.placements) {
+      this.placeTile('bomb', col, row, 2, Math.max(18, Math.round(blastPower)));
+    }
+    return layout.placements.length;
   }
 
   /** Fires a vertical support laser along `col` (used by Thunder Core Ultimate & Combo Overclock). */
@@ -939,7 +929,7 @@ export class BoardManager {
       (c) => isSolidTile(c.kind) && c.hp > 0 && c.col <= col && c.col + c.widthCells - 1 >= col,
     );
     for (const target of targets) {
-      if (target.hp > 0 && this.tiles.includes(target)) {
+      if (target.hp > 0) {
         this.damageTile(target, damage, onEvent, true, source);
       }
     }
@@ -1012,7 +1002,8 @@ export class BoardManager {
       onEvent?.({ type: 'laser_fire', ...beam });
     }
 
-    const targets = new Set<Tile>();
+    // Snapshot before applying damage, since a blast can remove later targets.
+    const targets: Tile[] = [];
     for (const candidate of this.tiles) {
       if (!isSolidTile(candidate.kind) || candidate.hp <= 0) {
         continue;
@@ -1026,12 +1017,12 @@ export class BoardManager {
         candidate.col <= tile.col &&
         candidate.col + candidate.widthCells - 1 >= tile.col;
       if (hitsRow || hitsCol) {
-        targets.add(candidate);
+        targets.push(candidate);
       }
     }
 
     for (const target of targets) {
-      if (target.hp > 0 && this.tiles.includes(target)) {
+      if (target.hp > 0) {
         this.damageTile(target, damage, onEvent, false, source);
       }
     }
