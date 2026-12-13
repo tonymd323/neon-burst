@@ -312,7 +312,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     school: 'flame',
     role: 'trigger',
     description: '超载充能速度 +22%/层，超载冲击波威力 +0.25×/层',
-    circuitDesc: '【槽② 触发】黄金超载弹命中及每蓄满 25% 能量激发槽③载荷',
+    circuitDesc: '【槽② 触发】黄金球命中或充能达到 25%、50%、75%、100% 时触发连招。每档每轮最多触发一次',
     maxStacks: 3,
   },
   combo_overclock: {

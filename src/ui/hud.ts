@@ -406,6 +406,7 @@ export class GameHUD {
   private prevFastForward: boolean | null = null;
   private prevFinishEmphasized: boolean | null = null;
   private prevOverdrivePct = -1;
+  private prevOverdrivePower = 100;
   private prevOverdriveReady: boolean | null = null;
   private prevOverdriveArmed: boolean | null = null;
   private prevDanger: boolean | null = null;
@@ -2405,7 +2406,9 @@ export class GameHUD {
       '第 17 波起，闪电怪会蓄力。黄色数字是剩余轮数，红色闪电是本轮伤害。打碎它就能阻止攻击。',
       '第 25、45 波起，首领狂暴倒计时各缩短一轮，最少 3 轮。',
       '先扣盾再扣血。第 5、10 波击败首领回 1 盾，此后需要装备破阵回盾模块。击杀修盾每两波最多一次。',
-      '肉鸽每轮可以放一次大招。再充满时，能量会留到下一轮。',
+      '满能量就能放大招。同轮冲击波威力依次为 100%、50%、25%，之后为 12%。没用的能量留到下轮，威力恢复到 100%。',
+      '第二次照常充能。第三次需要 12 倍能量，此后每次需求再乘 4。下轮恢复正常。',
+      '连放时雷霆追加一道激光，聚变引爆已有炸弹。黄金球强化不叠加。',
       '深渊试炼按场上怪物设目标。清光怪物也算成功，炸弹不计。触底或闪电造成伤害时，试炼不会重复扣血。',
     ]);
     for (const e of [...BOSS_EVENTS, ...ABYSS_POWERS]) entry(basics, badge(e.id, e.name), [e.description]);
@@ -3077,11 +3080,14 @@ export class GameHUD {
     const pct = Math.max(0, Math.min(100, Math.floor(snapshot.overdriveCharge)));
     if (
       pct !== this.prevOverdrivePct ||
+      snapshot.overdrivePower !== this.prevOverdrivePower ||
       snapshot.overdriveReady !== this.prevOverdriveReady ||
       snapshot.overdriveArmed !== this.prevOverdriveArmed ||
       snapshot.starterCore !== this.prevStarterCore
     ) {
       this.prevOverdrivePct = pct;
+      this.prevOverdrivePower = snapshot.overdrivePower;
+      const recast = snapshot.overdrivePower < 100;
       this.prevOverdriveReady = snapshot.overdriveReady;
       this.prevOverdriveArmed = snapshot.overdriveArmed;
       this.prevStarterCore = snapshot.starterCore;
@@ -3104,11 +3110,11 @@ export class GameHUD {
         this.overdriveBtn.disabled = true;
       } else if (snapshot.overdriveReady) {
         this.overdriveFill.style.width = '100%';
-        this.overdriveLabel.replaceChildren(emblem(skillArt), ` ${ultName} · 点击释放！`);
+        this.overdriveLabel.replaceChildren(emblem(skillArt), recast ? ` 再放一次 · 威力 ${snapshot.overdrivePower}%` : ` ${ultName} · 点击释放！`);
         this.overdriveBtn.disabled = false;
       } else {
         this.overdriveFill.style.width = `${pct}%`;
-        this.overdriveLabel.replaceChildren(emblem(skillArt), pct === 100 ? ' 下一轮可用' : ` ${ultName} ${pct}%`);
+        this.overdriveLabel.replaceChildren(emblem(skillArt), recast ? ` 连放充能 ${pct}%` : ` ${ultName} ${pct}%`);
         this.overdriveBtn.disabled = true;
       }
     }

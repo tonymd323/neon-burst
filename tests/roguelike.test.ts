@@ -75,7 +75,8 @@ function makeTile(overrides: Partial<Tile> & Pick<Tile, 'id' | 'kind' | 'col' | 
 function resolveIntermissionChoices(engine: GameEngine): void {
   const cur = engine.getSnapshot();
   if (cur.phase === 'PERK_SELECT') {
-    engine.selectPerk(cur.perkChoices[0]!.id);
+    // Glass Cannon changes the starting shield under test.
+    engine.selectPerk(cur.perkChoices.find(p => p.id !== 'glass_cannon')!.id);
   } else if (cur.phase === 'REMODEL_SELECT') {
     engine.selectWeaponRemodel(cur.remodelChoices[0]!.id);
   } else if (cur.phase === 'EVENT_SELECT') {
@@ -1602,5 +1603,60 @@ describe('Encounter balance', () => {
     b.damageTile(w,10);
     b.advanceRoguelikeTurn();
     expect(w.shieldHp).toBe(0);
+  });
+});
+
+describe('overdrive recasts', () => {
+  function setup() {
+    const e = new GameEngine();
+    e.startGame('roguelite');
+    const target = makeTile({ id: 500, kind: 'square', col: 0, row: 3, hp: 10000, maxHp: 10000 });
+    e.board.tiles = [target];
+    const meter = e as unknown as { overdriveCharge: number; chargeOverdrive: (gain: number) => void };
+    meter.overdriveCharge = 100;
+    return { e, meter, target };
+  }
+
+  it('scales repeat hits without a cast cap, self-charging or stacking gold damage', () => {
+    const { e, meter, target } = setup();
+    e.updateAim(200, 180);
+    e.launchAim();
+    e.update(0.016);
+    const ball = e.balls.find(b => b.active)!;
+    let gold = 0;
+    let full = 0;
+    for (const power of [100, 50, 25, 12, 12]) {
+      meter.overdriveCharge = 100;
+      const hp = target.hp;
+      expect(e.getSnapshot()).toMatchObject({overdriveReady: true, overdrivePower: power});
+      expect(e.activateOverdrive()).toBe(true);
+      expect(e.activateOverdrive()).toBe(false);
+      if (!full) {
+        full = hp - target.hp;
+        gold = ball.damage;
+      }
+      expect(target.hp).toBe(hp - Math.round(full * power / 100));
+      expect(ball.damage).toBe(gold);
+      expect(meter.overdriveCharge).toBe(0);
+    }
+  });
+
+  it('counts a pre-launch cast, slows repeated refills and banks unused charge at full power', () => {
+    const { e, meter } = setup();
+    expect(e.activateOverdrive()).toBe(true);
+    e.updateAim(200, 180);
+    e.launchAim();
+    meter.chargeOverdrive(20);
+    const second = meter.overdriveCharge;
+    meter.chargeOverdrive(500);
+    expect(e.getSnapshot().overdriveReady).toBe(true);
+    expect(e.activateOverdrive()).toBe(true);
+    meter.chargeOverdrive(20);
+    expect(meter.overdriveCharge).toBeCloseTo(second / 12);
+    meter.chargeOverdrive(5000);
+    expect(e.getSnapshot().overdriveReady).toBe(true);
+    e.recallBalls();
+    expect(e.getSnapshot()).toMatchObject({overdriveReady: true, overdrivePower: 100, overdriveCharge: 100});
+    expect(e.activateOverdrive()).toBe(true);
   });
 });

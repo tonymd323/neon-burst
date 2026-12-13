@@ -518,6 +518,7 @@ export interface GameSnapshot {
   maxCombo: number;
   overdriveCharge: number;
   overdriveReady: boolean;
+  overdrivePower: number;
   overdriveArmed: boolean;
   fastForward: boolean;
   finishingVolley: boolean;

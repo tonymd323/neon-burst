@@ -45,21 +45,6 @@ describe('In-run advice', () => {
   });
 });
 
-it('banks a second full charge for the next volley', () => {
-  const e = start();
-  const meter = e as unknown as { overdriveCharge: number };
-  meter.overdriveCharge = 100;
-  expect(e.activateOverdrive()).toBe(true);
-  e.updateAim(200, 180);
-  expect(e.launchAim()).toBe(true);
-  meter.overdriveCharge = 100;
-  expect(e.activateOverdrive()).toBe(false);
-  expect(e.getSnapshot().overdriveReady).toBe(false);
-  e.recallBalls();
-  expect(e.getSnapshot().overdriveReady).toBe(true);
-  expect(e.activateOverdrive()).toBe(true);
-});
-
 it('each perk can start a reachable awakening without exceeding any level cap', () => {
   for (const { id } of Object.values(PERK_DEFS)) {
     const perks = createEmptyPerks();

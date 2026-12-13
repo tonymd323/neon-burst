@@ -120,6 +120,7 @@ const MUTED_STORAGE_KEY = 'neon_burst_muted';
 const LAUNCH_INTERVAL_SEC = 0.026;
 const MAX_SPLITTER_CLONES_PER_TURN = 18;
 const MAX_PRISM_CLONES_PER_TURN = 24;
+const OVERDRIVE_POWER = [100, 50, 25] as const;
 const DEG_7_RAD = (7 * Math.PI) / 180;
 const DEG_24_RAD = (24 * Math.PI) / 180;
 
@@ -261,7 +262,11 @@ export class GameEngine {
   private lastComboLaserMark = 0;
   private overdriveCharge = 0;
   private overdriveArmed = false;
-  private overdriveSpent = false;
+  private volleyCasts = 0;
+
+  private get nextOverdrivePower(): number {
+    return OVERDRIVE_POWER[this.volleyCasts] ?? 12;
+  }
   private overdriveCritBonusThisTurn = 0;
   private overdrivePhantomSplitThisTurn = false;
   private fastForward = false;
@@ -699,7 +704,7 @@ export class GameEngine {
     this.lastRunParagonXp = 0;
     this.runCoinsAwarded = false;
     this.runKills = 0;
-    this.overdriveSpent = false;
+    this.volleyCasts = 0;
     this.runCoinDrinkMult = 1;
     this.runXpDrinkMult = 1;
     this.cubeEchoUsedThisTurn = false;
@@ -1417,7 +1422,7 @@ export class GameEngine {
     if (
       (this.phase !== 'AIMING' && this.phase !== 'FIRING') ||
       this.overdriveCharge < 100 ||
-      this.overdriveSpent
+      this.overdriveArmed
     ) {
       return false;
     }
@@ -1427,7 +1432,9 @@ export class GameEngine {
     this.hitTextsThisFrame = 0;
     const metaBonuses = this.getMetaBonuses();
     this.overdriveCharge = 0;
-    this.overdriveSpent = this.mode === 'roguelite';
+    const power = this.nextOverdrivePower;
+    // Do not reset circuit milestones: each quarter can proc once per volley.
+    if (this.mode === 'roguelite') this.volleyCasts++;
 
     // Rebalanced Overdrive: strong tactical swing without instant board-wiping bosses
     const baseWaveDmg = Math.max(
@@ -1443,7 +1450,8 @@ export class GameEngine {
     const isThunderUlt = this.starterCore === 'thunder_core';
     const isPhantomUlt = this.starterCore === 'phantom_core';
 
-    const waveDmg = isFusionUlt ? Math.round(baseWaveDmg * 1.12) : baseWaveDmg;
+    const fullWave = isFusionUlt ? Math.round(baseWaveDmg * 1.12) : baseWaveDmg;
+    const waveDmg = Math.max(1, Math.round(fullWave * power / 100));
 
     this.suppressingOverdriveCharge = true;
     try {
@@ -1452,8 +1460,8 @@ export class GameEngine {
       });
 
       if (isThunderUlt) {
-        const denseCols = this.board.findDensestColumns(3);
-        const laserDmg = Math.max(4, Math.round(waveDmg * 0.55));
+        const denseCols = this.board.findDensestColumns(power === 100 ? 3 : 1);
+        const laserDmg = Math.max(power === 100 ? 4 : 1, Math.round(waveDmg * 0.55));
         for (const col of denseCols) {
           const beam = this.board.fireColumnLaser(col, laserDmg, 195, this.handleBoardEvent, {
             empMult: Math.max(1.35, stats.empBonusMult),
@@ -1463,8 +1471,8 @@ export class GameEngine {
           });
           this.spawnVisualLaser(beam.x1, beam.y1, beam.x2, beam.y2, beam.hue, 11);
         }
-      } else if (isFusionUlt) {
-        this.board.spawnBonusBombs(2, Math.max(16, Math.round(waveDmg * 1.15)));
+      } else if (isFusionUlt && power === 100) {
+        this.board.spawnBonusBombs(2, Math.round(waveDmg * 1.15));
       }
     } finally {
       this.suppressingOverdriveCharge = false;
@@ -1475,6 +1483,8 @@ export class GameEngine {
     this.spawnFloatingText(BOARD_WIDTH / 2, LAUNCH_Y - 82, ultimate + '！', 45, 1.4,
       this.starterCore ?? 'overdrive_surge');
 
+    // Recasts repeat the active effect, never reapply gold-ball damage or pierce.
+    if (power < 100) return true;
     if (this.phase === 'AIMING') {
       this.overdriveArmed = true;
     } else if (this.phase === 'FIRING') {
@@ -1584,7 +1594,8 @@ export class GameEngine {
       combo: this.combo,
       maxCombo: this.maxCombo,
       overdriveCharge: this.overdriveCharge,
-      overdriveReady: this.overdriveCharge >= 100 && !this.overdriveSpent,
+      overdriveReady: this.overdriveCharge >= 100 && !this.overdriveArmed,
+      overdrivePower: this.nextOverdrivePower,
       overdriveArmed: this.overdriveArmed,
       fastForward: this.fastForward,
       finishingVolley: this.finishingVolley,
@@ -2734,7 +2745,9 @@ export class GameEngine {
       return;
     }
     const metaBonuses = this.frameBonuses ?? this.getMetaBonuses();
-    const gainMult = stats ? stats.overdriveGainMult : 1;
+    // Leave the first refill intact so saving it works just as before.
+    const heat = this.volleyCasts < 2 ? 1 : 12 * 4 ** (this.volleyCasts - 2);
+    const gainMult = (stats?.overdriveGainMult ?? 1) / heat;
     this.overdriveCharge = Math.min(
       100,
       this.overdriveCharge + baseAmount * 0.74 * gainMult * metaBonuses.overdriveChargeMult *
@@ -3039,7 +3052,7 @@ export class GameEngine {
 
   private finishTurn(): void {
     this.quickFinishSteps = 0;
-    this.overdriveSpent = false;
+    this.volleyCasts = 0;
     this.overdriveCritBonusThisTurn = 0;
     this.overdrivePhantomSplitThisTurn = false;
 
