@@ -12,6 +12,16 @@ import {
 } from './types';
 import { tileRect } from './physics';
 import { getCrisisTierConfig, getStageInfo } from './perks';
+import {
+  createEntropySeed,
+  createMulberry32,
+  createWaveHistory,
+  generateBossWavePlan,
+  generateNormalWavePlan,
+  type GeneratedPlacement,
+  type WaveGenerationMeta,
+  type WaveHistory,
+} from './waveGenerator';
 
 const SOLID_KINDS = new Set<TileKind>([
   'square',
@@ -22,8 +32,6 @@ const SOLID_KINDS = new Set<TileKind>([
   'bomb',
   'boss_core',
 ]);
-
-const TRIANGLE_KINDS: TileKind[] = ['tri_tl', 'tri_tr', 'tri_bl', 'tri_br'];
 
 export function isSolidTile(kind: TileKind): boolean {
   return SOLID_KINDS.has(kind);
@@ -82,6 +90,7 @@ function bossProfileForWave(wave: number): { archetype: BossArchetype; name: str
 export interface SpawnWaveOptions {
   crisisTier?: number;
   suppressFreeAddBall?: boolean;
+  rng?: () => number;
 }
 
 export interface DamageTileOptions {
@@ -103,11 +112,17 @@ export interface RoguelikeAdvanceOutcome {
 
 export class BoardManager {
   tiles: Tile[] = [];
+  lastWaveMeta: WaveGenerationMeta | null = null;
   private nextTileId = 1;
+  private rng: () => number = createMulberry32(createEntropySeed());
+  private waveHistory: WaveHistory = createWaveHistory();
 
-  reset(): void {
+  reset(seed?: number): void {
     this.tiles = [];
     this.nextTileId = 1;
+    this.lastWaveMeta = null;
+    this.waveHistory = createWaveHistory();
+    this.rng = createMulberry32(seed ?? createEntropySeed());
   }
 
   hasBoss(): boolean {
@@ -201,9 +216,9 @@ export class BoardManager {
     return tile;
   }
 
-  private clearBossFootprint(): void {
-    const bossMinCol = 3;
-    const bossMaxCol = 4;
+  private clearBossFootprint(bossCol = 3): void {
+    const bossMinCol = Math.max(0, Math.min(GRID_COLS - 2, bossCol));
+    const bossMaxCol = bossMinCol + 1;
     const bossMinRow = 1;
     const bossMaxRow = 2;
 
@@ -221,10 +236,14 @@ export class BoardManager {
       }
     }
 
+    const fallbackCols = [0, 7, 1, 6, 2, 5, 3, 4].filter(
+      (c) => c < bossMinCol || c > bossMaxCol,
+    );
+
     for (const blocker of blockers) {
       let moved = false;
       if (blocker.widthCells === 1 && blocker.heightCells === 1) {
-        for (const candidateCol of [0, 7, 1, 6, 2, 5]) {
+        for (const candidateCol of fallbackCols) {
           if (!this.isOccupied(candidateCol, blocker.row, 1, 1)) {
             blocker.col = candidateCol;
             moved = true;
@@ -241,6 +260,37 @@ export class BoardManager {
     }
   }
 
+  private getUpperOccupancyRatio(): number {
+    let occupied = 0;
+    const total = GRID_COLS * 3;
+    for (let row = 1; row <= 3; row++) {
+      for (let col = 0; col < GRID_COLS; col++) {
+        if (this.isOccupied(col, row, 1, 1)) {
+          occupied++;
+        }
+      }
+    }
+    return occupied / total;
+  }
+
+  private applyGeneratedPlacement(
+    spec: GeneratedPlacement,
+    scaledHp: (mult?: number) => number,
+  ): Tile | null {
+    const hp = isSolidTile(spec.kind) ? scaledHp(spec.hpMult) : 1;
+    const tile = this.placeTile(spec.kind, spec.col, spec.row, hp, spec.value ?? 0);
+    if (!tile) return null;
+
+    if (spec.elite === 'shield') {
+      this.applyShieldElite(tile, spec.shieldHits ?? 1);
+    } else if (spec.elite === 'regen') {
+      this.applyRegenElite(tile, spec.regenRate ?? 0.22);
+    } else if (spec.elite === 'blitz') {
+      this.applyBlitzElite(tile);
+    }
+    return tile;
+  }
+
   spawnWave(
     wave: number,
     mode: GameMode,
@@ -251,6 +301,7 @@ export class BoardManager {
     const stage = getStageInfo(wave);
     const suppressFreeAddBall = Boolean(options?.suppressFreeAddBall && mode === 'roguelite');
     const isBossWave = mode === 'roguelite' && wave >= 5 && wave % 5 === 0;
+    const rng = options?.rng ?? this.rng;
 
     // Balanced HP scaling accounting for heroes, starter gear, and perk synergies
     const baseHp =
@@ -264,21 +315,26 @@ export class BoardManager {
           );
 
     const scaledHp = (mult = 1): number =>
-      Math.max(mode === 'zen' ? 2 : 2, Math.round(baseHp * mult));
-
-    if (wave === 1) {
-      this.spawnOpeningWave(mode, scaledHp, suppressFreeAddBall);
-      return;
-    }
+      Math.max(2, Math.round(baseHp * mult));
 
     if (isBossWave) {
-      this.clearBossFootprint();
       const profile = bossProfileForWave(wave);
+      const bossPlan = generateBossWavePlan({
+        wave,
+        archetype: profile.archetype,
+        crisisTier: tierCfg.tier,
+        suppressFreeAddBall,
+        rng,
+        history: this.waveHistory,
+      });
+
+      this.clearBossFootprint(bossPlan.bossCol);
+
       const bossHp = Math.max(
         75,
         Math.round(baseHp * (profile.hpMult * 1.32) + ballCount * 3.2 * tierCfg.hpMult),
       );
-      const boss = this.placeTile('boss_core', 3, 1, bossHp, 0, 2, 2);
+      const boss = this.placeTile('boss_core', bossPlan.bossCol, 1, bossHp, 0, 2, 2);
       if (boss) {
         boss.bossArchetype = profile.archetype;
         boss.bossName = profile.name;
@@ -297,119 +353,40 @@ export class BoardManager {
         }
       }
 
-      const flankL = this.placeTile('tri_br', 0, 1, scaledHp(0.9));
-      this.placeTile('bomb', 1, 1, scaledHp(0.6));
-      const guardL = this.placeTile('square', 2, 1, scaledHp(1.05));
-      const guardR = this.placeTile('square', 5, 1, scaledHp(1.05));
-      this.placeTile('bomb', 6, 1, scaledHp(0.6));
-      const flankR = this.placeTile('tri_bl', 7, 1, scaledHp(0.9));
-
-      if (wave >= 10) {
-        if (guardL) this.applyShieldElite(guardL, 1);
-        if (guardR) this.applyShieldElite(guardR, 1);
-      }
-      if (wave >= 15) {
-        if (flankL) this.applyRegenElite(flankL, 0.2);
-        if (flankR) this.applyRegenElite(flankR, 0.2);
+      for (const spec of bossPlan.placements) {
+        this.applyGeneratedPlacement(spec, scaledHp);
       }
 
-      if (!suppressFreeAddBall) {
-        if (!this.placeTile('add_ball', 0, 2, 1, 1)) {
-          this.placeTile('add_ball', 7, 2, 1, 1);
-        }
-      }
-      this.placeTile('laser_v', 2, 2, 1);
-      this.placeTile('laser_v', 5, 2, 1);
+      this.lastWaveMeta = bossPlan.meta;
       return;
     }
 
-    const pattern = (wave - 2) % 5;
     const avoidBossCenter = mode === 'roguelite' && wave % 5 === 4;
-    const addBallValue = wave >= 6 && wave % 3 === 0 ? 2 : 1;
+    const plan = generateNormalWavePlan({
+      wave,
+      mode,
+      crisisTier: tierCfg.tier,
+      eliteChanceBoost: tierCfg.eliteChanceBoost,
+      avoidBossCenter,
+      suppressFreeAddBall,
+      isOccupied: (col, row) => this.isOccupied(col, row, 1, 1),
+      upperOccupancyRatio: this.getUpperOccupancyRatio(),
+      rng,
+      history: this.waveHistory,
+    });
 
-    const placeMaybeBall = (col: number, row: number, val = addBallValue): void => {
-      if (suppressFreeAddBall) {
-        const elite = this.placeTile('square', col, row, scaledHp(1.1));
-        if (elite) this.applyShieldElite(elite, 1);
-      } else {
-        this.placeTile('add_ball', col, row, 1, val);
-      }
-    };
-
-    if (pattern === 0) {
-      this.placeTile('square', 0, 1, scaledHp(1.05));
-      this.placeTile('tri_bl', 1, 1, scaledHp(0.9));
-      this.placeTile('bomb', 2, 1, scaledHp(0.6));
-      if (!avoidBossCenter) {
-        this.placeTile('laser_h', 3, 1, 1);
-        this.placeTile('square', 4, 1, scaledHp(1.1));
-      }
-      this.placeTile('bomb', 5, 1, scaledHp(0.6));
-      this.placeTile('tri_br', 6, 1, scaledHp(0.9));
-      placeMaybeBall(7, 1, addBallValue);
-    } else if (pattern === 1) {
-      this.placeTile('tri_tl', 0, 1, scaledHp(0.88));
-      this.placeTile('bumper', 1, 1, 1);
-      this.placeTile('square', 2, 1, scaledHp(1.1));
-      if (!avoidBossCenter) {
-        placeMaybeBall(3, 1, addBallValue);
-        this.placeTile('splitter', 4, 1, 1);
-      } else {
-        placeMaybeBall(0, 2, addBallValue);
-      }
-      this.placeTile('square', 5, 1, scaledHp(1.1));
-      this.placeTile('bumper', 6, 1, 1);
-      this.placeTile('tri_tr', 7, 1, scaledHp(0.88));
-    } else if (pattern === 2) {
-      const laserKind: TileKind = mode === 'zen' || wave % 2 === 0 ? 'laser_cross' : 'laser_v';
-      placeMaybeBall(0, 1, addBallValue);
-      this.placeTile('square', 1, 1, scaledHp(1.0));
-      this.placeTile('bomb', 2, 1, scaledHp(0.58));
-      if (!avoidBossCenter) {
-        this.placeTile('square', 3, 1, scaledHp(1.15));
-        this.placeTile(laserKind, 4, 1, 1);
-      }
-      this.placeTile('bomb', 5, 1, scaledHp(0.58));
-      this.placeTile('square', 6, 1, scaledHp(1.0));
-      this.placeTile('tri_bl', 7, 1, scaledHp(0.88));
-    } else if (pattern === 3) {
-      const triA = TRIANGLE_KINDS[wave % TRIANGLE_KINDS.length]!;
-      const triB = TRIANGLE_KINDS[(wave + 1) % TRIANGLE_KINDS.length]!;
-      this.placeTile(triA, 0, 1, scaledHp(0.88));
-      this.placeTile('splitter', 1, 1, 1);
-      this.placeTile('square', 2, 1, scaledHp(1.1));
-      if (!avoidBossCenter) {
-        this.placeTile('square', 3, 1, scaledHp(1.15));
-        this.placeTile('bomb', 4, 1, scaledHp(0.6));
-      }
-      placeMaybeBall(5, 1, addBallValue);
-      this.placeTile('square', 6, 1, scaledHp(1.1));
-      this.placeTile(triB, 7, 1, scaledHp(0.88));
-    } else {
-      this.placeTile('square', 0, 1, scaledHp(1.05));
-      this.placeTile('square', 1, 1, scaledHp(1.0));
-      this.placeTile('tri_br', 2, 1, scaledHp(0.88));
-      if (!avoidBossCenter) {
-        this.placeTile('bumper', 3, 1, 1);
-        this.placeTile('laser_h', 4, 1, 1);
-      }
-      this.placeTile('tri_bl', 5, 1, scaledHp(0.88));
-      placeMaybeBall(6, 1, addBallValue);
-      this.placeTile('square', 7, 1, scaledHp(1.05));
+    for (const spec of plan.placements) {
+      this.applyGeneratedPlacement(spec, scaledHp);
     }
 
-    if (mode === 'zen') {
-      const zenChoices: TileKind[] = ['bomb', 'splitter', 'laser_cross', 'bumper', 'add_ball'];
-      const pick = zenChoices[wave % zenChoices.length]!;
-      const col = (wave * 3 + 1) % GRID_COLS;
-      this.placeTile(pick, col, 2, scaledHp(0.6), pick === 'add_ball' ? 2 : 0);
-    }
-
+    // Final safety guarantee for add_ball & minimum solids if board was heavily pre-occupied
     if (!suppressFreeAddBall) {
-      const hasAddBall = this.tiles.some((t) => t.kind === 'add_ball' && t.row === 1);
+      const hasAddBall = this.tiles.some((t) => t.kind === 'add_ball' && t.row <= 2);
       if (!hasAddBall) {
-        for (const col of [0, 7, 2, 5, 1, 6]) {
-          if (this.placeTile('add_ball', col, 1, 1, addBallValue)) {
+        const val = mode === 'zen' ? 2 : wave >= 6 && wave % 3 === 0 ? 2 : 1;
+        for (const col of [0, 7, 2, 5, 1, 6, 3, 4]) {
+          if (avoidBossCenter && (col === 3 || col === 4)) continue;
+          if (this.placeTile('add_ball', col, 1, 1, val)) {
             break;
           }
         }
@@ -424,9 +401,7 @@ export class BoardManager {
       }
     }
 
-    if (mode === 'roguelite') {
-      this.applyChapterMechanics(wave, tierCfg.tier, tierCfg.eliteChanceBoost, scaledHp, avoidBossCenter);
-    }
+    this.lastWaveMeta = plan.meta;
   }
 
   private applyShieldElite(tile: Tile, shieldHits: number): void {
@@ -445,122 +420,6 @@ export class BoardManager {
     tile.fastStep = true;
     tile.isElite = true;
     tile.hue = 36;
-  }
-
-  private applyChapterMechanics(
-    wave: number,
-    tier: number,
-    eliteChanceBoost: number,
-    scaledHp: (mult?: number) => number,
-    avoidBossCenter: boolean,
-  ): void {
-    const row1Solids = this.tiles.filter(
-      (t) => t.row === 1 && t.kind === 'square' && !t.isElite,
-    );
-
-    if (wave >= 6 && row1Solids.length > 0) {
-      const shieldTarget = row1Solids[wave % row1Solids.length]!;
-      this.applyShieldElite(shieldTarget, tier >= 4 && wave >= 11 ? 2 : 1);
-
-      if (row1Solids.length >= 2) {
-        const regenTarget = row1Solids[(wave + 1) % row1Solids.length]!;
-        if (regenTarget.id !== shieldTarget.id) {
-          this.applyRegenElite(regenTarget, tier >= 3 ? 0.28 : 0.22);
-        }
-      }
-    }
-
-    if (wave >= 11) {
-      const blitzCandidates = row1Solids.filter((t) => !t.isElite);
-      if (blitzCandidates.length > 0) {
-        this.applyBlitzElite(blitzCandidates[0]!);
-      }
-
-      if (wave % 2 === 1) {
-        const holeCols = avoidBossCenter ? [1, 6, 0, 7] : [2, 5, 3, 4];
-        for (const col of holeCols) {
-          if (this.placeTile('black_hole', col, 2, 1)) {
-            break;
-          }
-        }
-      }
-    }
-
-    if (wave >= 4 && eliteChanceBoost > 0) {
-      const extraCandidates = row1Solids.filter((t) => !t.isElite);
-      const count =
-        wave >= 16
-          ? Math.min(2, extraCandidates.length)
-          : extraCandidates.length > 0 && (wave + tier) % 2 === 0
-            ? 1
-            : 0;
-      for (let i = 0; i < count; i++) {
-        const target = extraCandidates[i]!;
-        if ((wave + i) % 3 === 0 && wave >= 11) {
-          this.applyBlitzElite(target);
-        } else if ((wave + i) % 2 === 0) {
-          this.applyShieldElite(target, 1);
-        } else {
-          this.applyRegenElite(target, 0.22);
-        }
-      }
-    }
-
-    if (wave >= 16 && !avoidBossCenter) {
-      const col = (wave * 2 + 1) % GRID_COLS;
-      const bonus = this.placeTile('square', col, 2, scaledHp(0.95));
-      if (bonus) {
-        this.applyShieldElite(bonus, 1);
-      }
-    }
-  }
-
-  private spawnOpeningWave(
-    mode: GameMode,
-    scaledHp: (mult?: number) => number,
-    suppressFreeAddBall: boolean,
-  ): void {
-    if (mode === 'zen') {
-      this.placeTile('square', 0, 1, scaledHp(0.9));
-      this.placeTile('tri_bl', 1, 1, scaledHp(0.8));
-      this.placeTile('bomb', 2, 1, scaledHp(0.6));
-      this.placeTile('square', 3, 1, scaledHp(1.0));
-      this.placeTile('square', 4, 1, scaledHp(1.0));
-      this.placeTile('bomb', 5, 1, scaledHp(0.6));
-      this.placeTile('tri_br', 6, 1, scaledHp(0.8));
-      this.placeTile('square', 7, 1, scaledHp(0.9));
-
-      this.placeTile('add_ball', 0, 2, 1, 2);
-      this.placeTile('splitter', 1, 2, 1);
-      this.placeTile('laser_cross', 3, 2, 1);
-      this.placeTile('bumper', 4, 2, 1);
-      this.placeTile('splitter', 6, 2, 1);
-      this.placeTile('add_ball', 7, 2, 1, 2);
-
-      this.placeTile('tri_tl', 2, 3, scaledHp(0.7));
-      this.placeTile('bomb', 3, 3, scaledHp(0.5));
-      this.placeTile('bomb', 4, 3, scaledHp(0.5));
-      this.placeTile('tri_tr', 5, 3, scaledHp(0.7));
-      return;
-    }
-
-    this.placeTile('square', 0, 1, scaledHp(0.8));
-    this.placeTile('tri_bl', 1, 1, scaledHp(0.75));
-    this.placeTile('bomb', 2, 1, scaledHp(0.65));
-    this.placeTile('square', 3, 1, scaledHp(0.9));
-    this.placeTile('square', 4, 1, scaledHp(0.9));
-    this.placeTile('bomb', 5, 1, scaledHp(0.65));
-    this.placeTile('tri_br', 6, 1, scaledHp(0.75));
-    this.placeTile('square', 7, 1, scaledHp(0.8));
-
-    if (!suppressFreeAddBall) {
-      this.placeTile('add_ball', 1, 2, 1, 1);
-      this.placeTile('add_ball', 6, 2, 1, 1);
-    }
-    this.placeTile('splitter', 2, 2, 1);
-    this.placeTile('laser_cross', 3, 2, 1);
-    this.placeTile('bumper', 4, 2, 1);
-    this.placeTile('tri_tl', 5, 2, scaledHp(0.7));
   }
 
   hasDangerWarning(): boolean {

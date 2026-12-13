@@ -229,6 +229,124 @@ describe('BoardManager', () => {
     const rogueRes = rogueBoard.advanceRows('roguelite');
     expect(rogueRes).toBe('breach');
   });
+
+  it('generates algorithmically diverse, non-overlapping, fair waves across runs and multi-row depth', () => {
+    const wave1Signatures = new Set<string>();
+    const wave3Signatures = new Set<string>();
+
+    const signatureOf = (tiles: Tile[]): string =>
+      tiles
+        .map((t) => `${t.kind}@${t.col},${t.row}${t.isElite ? ':E' : ''}`)
+        .sort()
+        .join('|');
+
+    const assertNoOverlapsAndInBounds = (tiles: Tile[]): void => {
+      const seen = new Set<string>();
+      for (const t of tiles) {
+        expect(t.col).toBeGreaterThanOrEqual(0);
+        expect(t.col + t.widthCells).toBeLessThanOrEqual(8);
+        expect(t.row).toBeGreaterThanOrEqual(1);
+        expect(t.row + t.heightCells).toBeLessThanOrEqual(10);
+        for (let r = t.row; r < t.row + t.heightCells; r++) {
+          for (let c = t.col; c < t.col + t.widthCells; c++) {
+            const key = `${c},${r}`;
+            expect(seen.has(key)).toBe(false);
+            seen.add(key);
+          }
+        }
+      }
+    };
+
+    for (let seed = 1; seed <= 40; seed++) {
+      const b = new BoardManager();
+      b.reset(seed * 7919 + 17);
+      b.spawnWave(1, 'roguelite', 8, { crisisTier: 1 });
+      assertNoOverlapsAndInBounds(b.tiles);
+      expect(b.tiles.some((t) => t.kind === 'add_ball')).toBe(true);
+      expect(b.tiles.filter((t) => isSolidTile(t.kind)).length).toBeGreaterThanOrEqual(6);
+      // Opening wave uses multi-row architecture across rows 1..3
+      expect(new Set(b.tiles.map((t) => t.row)).size).toBeGreaterThanOrEqual(2);
+      wave1Signatures.add(signatureOf(b.tiles));
+
+      b.tiles.length = 0;
+      b.spawnWave(3, 'roguelite', 12, { crisisTier: 2 });
+      assertNoOverlapsAndInBounds(b.tiles);
+      expect(b.tiles.some((t) => t.kind === 'add_ball')).toBe(true);
+      const row1Solids = b.tiles.filter((t) => t.row === 1 && isSolidTile(t.kind));
+      expect(row1Solids.length).toBeGreaterThanOrEqual(3);
+      // Never seals all 8 row-1 columns with non-bomb solid bricks
+      const row1NonBomb = row1Solids.filter((t) => t.kind !== 'bomb');
+      expect(row1NonBomb.length).toBeLessThan(8);
+      wave3Signatures.add(signatureOf(b.tiles));
+    }
+
+    // Algorithmic combinatorics should produce nearly 100% distinct layouts across 40 seeds
+    expect(wave1Signatures.size).toBeGreaterThanOrEqual(36);
+    expect(wave3Signatures.size).toBeGreaterThanOrEqual(36);
+  });
+
+  it('avoids consecutive archetype repeats and generates varied Boss anchor columns and escorts', () => {
+    const runBoard = new BoardManager();
+    runBoard.reset(20261213);
+
+    let prevArchetype: string | null = null;
+    const seenArchetypes = new Set<string>();
+    const seenSynergies = new Set<string>();
+    let multiRowNormalWaves = 0;
+
+    for (let wave = 1; wave <= 24; wave++) {
+      // Simulate clean board between waves so upper rows can host tactical protrusions
+      runBoard.tiles.length = 0;
+      runBoard.spawnWave(wave, 'roguelite', 8 + wave, {
+        crisisTier: ((wave - 1) % 4) + 1,
+      });
+
+      const meta = runBoard.lastWaveMeta;
+      expect(meta).not.toBeNull();
+      seenArchetypes.add(meta!.archetype);
+      seenSynergies.add(meta!.synergy);
+
+      if (wave % 5 !== 0) {
+        if (prevArchetype !== null) {
+          expect(meta!.archetype).not.toBe(prevArchetype);
+        }
+        prevArchetype = meta!.archetype;
+        if (runBoard.tiles.some((t) => t.row >= 2)) {
+          multiRowNormalWaves++;
+        }
+      } else {
+        prevArchetype = null;
+        const boss = runBoard.getBossTile();
+        expect(boss).not.toBeNull();
+        expect(boss!.col).toBeGreaterThanOrEqual(2);
+        expect(boss!.col).toBeLessThanOrEqual(4);
+      }
+    }
+
+    expect(seenArchetypes.size).toBeGreaterThanOrEqual(6);
+    expect(seenSynergies.size).toBeGreaterThanOrEqual(4);
+    expect(multiRowNormalWaves).toBeGreaterThanOrEqual(10);
+
+    // Boss wave variety across seeds: varied anchor columns & distinct escort layouts
+    const bossCols = new Set<number>();
+    const bossLayouts = new Set<string>();
+    for (let seed = 1; seed <= 24; seed++) {
+      const b = new BoardManager();
+      b.reset(seed * 104729);
+      b.spawnWave(5 * ((seed % 4) + 1), 'roguelite', 14, { crisisTier: 2 });
+      const boss = b.getBossTile();
+      expect(boss).not.toBeNull();
+      bossCols.add(boss!.col);
+      bossLayouts.add(
+        b.tiles
+          .map((t) => `${t.kind}@${t.col},${t.row}`)
+          .sort()
+          .join('|'),
+      );
+    }
+    expect(bossCols.size).toBe(3);
+    expect(bossLayouts.size).toBeGreaterThanOrEqual(14);
+  });
 });
 
 describe('GameEngine', () => {

@@ -381,7 +381,7 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
     // Dense ceiling to quickly fill 100% Overdrive charge
     thunderEngine.board.tiles.length = 0;
     let id = 800;
-    for (let r = 4; r <= 6; r++) {
+    for (let r = 2; r <= 4; r++) {
       for (let c = 1; c <= 6; c++) {
         thunderEngine.board.tiles.push(makeTile({ id: id++, kind: 'square', col: c, row: r, hp: 500, maxHp: 500 }));
       }
