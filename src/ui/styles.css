@@ -3403,3 +3403,32 @@ button:focus-visible {
 .skin-card .paragon-add-btn {
   width: 100%;
 }
+
+/* The same hand-drawn SVG is reused for cards, HUD, inventory and results. */
+.emblem {
+  display: inline-block;
+  width: 1.36em;
+  height: 1.36em;
+  flex: none;
+  vertical-align: -0.31em;
+  pointer-events: none;
+  object-fit: contain;
+}
+.perk-icon > .emblem, .meta-equip-icon > .emblem, .skin-swatch > .emblem {
+  width: 96%;
+  height: 96%;
+  filter: drop-shadow(0 1px 0 #35204452);
+}
+.perk-icon:has(.emblem), .meta-equip-icon:has(.emblem) {
+  background: linear-gradient(142deg, #fff7e2, #ffe2ee 55%, #dddeff);
+  box-shadow: 0 2px 0 var(--ink-black);
+}
+.perk-card.is-cursed .perk-icon:has(.emblem) { background: linear-gradient(140deg, #ffc1cd, #f4bcfa); }
+.perk-card.is-epic .perk-icon:has(.emblem) { background: linear-gradient(140deg, #fff8d6, #ffda9d); }
+.icon-btn .emblem { width: 22px; height: 22px; }
+.shop-capsule-title .emblem, .paragon-title .emblem { width: 32px; height: 32px; vertical-align: middle; }
+.paragon-cell-name .emblem, .shop-drop-label .emblem, .syn-row-head .emblem { width: 22px; height: 22px; vertical-align: middle; }
+.overdrive-label .emblem { width: 21px; height: 21px; vertical-align: middle; }
+.gear-sticker .emblem, .hero-stage-level .emblem, .rank-meta .emblem, .meta-wallet-pill .emblem { width: 15px; height: 15px; }
+.rank-right { flex-shrink: 0; max-width: 57%; }
+.rank-score { overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }

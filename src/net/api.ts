@@ -1,6 +1,7 @@
-import type { GameMode } from '../game/types';
+import type { GameMode, MetaState } from '../game/types';
 import {
   ensureSeasonStorage,
+  getActiveStorageSeasonId,
   getCurrentSeasonStorageKeys,
   getSeasonState,
   getSeasonWindow,
@@ -79,7 +80,17 @@ export interface LeaderboardResponse {
   error?: string;
 }
 
+export interface ProgressResult {
+  accountId: string;
+  revision: number;
+  state: MetaState | null;
+  saved: boolean;
+  seasonId: string | null;
+  unlockedTier: number;
+}
+
 export interface ScoreSubmissionPayload {
+  seasonId?: string;
   mode: GameMode;
   score: number;
   wave: number;
@@ -179,6 +190,7 @@ export class AccountClient {
   private readonly anonKey: string;
   private session: StoredSession | null = null;
   private user: AccountUser | null = null;
+  private refresh: Promise<string | null> | null = null;
 
   private getStorageKeys(): SeasonStorageKeys {
     return getCurrentSeasonStorageKeys();
@@ -221,6 +233,7 @@ export class AccountClient {
   }
 
   logout(): void {
+    this.refresh = null;
     this.session = null;
     this.user = null;
     removeStorage(SESSION_KEY);
@@ -248,22 +261,35 @@ export class AccountClient {
     if (this.session.expiresAt - 60 > now) {
       return this.session.accessToken;
     }
+    if (!this.refresh) {
+      const current = this.refreshAccessToken(this.session).finally(() => {
+        if (this.refresh === current) this.refresh = null;
+      });
+      this.refresh = current;
+    }
+    return this.refresh;
+  }
+
+  private async refreshAccessToken(session: StoredSession): Promise<string | null> {
     try {
       const res = await fetch(`${this.baseUrl}/auth/v1/token?grant_type=refresh_token`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', apikey: this.anonKey },
-        body: JSON.stringify({ refresh_token: this.session.refreshToken }),
+        body: JSON.stringify({ refresh_token: session.refreshToken }),
       });
+      if (session !== this.session) return null;
       if (!res.ok) {
         if (res.status === 400 || res.status === 401) {
           this.logout();
         }
         return null;
       }
-      this.saveSession(await res.json());
+      const data = await res.json();
+      if (session !== this.session) return null;
+      this.saveSession(data);
       return this.session?.accessToken ?? null;
     } catch {
-      return this.session.accessToken;
+      return this.session === session ? session.accessToken : null;
     }
   }
 
@@ -272,7 +298,9 @@ export class AccountClient {
       'Content-Type': 'application/json',
       apikey: this.anonKey,
     };
-    const token = authed ? await this.ensureAccessToken() : this.session ? await this.ensureAccessToken() : null;
+    const owner = this.user?.id;
+    const token = await this.ensureAccessToken();
+    if (owner !== this.user?.id) throw new Error('账号已切换');
     // New-style publishable keys (sb_publishable_...) are not JWTs, so only legacy anon keys go in Authorization.
     if (token) {
       headers.Authorization = `Bearer ${token}`;
@@ -286,6 +314,8 @@ export class AccountClient {
       method: 'POST',
       headers,
       body: JSON.stringify(args),
+      keepalive: fn === 'nb_sync_progress' || fn === 'nb_submit_score',
+      signal: AbortSignal.timeout(10000),
     });
     if (!res.ok) {
       let message = `请求失败 (${res.status})`;
@@ -300,62 +330,32 @@ export class AccountClient {
     return (await res.json()) as T;
   }
 
-  private buildGuestSync(): {
-    unlockedTier: number;
-    roguelite?: ScoreSubmissionPayload;
-    zen?: ScoreSubmissionPayload;
-  } {
-    const keys = this.getStorageKeys();
-    const unlockedTier = Number.parseInt(readStorage(keys.unlockedTier) ?? '1', 10) || 1;
-    const rogueBest = Number.parseInt(readStorage(keys.bestRoguelite) ?? '0', 10) || 0;
-    const zenBest = Number.parseInt(readStorage(keys.bestZen) ?? '0', 10) || 0;
-
-    const make = (mode: GameMode, score: number, divisor: number): ScoreSubmissionPayload => ({
-      mode,
-      score,
-      wave: Math.max(1, Math.min(30, Math.ceil(score / divisor))),
-      crisisTier: 1,
-      starterCore: '',
-      topPerks: '',
-      maxCombo: 0,
-      victory: false,
-      durationSec: 180,
-    });
-
-    return {
-      unlockedTier,
-      roguelite: rogueBest > 0 ? make('roguelite', rogueBest, 350) : undefined,
-      zen: zenBest > 0 ? make('zen', zenBest, 500) : undefined,
-    };
-  }
-
   private async finishLogin(): Promise<AccountUser> {
-    const guest = this.buildGuestSync();
-    let profile = await this.rpc<AccountUser & { error?: string }>(
-      'nb_sync_profile',
-      { p_guest_tier: guest.unlockedTier },
-      true,
+    // Read the authenticated identity before touching any account-scoped data.
+    // Legacy high scores have no reliable wave/time and are never fabricated.
+    const profile = await this.rpc<AccountUser & { error?: string }>(
+      'nb_sync_profile', { p_guest_tier: 1 }, true,
     );
-    if (profile.error) throw new Error(profile.error);
-
-    for (const payload of [guest.roguelite, guest.zen]) {
-      if (payload) {
-        try {
-          await this.rpc('nb_submit_score', { p: payload }, true);
-        } catch {
-          // Guest score migration is best-effort.
-        }
-      }
-    }
-
-    profile = await this.rpc<AccountUser & { error?: string }>(
-      'nb_sync_profile',
-      { p_guest_tier: guest.unlockedTier },
-      true,
-    );
-    if (profile.error) throw new Error(profile.error);
+    if (profile.error || !profile.id) throw new Error(profile.error || '账号资料缺失');
     this.saveUser(profile);
     return profile;
+  }
+
+  async syncProgress(tier: number, revision?: number, state?: MetaState): Promise<ProgressResult> {
+    const owner = this.user;
+    if (!owner) throw new Error('未登录');
+    const season = getActiveStorageSeasonId();
+    const data = await this.rpc<ProgressResult>('nb_sync_progress', {
+      p_revision: revision ?? null, p_state: state ?? null, p_season: season, p_tier: tier,
+    }, true);
+    if (this.user?.id !== owner.id || data.accountId !== owner.id ||
+        (data.seasonId !== null && data.seasonId !== season) || !Number.isSafeInteger(data.revision)) {
+      throw new Error('账号或赛季已变更');
+    }
+    if (this.user.unlockedTier !== data.unlockedTier) {
+      this.saveUser({ ...this.user, unlockedTier: data.unlockedTier });
+    }
+    return data;
   }
 
   async register(
@@ -453,19 +453,39 @@ export class AccountClient {
 
   async syncProfile(): Promise<AccountUser | null> {
     if (!this.session || !this.isConfigured()) return null;
+    const session = this.session;
+    const id = this.user?.id;
     try {
       const profile = await this.rpc<AccountUser & { error?: string }>(
         'nb_sync_profile',
         { p_guest_tier: 1 },
         true,
       );
-      if (profile.error) {
+      if (!this.session || id !== this.user?.id || (this.session !== session && profile.id !== id) || profile.error) {
         return this.user;
       }
       this.saveUser(profile);
       return profile;
     } catch {
       return this.user;
+    }
+  }
+
+  private scoreKey(id: string, mode: GameMode): string {
+    return 'neon_burst_pending:' + id + ':' + getActiveStorageSeasonId() + ':' + mode;
+  }
+
+  private pendingScore(key: string): ScoreSubmissionPayload | null {
+    try { return JSON.parse(readStorage(key) ?? 'null'); } catch { return null; }
+  }
+
+  async retryScores(): Promise<void> {
+    const id = this.user?.id;
+    if (!id || !getSeasonState().writableSeasonId) return;
+    for (const mode of ['roguelite', 'zen'] as const) {
+      if (this.user?.id !== id) return;
+      const pending = this.pendingScore(this.scoreKey(id, mode));
+      if (pending?.seasonId === getActiveStorageSeasonId() && pending.mode === mode) await this.submitScore(pending);
     }
   }
 
@@ -480,8 +500,24 @@ export class AccountClient {
         error: `当前为休赛结算期，${localSeason.nextSeasonId.toUpperCase()} 赛季将于周日 00:00 正式开启（${localSeason.shortLabel} 榜单已封榜只读）`,
       };
     }
+    const id = this.user?.id;
+    const seasonId = localSeason.writableSeasonId;
+    if (!id || (payload.seasonId && payload.seasonId !== seasonId)) {
+      return { accepted: false, error: '该局所属赛季已结束' };
+    }
+    const key = this.scoreKey(id, payload.mode);
+    const previous = this.pendingScore(key);
+    const attempt = { ...payload, seasonId };
+    if (!previous || previous.score < attempt.score ||
+        (previous.score === attempt.score && previous.wave <= attempt.wave)) {
+      writeStorage(key, JSON.stringify(attempt));
+    }
     try {
-      const data = await this.rpc<ScoreSubmissionResult>('nb_submit_score', { p: payload }, true);
+      const data = await this.rpc<ScoreSubmissionResult>('nb_submit_score', { p: attempt }, true);
+      if (this.user?.id !== id || seasonId !== getActiveStorageSeasonId()) return data;
+      const pending = this.pendingScore(key);
+      if (data.accepted && pending && (data.bestScore ?? payload.score) >= pending.score &&
+          (pending.score < (data.bestScore ?? payload.score) || pending.wave <= payload.wave)) removeStorage(key);
       if (data.accepted && this.user) {
         if (typeof data.unlockedTier === 'number') {
           this.user.unlockedTier = Math.max(this.user.unlockedTier, data.unlockedTier);

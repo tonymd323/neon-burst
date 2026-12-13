@@ -32,10 +32,15 @@ export function maxPlausibleScore(
   crisisTier: number,
 ): number {
   const safeWave = Math.max(1, Math.min(999, Math.floor(wave)));
-  const tierFactor =
-    mode === 'roguelite' ? [1, 1.3, 1.65, 2.1, 2.8][Math.max(0, Math.min(4, crisisTier - 1))] ?? 1 : 1;
-  const rawBound = (6000 + safeWave * safeWave * 500 + safeWave * 4000) * 3.6 * tierFactor;
-  return Math.round(rawBound);
+  const tier = mode === 'roguelite' ? Math.max(0, Math.min(4, Math.floor(crisisTier) - 1)) : 0;
+  const factor = [1, 1.3, 1.65, 2.1, 2.8][tier]! * [1, 1.2, 1.45, 1.75, 2.15][tier]!;
+  const stage = mode === 'zen' ? 1
+    : safeWave <= 5 ? 1 + (safeWave - 1) * 0.09
+    : safeWave <= 10 ? 1.55 + (safeWave - 6) * 0.14
+    : safeWave <= 15 ? 2.35 + (safeWave - 11) * 0.18
+    : 3.45 * Math.pow(1.13, Math.min(160, safeWave - 16));
+  const bound = (6000 + safeWave * safeWave * 500 + safeWave * 4000) * 3.6 * factor * stage;
+  return Math.min(Number.MAX_SAFE_INTEGER, Math.round(bound));
 }
 
 export function validateScorePayload(
@@ -58,7 +63,7 @@ export function validateScorePayload(
   const rawDuration = obj.durationSec === undefined ? 0 : Number(obj.durationSec);
   const victory = Boolean(obj.victory);
 
-  if (!Number.isFinite(rawScore) || rawScore < 0) {
+  if (typeof obj.score !== 'number' || !Number.isSafeInteger(rawScore) || rawScore < 0) {
     return { ok: false, error: '分数无效' };
   }
   if (!Number.isFinite(rawWave) || rawWave < 1 || rawWave > 999) {
@@ -67,7 +72,8 @@ export function validateScorePayload(
   if (!Number.isFinite(rawTier) || rawTier < 1 || rawTier > 5) {
     return { ok: false, error: '危机等级无效' };
   }
-  if (!Number.isFinite(rawMaxCombo) || rawMaxCombo < 0 || rawMaxCombo > 50000) {
+  if (!Number.isFinite(rawMaxCombo) || rawMaxCombo < 0 ||
+      rawMaxCombo > Math.max(50000, Math.min(5000000, Math.floor(rawWave) * 10000))) {
     return { ok: false, error: '连击数异常' };
   }
   if (!Number.isFinite(rawDuration) || rawDuration < 0 || rawDuration > 86400 * 7) {

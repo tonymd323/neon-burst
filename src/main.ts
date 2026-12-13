@@ -20,7 +20,9 @@ import { TutorialTracker } from './game/tutorial';
 import { NeonRenderer } from './render/renderer';
 import { SoundSynth } from './audio/synth';
 import { GameHUD } from './ui/hud';
-import { AccountClient } from './net/api';
+import { AccountClient, type AccountUser } from './net/api';
+import { ProgressSync } from './net/progress';
+import { getActiveStorageSeasonId } from './game/season';
 
 function getRequiredElement<T extends HTMLElement>(id: string): T {
   const element = document.getElementById(id);
@@ -41,6 +43,7 @@ let renderer: NeonRenderer | null = null;
 let synth: SoundSynth | null = null;
 let hudRef: GameHUD | null = null;
 let pendingLastRunUpload: GameSnapshot | null = null;
+let runSeason = getActiveStorageSeasonId();
 
 async function uploadRunToCloud(snapshot: GameSnapshot): Promise<void> {
   if (!hudRef) return;
@@ -53,7 +56,9 @@ async function uploadRunToCloud(snapshot: GameSnapshot): Promise<void> {
   pendingLastRunUpload = null;
   hudRef.setCloudRankStatus('☁️ 正在上传战绩至全球排行榜...', false);
 
+  const owner = accountClient.getUser()?.id;
   const res = await accountClient.submitScore({
+    seasonId: runSeason,
     mode: snapshot.mode,
     score: snapshot.score,
     wave: snapshot.wave,
@@ -65,6 +70,7 @@ async function uploadRunToCloud(snapshot: GameSnapshot): Promise<void> {
     durationSec: Math.max(1, snapshot.runDurationSec),
   });
 
+  if (owner !== accountClient.getUser()?.id) return;
   if (!res.accepted) {
     hudRef.setCloudRankStatus(`⚠️ ${res.error ?? '暂未同步'}`, false);
     return;
@@ -83,9 +89,37 @@ const engine = new GameEngine((ev: GameEvent) => {
   renderer?.handleEvent(ev);
   synth?.handleEvent(ev);
   if (ev.type === 'game_over') {
+    void progress.flush();
     void uploadRunToCloud(engine.getSnapshot());
   }
+}, accountClient.getUser()?.id ?? null);
+
+const progress = new ProgressSync(engine, accountClient, status => {
+  hudRef?.setSyncStatus(status);
+  hudRef?.setAccountUser(accountClient.getUser());
+  if (status === 'saved') {
+    hudRef?.sync(engine.getSnapshot());
+    hudRef?.refreshMetaIfOpen();
+  }
 });
+progress.bind();
+
+async function applyLogin(user: AccountUser): Promise<void> {
+  if (accountClient.getUser()?.id !== user.id) return;
+  progress.bind();
+  engine.setUnlockedTier(user.unlockedTier);
+  engine.syncCloudBestScores(user.bestScores.roguelite, user.bestScores.zen);
+  hud.setAccountUser(user);
+  hud.sync(engine.getSnapshot());
+  hud.refreshMetaIfOpen();
+  await progress.flush();
+  if (accountClient.getUser()?.id !== user.id) return;
+  if (pendingLastRunUpload && engine.getSnapshot().phase === 'GAME_OVER') {
+    void uploadRunToCloud(pendingLastRunUpload);
+  } else {
+    void accountClient.retryScores().then(() => hud.setAccountUser(accountClient.getUser()));
+  }
+}
 
 const activeRenderer = new NeonRenderer(canvas);
 const activeSynth = new SoundSynth(engine.getSnapshot().muted);
@@ -100,6 +134,7 @@ const hud = new GameHUD(hudRoot, {
     activeSynth.playUiClick();
     activePointerId = null;
     pendingLastRunUpload = null;
+    runSeason = getActiveStorageSeasonId();
     engine.startGame(mode, {
       crisisTier,
       promptStarter: mode === 'roguelite',
@@ -135,6 +170,7 @@ const hud = new GameHUD(hudRoot, {
     activeSynth.playUiClick();
     activePointerId = null;
     engine.returnToMenu();
+    void progress.flush();
     hud.sync(engine.getSnapshot());
   },
   onToggleMute: () => {
@@ -189,13 +225,7 @@ const hud = new GameHUD(hudRoot, {
     if (!res.ok || !res.user) {
       return res.error ?? '注册失败';
     }
-    engine.setUnlockedTier(res.user.unlockedTier);
-    engine.syncCloudBestScores(res.user.bestScores.roguelite, res.user.bestScores.zen);
-    hud.setAccountUser(res.user);
-    hud.sync(engine.getSnapshot());
-    if (pendingLastRunUpload && engine.getSnapshot().phase === 'GAME_OVER') {
-      void uploadRunToCloud(pendingLastRunUpload);
-    }
+    await applyLogin(res.user);
     return null;
   },
   onAuthLogin: async (username: string, password: string) => {
@@ -203,18 +233,19 @@ const hud = new GameHUD(hudRoot, {
     if (!res.ok || !res.user) {
       return res.error ?? '登录失败';
     }
-    engine.setUnlockedTier(res.user.unlockedTier);
-    engine.syncCloudBestScores(res.user.bestScores.roguelite, res.user.bestScores.zen);
-    hud.setAccountUser(res.user);
-    hud.sync(engine.getSnapshot());
-    if (pendingLastRunUpload && engine.getSnapshot().phase === 'GAME_OVER') {
-      void uploadRunToCloud(pendingLastRunUpload);
-    }
+    await applyLogin(res.user);
     return null;
   },
-  onLogout: () => {
+  onLogout: async () => {
+    const owner = accountClient.getUser()?.id;
+    await Promise.race([progress.flush(), new Promise(resolve => setTimeout(resolve, 1600))]);
+    if (owner !== accountClient.getUser()?.id) return;
     accountClient.logout();
+    progress.bind();
+    pendingLastRunUpload = null;
     hud.setAccountUser(null);
+    hud.sync(engine.getSnapshot());
+    hud.refreshMetaIfOpen();
   },
   onOpenLeaderboard: (mode?: GameMode) => {
     activeSynth.unlock();
@@ -380,13 +411,22 @@ const hud = new GameHUD(hudRoot, {
 
 hudRef = hud;
 hud.setAccountUser(accountClient.getUser());
-void accountClient.syncProfile().then((user) => {
-  if (user) {
-    engine.setUnlockedTier(user.unlockedTier);
-    engine.syncCloudBestScores(user.bestScores.roguelite, user.bestScores.zen);
+void accountClient.syncProfile().then(user => {
+  if (user) return applyLogin(user);
+  if (!accountClient.getUser()) {
+    progress.bind();
+    hud.setAccountUser(null);
   }
-  hud.setAccountUser(user);
-  hud.sync(engine.getSnapshot());
+});
+function syncOnResume(): void {
+  if (!accountClient.isLoggedIn()) return;
+  void progress.flush().then(() => accountClient.retryScores());
+}
+window.addEventListener('online', syncOnResume);
+window.addEventListener('pagehide', () => void progress.flush());
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) void progress.flush();
+  else syncOnResume();
 });
 
 function syncCanvasSize(): void {

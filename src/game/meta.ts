@@ -21,7 +21,7 @@ import type {
 } from './types';
 import { getActiveStorageSeasonId, getSeasonState } from './season';
 
-const META_STORAGE_KEY = 'neon_burst_splat_meta_v1';
+export const META_STORAGE_KEY = 'neon_burst_splat_meta_v1';
 
 export const HERO_MAX_LEVEL = 5;
 export const EQUIP_MAX_LEVEL = 5;
@@ -629,15 +629,19 @@ export function createDefaultMetaState(): MetaState {
   };
 }
 
-export function loadMetaState(): MetaState {
+export function loadMetaState(key = META_STORAGE_KEY): MetaState {
+  try {
+    const raw = typeof localStorage === 'undefined' ? null : localStorage.getItem(key);
+    return raw ? normalizeMetaState(JSON.parse(raw)) : createDefaultMetaState();
+  } catch {
+    return createDefaultMetaState();
+  }
+}
+
+export function normalizeMetaState(parsed: Partial<MetaState>): MetaState {
   const def = createDefaultMetaState();
   const activeSeasonId = getActiveStorageSeasonId();
   try {
-    if (typeof localStorage === 'undefined') return def;
-    const raw = localStorage.getItem(META_STORAGE_KEY);
-    if (!raw) return def;
-    const parsed = JSON.parse(raw) as Partial<MetaState>;
-
     const heroLevels: Record<HeroId, number> = { ...def.heroLevels };
     if (parsed.heroLevels) {
       for (const h of HERO_LIST) {
@@ -842,10 +846,10 @@ export function loadMetaState(): MetaState {
   }
 }
 
-export function saveMetaState(state: MetaState): void {
+export function saveMetaState(state: MetaState, key = META_STORAGE_KEY): void {
   try {
     if (typeof localStorage !== 'undefined') {
-      localStorage.setItem(META_STORAGE_KEY, JSON.stringify(state));
+      localStorage.setItem(key, JSON.stringify(state));
     }
   } catch {
     // Ignore storage quota errors
@@ -900,9 +904,10 @@ export function rollMysteryCapsule(
     state.selectedBallSkin = picked.id;
     state.capsulePity = 0;
     return {
+      art: picked.id,
       kind: 'skin',
       rarity: 'legendary',
-      label: `${picked.icon} 限定弹珠涂装【${picked.name}】`,
+      label: `限定弹珠涂装【${picked.name}】`,
       detail: '已自动装配！出战即享炫彩弹幕特效',
     };
   }
@@ -916,9 +921,10 @@ export function rollMysteryCapsule(
     const bonusDrink = TACTICAL_DRINK_LIST[Math.floor(rng() * TACTICAL_DRINK_LIST.length)]!;
     state.drinkInventory[bonusDrink.id] = Math.min(99, (state.drinkInventory[bonusDrink.id] ?? 0) + 1);
     return {
+      art: 'jackpot',
       kind: 'jackpot',
       rarity: 'legendary',
-      label: `🌟 超限爆箱！+${xp} 超频经验`,
+      label: `超限爆箱！+${xp} 超频经验`,
       detail: `附赠 ${bonusDrink.icon} ${bonusDrink.name} ×1`,
     };
   }
@@ -929,9 +935,10 @@ export function rollMysteryCapsule(
     const qty = rng() < 0.3 ? 2 : 1;
     state.drinkInventory[drink.id] = Math.min(99, (state.drinkInventory[drink.id] ?? 0) + qty);
     return {
+      art: drink.id,
       kind: 'drink',
       rarity: qty >= 2 ? 'epic' : 'rare',
-      label: `${drink.icon} ${drink.name} ×${qty}`,
+      label: `${drink.name} ×${qty}`,
       detail: '可在战前特饮吧勾选下局携带',
     };
   }
@@ -940,9 +947,10 @@ export function rollMysteryCapsule(
   const xp = rng() < 0.35 ? 240 : 150;
   grantParagonXp(state, xp);
   return {
+    art: 'xp',
     kind: 'xp',
     rarity: xp >= 240 ? 'epic' : 'rare',
-    label: `⚡ 超频充能包 +${xp} 经验`,
+    label: `超频充能包 +${xp} 经验`,
     detail: '已注入超频核心，加速解锁自由属性点',
   };
 }

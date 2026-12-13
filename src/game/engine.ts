@@ -62,6 +62,7 @@ import {
   summarizeTopPerks,
 } from './perks';
 import { BoardManager, isSolidTile } from './board';
+import { migrateLocalSave, progressKeys } from './progress';
 import {
   AFFIX_REFORGE_COST,
   BALL_SKIN_DEFS,
@@ -95,7 +96,6 @@ import {
 import {
   ensureSeasonStorage,
   getActiveStorageSeasonId,
-  getCurrentSeasonStorageKeys,
   type SeasonStorageKeys,
 } from './season';
 
@@ -214,7 +214,9 @@ export class GameEngine {
   private activePerkStats: ReturnType<typeof computePerkStats> | null = null;
   private hitTextsThisFrame = 0;
   private suppressingOverdriveCharge = false;
-  private meta: MetaState = loadMetaState();
+  private meta!: MetaState;
+  private owner?: string | null;
+  onProgressChange?: () => void;
   private lastRunCoinsEarned = 0;
   private lastRunParagonXp = 0;
   private runCoinsAwarded = false;
@@ -224,7 +226,7 @@ export class GameEngine {
   private cubeEchoUsedThisTurn = false;
   private damageRemainder = 0.5;
 
-  constructor(onEvent?: (ev: GameEvent) => void) {
+  constructor(onEvent?: (ev: GameEvent) => void, owner?: string | null) {
     this.onEvent = onEvent;
 
     this.ballPool = new ObjectPool<Ball>(420, (index) => ({
@@ -274,6 +276,17 @@ export class GameEngine {
     }));
 
     ensureSeasonStorage();
+    this.useAccount(owner);
+    const storedMuted = readStorage(MUTED_STORAGE_KEY);
+    if (storedMuted === 'true') {
+      this.muted = true;
+    }
+  }
+
+  useAccount(owner?: string | null): void {
+    if (owner !== undefined) migrateLocalSave(owner);
+    this.owner = owner;
+    this.meta = loadMetaState(progressKeys(owner).meta);
     const keys = this.getStorageKeys();
     this.bestScore = this.readStoredInt(keys.bestScore, 0);
     this.bestRogueliteScore = this.readStoredInt(keys.bestRoguelite, this.bestScore);
@@ -282,15 +295,20 @@ export class GameEngine {
 
     const storedTier = this.readStoredInt(keys.unlockedTier, 1);
     this.unlockedTier = Math.max(1, Math.min(5, storedTier));
-
-    const storedMuted = readStorage(MUTED_STORAGE_KEY);
-    if (storedMuted === 'true') {
-      this.muted = true;
-    }
   }
 
   private getStorageKeys(): SeasonStorageKeys {
-    return getCurrentSeasonStorageKeys();
+    return progressKeys(this.owner);
+  }
+
+  private persistMeta(): void {
+    saveMetaState(this.meta, progressKeys(this.owner).meta);
+    this.onProgressChange?.();
+  }
+
+  restoreProgress(meta: MetaState): void {
+    this.meta = meta;
+    saveMetaState(meta, progressKeys(this.owner).meta);
   }
 
   private readStoredInt(key: string, fallback: number): number {
@@ -320,7 +338,7 @@ export class GameEngine {
     const activeSeasonId = getActiveStorageSeasonId();
     if (this.meta.journey.seasonId !== activeSeasonId) {
       this.meta.journey = createEmptyJourney(activeSeasonId);
-      saveMetaState(this.meta);
+      this.persistMeta();
     }
     return {
       ...this.meta,
@@ -351,7 +369,7 @@ export class GameEngine {
       return false;
     }
     this.meta.selectedHero = id;
-    saveMetaState(this.meta);
+    this.persistMeta();
     return true;
   }
 
@@ -366,7 +384,7 @@ export class GameEngine {
     this.meta.inkCoins -= cost;
     this.meta.heroLevels[id] = (this.meta.heroLevels[id] ?? 0) + 1;
     this.meta.selectedHero = id;
-    saveMetaState(this.meta);
+    this.persistMeta();
     return true;
   }
 
@@ -383,7 +401,7 @@ export class GameEngine {
     } else {
       this.meta.equippedCharm = id;
     }
-    saveMetaState(this.meta);
+    this.persistMeta();
     return true;
   }
 
@@ -403,7 +421,7 @@ export class GameEngine {
     } else {
       this.meta.equippedCharm = id;
     }
-    saveMetaState(this.meta);
+    this.persistMeta();
     return true;
   }
 
@@ -414,7 +432,7 @@ export class GameEngine {
     this.meta.inkCoins -= AFFIX_REFORGE_COST;
     const rolled = rollEquipmentAffix(this.meta.equipAffixes[id]);
     this.meta.equipAffixes[id] = rolled;
-    saveMetaState(this.meta);
+    this.persistMeta();
     return rolled;
   }
 
@@ -432,7 +450,7 @@ export class GameEngine {
     } else {
       this.meta.cubeCharmPower = this.meta.cubeCharmPower === id && unlocked ? null : id;
     }
-    saveMetaState(this.meta);
+    this.persistMeta();
     return true;
   }
 
@@ -441,7 +459,7 @@ export class GameEngine {
     const cur = this.meta.paragon.points[branch] ?? 0;
     if (cur >= PARAGON_BRANCH_MAX) return false;
     this.meta.paragon.points[branch] = cur + 1;
-    saveMetaState(this.meta);
+    this.persistMeta();
     return true;
   }
 
@@ -452,7 +470,7 @@ export class GameEngine {
     p.precision = 0;
     p.arcane = 0;
     p.fortune = 0;
-    saveMetaState(this.meta);
+    this.persistMeta();
     return true;
   }
 
@@ -489,7 +507,7 @@ export class GameEngine {
         this.meta.inkCoins += eq.unlockCost;
       }
     }
-    saveMetaState(this.meta);
+    this.persistMeta();
     return true;
   }
 
@@ -498,7 +516,7 @@ export class GameEngine {
     if (this.meta.inkCoins < OVERCLOCK_BOOST_COST) return false;
     this.meta.inkCoins -= OVERCLOCK_BOOST_COST;
     grantParagonXp(this.meta, OVERCLOCK_BOOST_XP);
-    saveMetaState(this.meta);
+    this.persistMeta();
     return true;
   }
 
@@ -510,7 +528,7 @@ export class GameEngine {
     for (let i = 0; i < count; i++) {
       rewards.push(rollMysteryCapsule(this.meta));
     }
-    saveMetaState(this.meta);
+    this.persistMeta();
     return rewards;
   }
 
@@ -523,7 +541,7 @@ export class GameEngine {
       this.meta.unlockedSkins.push(id);
     }
     this.meta.selectedBallSkin = id;
-    saveMetaState(this.meta);
+    this.persistMeta();
     return true;
   }
 
@@ -541,7 +559,7 @@ export class GameEngine {
     ) {
       this.meta.armedDrinks.push(id);
     }
-    saveMetaState(this.meta);
+    this.persistMeta();
     return true;
   }
 
@@ -550,7 +568,7 @@ export class GameEngine {
     const idx = this.meta.armedDrinks.indexOf(id);
     if (idx >= 0) {
       this.meta.armedDrinks.splice(idx, 1);
-      saveMetaState(this.meta);
+      this.persistMeta();
       return true;
     }
     if ((this.meta.drinkInventory[id] ?? 0) <= 0) return false;
@@ -558,7 +576,7 @@ export class GameEngine {
       this.meta.armedDrinks.shift();
     }
     this.meta.armedDrinks.push(id);
-    saveMetaState(this.meta);
+    this.persistMeta();
     return true;
   }
 
@@ -623,7 +641,7 @@ export class GameEngine {
       }
       this.meta.armedDrinks = remainingArmed;
       if (changed) {
-        saveMetaState(this.meta);
+        this.persistMeta();
       }
     }
 
@@ -1105,15 +1123,9 @@ export class GameEngine {
       this.activePerkStats = null;
     }
 
-    const label = isThunderUlt
-      ? '⚡ 雷霆天罚!'
-      : isPhantomUlt
-        ? '👻 万影裂空!'
-        : isFusionUlt
-          ? '💣 聚变新星!'
-          : '🔥 霓虹超载!';
-
-    this.spawnFloatingText(BOARD_WIDTH / 2, LAUNCH_Y - 82, label, 45, 1.4);
+    const ultimate = this.starterCore ? STARTER_CORES[this.starterCore].ultimateName : '霓虹超载';
+    this.spawnFloatingText(BOARD_WIDTH / 2, LAUNCH_Y - 82, ultimate + '！', 45, 1.4,
+      this.starterCore ?? 'overdrive_surge');
 
     if (this.phase === 'AIMING') {
       this.overdriveArmed = true;
@@ -1174,9 +1186,10 @@ export class GameEngine {
         this.spawnFloatingText(
           BOARD_WIDTH / 2,
           LAUNCH_Y - 120,
-          `${def.icon} 羁绊觉醒: ${def.name}!`,
+          `羁绊觉醒 · ${def.name}！`,
           45,
           1.3,
+          synId,
         );
         this.emit({
           type: 'synergy_unlock',
@@ -2060,7 +2073,7 @@ export class GameEngine {
     }
 
     this.runCoinsAwarded = true;
-    saveMetaState(this.meta);
+    this.persistMeta();
   }
 
   private triggerGameOver(): void {
@@ -2235,6 +2248,7 @@ export class GameEngine {
       if (nextTier > this.unlockedTier) {
         this.unlockedTier = nextTier;
         writeStorage(this.getStorageKeys().unlockedTier, String(this.unlockedTier));
+        this.onProgressChange?.();
       }
       this.phase = 'VICTORY_PROMPT';
       this.emit({
@@ -2326,6 +2340,7 @@ export class GameEngine {
     text: string,
     hue: number,
     scale: number,
+    emblem?: FloatingText['emblem'],
   ): void {
     this.textPool.acquire(
       (t) => t.active,
@@ -2335,6 +2350,7 @@ export class GameEngine {
         t.y = y;
         t.vy = -40;
         t.text = text;
+        t.emblem = emblem;
         t.hue = hue;
         t.scale = scale;
         t.life = 0.65;

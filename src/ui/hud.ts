@@ -77,6 +77,7 @@ import {
 } from '../game/season';
 import { renderHeroPortrait, renderTutorialThumbnail } from '../render/tileArt';
 import { getEquipArtSrc } from '../render/artAssets';
+import { badge, emblem, paintText, setEmblem } from '../render/emblems';
 import type {
   AccountUser,
   LeaderboardResponse,
@@ -99,7 +100,7 @@ export interface HudCallbacks {
   onOpenAuth: () => void;
   onAuthRegister: (username: string, password: string) => Promise<string | null>;
   onAuthLogin: (username: string, password: string) => Promise<string | null>;
-  onLogout: () => void;
+  onLogout: () => Promise<void>;
   onOpenLeaderboard: (mode?: GameMode) => void;
   onFetchLeaderboard: (mode: GameMode, seasonId?: string) => Promise<LeaderboardResponse>;
   onDismissTutorial: (ids: TutorialItemId[]) => void;
@@ -143,7 +144,7 @@ function el<K extends keyof HTMLElementTagNameMap>(
     node.className = className;
   }
   if (text !== undefined) {
-    node.textContent = text;
+    paintText(node, text);
   }
   return node;
 }
@@ -341,6 +342,7 @@ export class GameHUD {
   private readonly authPasswordInput: HTMLInputElement;
   private readonly authErrorEl: HTMLDivElement;
   private readonly authSubmitBtn: HTMLButtonElement;
+  private readonly syncStatus = el('span', 'auth-note');
   private readonly profileBox: HTMLDivElement;
   private readonly profileNameEl: HTMLElement;
   private readonly profileTierEl: HTMLElement;
@@ -424,7 +426,8 @@ export class GameHUD {
     stats.append(this.wavePill, scorePill, bestPill, this.shieldPill);
 
     const actions = el('div', 'hud-actions');
-    this.buildBtn = el('button', 'icon-btn', '🎒');
+    this.buildBtn = el('button', 'icon-btn');
+    this.buildBtn.append(emblem('bag'));
     this.buildBtn.type = 'button';
     this.buildBtn.setAttribute('aria-label', '查看当前构筑与物体图鉴');
     this.buildBtn.addEventListener('click', () => {
@@ -432,7 +435,8 @@ export class GameHUD {
       this.openBuildModal();
     });
 
-    this.muteBtn = el('button', 'icon-btn', '🔊');
+    this.muteBtn = el('button', 'icon-btn');
+    this.muteBtn.append(emblem('sound'));
     this.muteBtn.type = 'button';
     this.muteBtn.setAttribute('aria-label', '切换静音');
     this.muteBtn.addEventListener('click', () => {
@@ -913,7 +917,7 @@ export class GameHUD {
     const authNote = el(
       'p',
       'auth-note',
-      '✨ 无需邮箱验证；注册/登录时将自动把当前设备的游客最高分与已解锁危机进度合并同步至云端。',
+      '首次迁移请先在保有进度的浏览器登录，云存档同步后即可换设备。',
     );
     this.authErrorEl = el('div', 'auth-error', '');
     this.authSubmitBtn = el('button', 'action-btn is-primary', '立即注册并同步');
@@ -935,11 +939,13 @@ export class GameHUD {
     this.profileTierEl = el('span', 'auth-note', '');
     const logoutBtn = el('button', 'action-btn is-secondary', '退出登录');
     logoutBtn.type = 'button';
-    logoutBtn.addEventListener('click', () => {
-      this.callbacks.onLogout();
+    logoutBtn.addEventListener('click', async () => {
+      logoutBtn.disabled = true;
+      await this.callbacks.onLogout();
+      logoutBtn.disabled = false;
       this.closeOverlay(this.authModal);
     });
-    this.profileBox.append(this.profileNameEl, this.profileTierEl, logoutBtn);
+    this.profileBox.append(this.profileNameEl, this.profileTierEl, this.syncStatus, logoutBtn);
 
     authPanel.append(authHead, this.authTabsWrap, this.authForm, this.profileBox);
     this.authModal.append(authPanel);
@@ -1158,6 +1164,11 @@ export class GameHUD {
     }
   }
 
+  setSyncStatus(status: 'pending' | 'saved' | 'offline'): void {
+    this.syncStatus.textContent = status === 'saved' ? '云存档已同步'
+      : status === 'pending' ? '存档同步中…' : '进度已保存在本机，稍后自动重试';
+  }
+
   setAccountUser(user: AccountUser | null): void {
     if (user) {
       this.accountBtn.textContent = `🟢 ${user.username}`;
@@ -1169,6 +1180,7 @@ export class GameHUD {
       this.profileTierEl.textContent = `已解锁危机 ${romanTier(user.unlockedTier)} · 肉鸽最高 ${formatNumber(user.bestScores.roguelite)} · 禅意最高 ${formatNumber(user.bestScores.zen)}`;
       this.cloudLoginBtn.classList.add('is-hidden');
     } else {
+      this.lastCapsuleRewards = [];
       this.accountBtn.textContent = '👤 游客 · 登录上榜';
       this.accountBtn.classList.remove('is-online');
       this.authTabsWrap.classList.remove('is-hidden-flex');
@@ -1304,7 +1316,9 @@ export class GameHUD {
   refreshMetaIfOpen(): void {
     this.refreshMenuStage();
     if (this.metaModal.classList.contains('is-open')) {
+      const scrollTop = this.metaBody.scrollTop;
       this.renderMetaContents();
+      this.metaBody.scrollTop = scrollTop;
     }
   }
 
@@ -1355,12 +1369,12 @@ export class GameHUD {
     this.prevMenuMetaKey = key;
 
     const bonuses = computeMetaBonuses(meta);
-    this.menuCoinBadge.textContent = `🪙 ${formatNumber(meta.inkCoins)}`;
+    paintText(this.menuCoinBadge, `🪙 ${formatNumber(meta.inkCoins)}`);
     this.stageCard.style.setProperty('--hero-accent', hero.accentHex);
     this.stageHeroName.replaceChildren(el('span', undefined, hero.name), el('span', 'hero-stage-title', hero.title));
     const paragonSuffix = meta.paragon.level > 0 ? ` · ⚡超频${meta.paragon.level}` : '';
-    this.stageHeroLvl.textContent =
-      (hLvl >= HERO_MAX_LEVEL ? `Lv.${hLvl} MAX` : `Lv.${hLvl}`) + paragonSuffix;
+    paintText(this.stageHeroLvl,
+      (hLvl >= HERO_MAX_LEVEL ? `Lv.${hLvl} MAX` : `Lv.${hLvl}`) + paragonSuffix);
 
     this.stageGearRow.innerHTML = '';
     for (const [item, level] of [[weapon, wLvl], [charm, cLvl]] as const) {
@@ -1370,17 +1384,15 @@ export class GameHUD {
       this.stageGearRow.append(sticker);
     }
     if (meta.cubeWeaponPower || meta.cubeCharmPower) {
-      const icons = [
-        meta.cubeWeaponPower ? CUBE_POWER_DEFS[meta.cubeWeaponPower].icon : '',
-        meta.cubeCharmPower ? CUBE_POWER_DEFS[meta.cubeCharmPower].icon : '',
-      ]
-        .filter(Boolean)
-        .join('');
-      this.stageGearRow.append(el('span', 'gear-sticker is-legendary', `🧩 ${icons}`));
+      const sticker = el('span', 'gear-sticker is-legendary');
+      for (const power of [meta.cubeWeaponPower, meta.cubeCharmPower]) {
+        if (power) sticker.append(emblem(power));
+      }
+      this.stageGearRow.append(sticker);
     }
     if (meta.armedDrinks.length > 0) {
       this.stageGearRow.append(
-        el('span', 'gear-sticker is-seasonal', `🥤 特饮×${meta.armedDrinks.length}`),
+        badge(meta.armedDrinks[0]!, `特饮×${meta.armedDrinks.length}`, 'gear-sticker is-seasonal'),
       );
     }
 
@@ -1406,7 +1418,7 @@ export class GameHUD {
   private renderMetaContents(): void {
     const meta = this.callbacks.getMetaState();
     const bonuses = computeMetaBonuses(meta);
-    this.metaCoinValue.textContent = `🪙 ${formatNumber(meta.inkCoins)} 喷墨币`;
+    paintText(this.metaCoinValue, `🪙 ${formatNumber(meta.inkCoins)} 喷墨币`);
 
     const unspentPts = getUnspentParagonPoints(meta);
     const claimableJourney = JOURNEY_MILESTONES.filter((m) =>
@@ -1515,7 +1527,7 @@ export class GameHUD {
         upgradeBtn.disabled = true;
       } else {
         const canAfford = meta.inkCoins >= cost;
-        upgradeBtn.textContent = !unlocked ? `🔓 锻造 🪙${cost}` : `⬆️ 升级 🪙${cost}`;
+        paintText(upgradeBtn, !unlocked ? `锻造 🪙${cost}` : `升级 🪙${cost}`);
         if (!canAfford) {
           upgradeBtn.disabled = true;
           upgradeBtn.classList.add('is-insufficient');
@@ -1611,13 +1623,8 @@ export class GameHUD {
         if (unlocked) {
           const affixRow = el('div', 'meta-affix-row');
           if (affixDef) {
-            affixRow.append(
-              el(
-                'span',
-                `meta-affix-chip is-${affixDef.rarity}`,
-                `✨ ${affixDef.name}：${affixDef.desc}`,
-              ),
-            );
+            affixRow.append(badge(affixDef.id, `${affixDef.name} · ${affixDef.desc}`,
+              `meta-affix-chip is-${affixDef.rarity}`));
           } else {
             affixRow.append(el('span', 'meta-affix-chip is-empty', '未改装（可随机洗出超限词缀）'));
           }
@@ -1645,7 +1652,7 @@ export class GameHUD {
           upgradeBtn.disabled = true;
         } else {
           const canAfford = meta.inkCoins >= cost;
-          upgradeBtn.textContent = !unlocked ? `🔓 锻造 🪙${cost}` : `⬆️ 升级 🪙${cost}`;
+          paintText(upgradeBtn, !unlocked ? `锻造 🪙${cost}` : `升级 🪙${cost}`);
           if (!canAfford) {
             upgradeBtn.disabled = true;
             upgradeBtn.classList.add('is-insufficient');
@@ -1713,8 +1720,9 @@ export class GameHUD {
     const pull1Btn = el(
       'button',
       'meta-action-btn is-upgrade',
-      `🎲 单抽 🪙${CAPSULE_SINGLE_COST}`,
+      `单抽 🪙${CAPSULE_SINGLE_COST}`,
     );
+    pull1Btn.prepend(emblem('capsule'), ' ');
     pull1Btn.type = 'button';
     if (meta.inkCoins < CAPSULE_SINGLE_COST) {
       pull1Btn.disabled = true;
@@ -1733,8 +1741,9 @@ export class GameHUD {
     const pull5Btn = el(
       'button',
       'meta-action-btn is-select is-active',
-      `🔥 五连抽 🪙${CAPSULE_FIVE_COST} (9折)`,
+      `五连抽 🪙${CAPSULE_FIVE_COST} (9折)`,
     );
+    pull5Btn.prepend(emblem('jackpot'), ' ');
     pull5Btn.type = 'button';
     if (meta.inkCoins < CAPSULE_FIVE_COST) {
       pull5Btn.disabled = true;
@@ -1757,7 +1766,7 @@ export class GameHUD {
       for (const r of this.lastCapsuleRewards) {
         const item = el('div', `shop-drop-item is-${r.rarity}`);
         item.append(
-          el('span', 'shop-drop-label', r.label),
+          badge(r.art, r.label, 'shop-drop-label'),
           el('span', 'shop-drop-detail', r.detail),
         );
         dropList.append(item);
@@ -1778,7 +1787,8 @@ export class GameHUD {
       const stock = meta.drinkInventory[drink.id] ?? 0;
       const armed = meta.armedDrinks.includes(drink.id);
       const card = el('div', `meta-card is-equip ${armed ? 'is-selected' : ''}`);
-      const iconBox = el('div', 'meta-equip-icon is-epic', drink.icon);
+      const iconBox = el('div', 'meta-equip-icon is-epic');
+      iconBox.append(emblem(drink.id));
       const info = el('div', 'meta-card-info');
       const head = el('div', 'meta-card-head');
       const nameWrap = el('div', 'meta-name-group');
@@ -1860,7 +1870,7 @@ export class GameHUD {
       );
       const swatch = el('div', 'skin-swatch');
       swatch.style.background = skin.previewGradient;
-      swatch.textContent = skin.icon;
+      swatch.append(emblem(skin.id));
       const title = el('div', 'skin-name', skin.name);
       const desc = el('div', 'skin-desc', skin.desc);
       const btn = el(
@@ -1884,7 +1894,7 @@ export class GameHUD {
   }
 
   private renderCubeAndParagonTab(meta: MetaState): void {
-    // 1. Diablo Paragon Board
+    // Account-wide overclock upgrades
     const unspent = getUnspentParagonPoints(meta);
     const needXp = paragonXpForNextLevel(meta.paragon.level);
     const pct =
@@ -1898,9 +1908,10 @@ export class GameHUD {
       el(
         'div',
         'paragon-title',
-        `⚡ 超频等级 Lv.${meta.paragon.level}/${PARAGON_MAX_LEVEL}（可用点数：${unspent}）`,
+        `超频 Lv.${meta.paragon.level}/${PARAGON_MAX_LEVEL} · 可用 ${unspent} 点`,
       ),
     );
+    pHead.firstElementChild!.prepend(emblem('xp'), ' ');
     const pActions = el('div', 'paragon-head-actions');
     const boostBtn = el(
       'button',
@@ -1954,7 +1965,7 @@ export class GameHUD {
       const cell = el('div', 'paragon-cell');
       const cellTop = el('div', 'paragon-cell-top');
       cellTop.append(
-        el('span', 'paragon-cell-name', `${br.icon} ${br.name}`),
+        badge(br.id, br.name, 'paragon-cell-name'),
         el('span', 'paragon-cell-val', `${cur}/${PARAGON_BRANCH_MAX}`),
       );
       const cellDesc = el('div', 'paragon-cell-desc', br.perPointDesc);
@@ -1992,7 +2003,8 @@ export class GameHUD {
           'div',
           `meta-card is-cube ${active ? 'is-selected' : ''} ${!unlocked ? 'is-locked' : ''}`,
         );
-        const iconBox = el('div', 'meta-equip-icon is-legendary', pw.icon);
+        const iconBox = el('div', 'meta-equip-icon is-legendary');
+        iconBox.append(emblem(pw.id));
         const info = el('div', 'meta-card-info');
         const head = el('div', 'meta-card-head');
         head.append(
@@ -2242,7 +2254,7 @@ export class GameHUD {
       sec.append(el('div', 'build-section-title', '核心流派与终极超载'));
       const box = el('div', 'syn-row is-active');
       const head = el('div', 'syn-row-head');
-      head.append(el('span', undefined, `${core.icon} ${core.name}`), el('span', undefined, core.ultimateName));
+      head.append(badge(core.id, core.name), el('span', undefined, core.ultimateName));
       box.append(head, el('div', 'syn-row-desc', core.ultimateDesc));
       sec.append(box);
       this.buildBody.append(sec);
@@ -2262,7 +2274,7 @@ export class GameHUD {
 
       const head = el('div', 'syn-row-head');
       head.append(
-        el('span', undefined, `${syn.icon} ${syn.name}`),
+        badge(syn.id, syn.name),
         el(
           'span',
           undefined,
@@ -2287,8 +2299,9 @@ export class GameHUD {
       const pill = el(
         'span',
         def.rarity === 'cursed' ? 'build-perk-pill is-cursed' : 'build-perk-pill',
-        `${def.icon} ${def.name} Lv.${stacks}`,
+        `${def.name} Lv.${stacks}`,
       );
+      pill.prepend(emblem(def.id), ' ');
       grid.append(pill);
     }
     if (count === 0) {
@@ -2477,19 +2490,15 @@ export class GameHUD {
           'rank-name',
           `${entry.username}${entry.victory ? ' 👑' : ''}`,
         );
-        const coreIcon =
-          entry.starterCore && STARTER_CORES[entry.starterCore as StarterCoreId]
-            ? STARTER_CORES[entry.starterCore as StarterCoreId].icon
-            : '';
+        const core = STARTER_CORES[entry.starterCore as StarterCoreId];
         const metaParts: string[] = [];
         if (mode === 'roguelite') {
           metaParts.push(`危机${romanTier(entry.crisisTier)}`);
         }
-        if (coreIcon || entry.topPerks) {
-          metaParts.push(`${coreIcon}${entry.topPerks}`);
-        }
+        if (entry.topPerks) metaParts.push(entry.topPerks);
         metaParts.push(`连击×${entry.maxCombo}`);
         const metaEl = el('span', 'rank-meta', metaParts.join(' · '));
+        if (core?.id) metaEl.prepend(emblem(core.id), ' ');
         userWrap.append(nameEl, metaEl);
         left.append(rankNum, userWrap);
 
@@ -2589,7 +2598,7 @@ export class GameHUD {
           snapshot.crisisTier,
           true,
         );
-        this.victoryCoinBadge.textContent = `🪙 结算 +${formatNumber(estCoins)} 喷墨币 · ⚡ +${formatNumber(estXp)} 超频经验`;
+        paintText(this.victoryCoinBadge, `🪙 结算 +${formatNumber(estCoins)} 喷墨币 · ⚡ +${formatNumber(estXp)} 超频经验`);
       }
     }
 
@@ -2599,7 +2608,7 @@ export class GameHUD {
 
     if (snapshot.lastRunCoinsEarned !== this.prevRunCoins || (phaseChanged && snapshot.phase === 'GAME_OVER')) {
       this.prevRunCoins = snapshot.lastRunCoinsEarned;
-      this.overCoinBadge.textContent = `🪙 本局 +${formatNumber(snapshot.lastRunCoinsEarned)} 喷墨币 · ⚡ +${formatNumber(snapshot.lastRunParagonXp)} 超频经验`;
+      paintText(this.overCoinBadge, `🪙 本局 +${formatNumber(snapshot.lastRunCoinsEarned)} 喷墨币 · ⚡ +${formatNumber(snapshot.lastRunParagonXp)} 超频经验`);
     }
 
     if (snapshot.mode !== this.prevMode) {
@@ -2613,7 +2622,7 @@ export class GameHUD {
       this.synergyStrip.innerHTML = '';
       for (const synId of snapshot.activeSynergies) {
         const def = SYNERGY_DEFS[synId];
-        this.synergyStrip.append(el('span', 'synergy-chip', `${def.icon} ${def.name}`));
+        this.synergyStrip.append(badge(def.id, def.name, 'synergy-chip'));
       }
       const showTop =
         snapshot.phase !== 'MENU' &&
@@ -2628,10 +2637,10 @@ export class GameHUD {
     if (snapshot.rerollsLeft !== this.prevRerollsLeft) {
       this.prevRerollsLeft = snapshot.rerollsLeft;
       this.rerollBtn.disabled = snapshot.rerollsLeft <= 0;
-      this.rerollBtn.textContent =
+      paintText(this.rerollBtn,
         snapshot.rerollsLeft > 0
           ? `🎲 刷新词条（剩余 ${snapshot.rerollsLeft} 次）`
-          : '🎲 本局刷新次数已用完（击败首领 +1）';
+          : '🎲 本局刷新次数已用完（击败首领 +1）');
     }
 
     const shieldKey = `${snapshot.coreShield}/${snapshot.maxCoreShield}`;
@@ -2741,7 +2750,7 @@ export class GameHUD {
 
     if (snapshot.muted !== this.prevMuted) {
       this.prevMuted = snapshot.muted;
-      this.muteBtn.textContent = snapshot.muted ? '🔇' : '🔊';
+      setEmblem(this.muteBtn, snapshot.muted ? 'mute' : 'sound');
       this.muteBtn.classList.toggle('is-muted', snapshot.muted);
       this.pauseMuteBtn.textContent = snapshot.muted ? '🔇 音效：静音' : '🔊 音效：开启';
     }
@@ -2793,8 +2802,9 @@ export class GameHUD {
       const ultName =
         snapshot.starterCore && STARTER_CORES[snapshot.starterCore]
           ? STARTER_CORES[snapshot.starterCore].ultimateName
-          : '🔥 霓虹超载';
+          : '霓虹超载';
 
+      const skillArt = snapshot.starterCore ?? 'overdrive_surge';
       this.overdriveBtn.classList.toggle('is-armed', snapshot.overdriveArmed);
       this.overdriveBtn.classList.toggle(
         'is-ready',
@@ -2803,15 +2813,15 @@ export class GameHUD {
 
       if (snapshot.overdriveArmed) {
         this.overdriveFill.style.width = '100%';
-        this.overdriveLabel.textContent = '🔥 黄金火球已蓄能！';
+        this.overdriveLabel.replaceChildren(emblem('fire'), ' 黄金火球已蓄能！');
         this.overdriveBtn.disabled = true;
       } else if (snapshot.overdriveReady) {
         this.overdriveFill.style.width = '100%';
-        this.overdriveLabel.textContent = `${ultName} · 点击释放！`;
+        this.overdriveLabel.replaceChildren(emblem(skillArt), ` ${ultName} · 点击释放！`);
         this.overdriveBtn.disabled = false;
       } else {
         this.overdriveFill.style.width = `${pct}%`;
-        this.overdriveLabel.textContent = `${ultName} ${pct}%`;
+        this.overdriveLabel.replaceChildren(emblem(skillArt), ` ${ultName} ${pct}%`);
         this.overdriveBtn.disabled = true;
       }
     }
@@ -2846,7 +2856,7 @@ export class GameHUD {
       slot.id = c.id;
       slot.button.classList.remove('is-hidden', 'is-rare', 'is-epic', 'is-cursed');
       slot.button.classList.add('is-rare');
-      slot.icon.textContent = c.icon;
+      setEmblem(slot.icon, c.id);
       slot.name.textContent = c.name;
       slot.rarity.hidden = true;
       slot.tag.textContent = c.subtitle;
@@ -2868,7 +2878,7 @@ export class GameHUD {
       slot.id = ev.id;
       slot.button.classList.remove('is-hidden', 'is-rare', 'is-epic', 'is-cursed');
       slot.button.classList.add(ev.id === 'abyss_bargain' ? 'is-cursed' : 'is-epic');
-      slot.icon.textContent = ev.icon;
+      setEmblem(slot.icon, ev.id);
       slot.name.textContent = ev.name;
       slot.rarity.textContent = ev.id === 'abyss_bargain' ? '高风险交易' : '战后补给';
       slot.tag.textContent = '立即生效';
@@ -2893,7 +2903,7 @@ export class GameHUD {
       if (choice.rarity !== 'common') {
         slot.button.classList.add(`is-${choice.rarity}`);
       }
-      slot.icon.textContent = choice.icon;
+      setEmblem(slot.icon, choice.id);
       slot.name.textContent = choice.name;
       slot.rarity.textContent = rarityLabel(choice.rarity);
       slot.tag.textContent =
@@ -2903,7 +2913,7 @@ export class GameHUD {
       const synHint = getSynergyHintForPerk(perks, choice.id);
       if (synHint) {
         slot.extra.className = 'perk-synergy-hint';
-        slot.extra.textContent = `✨ 装备即觉醒【${synHint.icon} ${synHint.name}】羁绊！`;
+        slot.extra.replaceChildren(emblem(synHint.id), ` 装备即觉醒【${synHint.name}】羁绊！`);
       } else {
         slot.extra.className = 'perk-synergy-hint is-hidden';
       }

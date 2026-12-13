@@ -1,3 +1,4 @@
+import { emblem } from './emblems';
 import {
   BALL_RADIUS,
   BOARD_HEIGHT,
@@ -1676,6 +1677,8 @@ export class NeonRenderer {
     }
   }
 
+  private readonly skillImages = new Map<string, HTMLImageElement>();
+
   private drawFloatingTexts(ctx: CanvasRenderingContext2D, engine: GameEngine): void {
     const texts = engine.floatingTexts;
     ctx.save();
@@ -1701,6 +1704,20 @@ export class NeonRenderer {
       if (fontSize !== lastFontSize) {
         ctx.font = `900 ${fontSize}px system-ui, -apple-system, sans-serif`;
         lastFontSize = fontSize;
+      }
+      if (ft.emblem) {
+        let image = this.skillImages.get(ft.emblem);
+        if (!image) {
+          image = emblem(ft.emblem);
+          this.skillImages.set(ft.emblem, image);
+        }
+        if (image.complete && image.naturalWidth) {
+          const size = fontSize * 1.62;
+          const left = ft.x - ctx.measureText(ft.text).width / 2 - size - 3;
+          ctx.globalAlpha = alpha;
+          ctx.drawImage(image, left, ft.y - size / 2, size, size);
+          ctx.globalAlpha = 1;
+        }
       }
       if (drawn <= 18) {
         ctx.strokeStyle = `rgba(5, 7, 18, ${(0.92 * alpha).toFixed(2)})`;

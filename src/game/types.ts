@@ -127,6 +127,7 @@ export interface TacticalDrinkDef {
 }
 
 export interface CapsuleReward {
+  art: BallSkinId | TacticalDrinkId | 'xp' | 'jackpot';
   kind: 'skin' | 'drink' | 'xp' | 'jackpot';
   rarity: 'rare' | 'epic' | 'legendary';
   label: string;
@@ -379,6 +380,7 @@ export interface LaserBeam {
 }
 
 export interface FloatingText {
+  emblem?: StarterCoreId | SynergyId | 'overdrive_surge';
   active: boolean;
   x: number;
   y: number;
