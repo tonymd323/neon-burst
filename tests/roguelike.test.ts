@@ -19,13 +19,17 @@ import {
   HERO_DEFS,
   EQUIP_DEFS,
   AFFIX_REFORGE_COST,
+  BALL_SKIN_LIST,
   CAPSULE_FIVE_COST,
+  CAPSULE_PITY_LIMIT,
   OVERCLOCK_BOOST_COST,
   TACTICAL_DRINK_DEFS,
   calculateRunInkCoins,
   computeMetaBonuses,
+  createDefaultMetaState,
   getUnspentParagonPoints,
   grantParagonXp,
+  rollMysteryCapsule,
 } from '../src/game/meta';
 import {
   TUTORIAL_DISPLAY_ORDER,
@@ -954,6 +958,21 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
     expect(engine.claimJourneyMilestone('j_wave_10')).toBe(true);
     expect(engine.getMetaState().heroLevels.abyss_valkyrie).toBe(1);
     expect(engine.getMetaState().selectedHero).toBe('abyss_valkyrie');
+  });
+
+  it('preserves the five-pull skin guarantee through early XP jackpots', () => {
+    const meta = createDefaultMetaState();
+    for (let n = 1; n < CAPSULE_PITY_LIMIT; n++) {
+      expect(rollMysteryCapsule(meta, () => 0.24).kind).toBe('jackpot');
+      expect(meta.capsulePity).toBe(n);
+    }
+    expect(rollMysteryCapsule(meta, () => 0.24).kind).toBe('skin');
+    expect(meta.capsulePity).toBe(0);
+
+    meta.unlockedSkins = BALL_SKIN_LIST.map(s => s.id);
+    rollMysteryCapsule(meta, () => 0.9);
+    expect(rollMysteryCapsule(meta, () => 0.24).kind).toBe('jackpot');
+    expect(meta.capsulePity).toBe(0);
   });
 
   it('Ink Coin sinks: Mystery Blind Box pity, Ball Skins, Tactical Drinks consumption, Overclock Boost, and Lv.5 Gear', () => {

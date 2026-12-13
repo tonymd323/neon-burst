@@ -909,7 +909,8 @@ export function rollMysteryCapsule(
 
   // 2. Super Overclock Jackpot (12% or pity when all skins collected)
   if (hitPity || r < 0.30) {
-    state.capsulePity = 0;
+    // While skins remain, only a new skin resets the counter shown in the shop.
+    if (unownedSkins.length === 0) state.capsulePity = 0;
     const xp = 420;
     grantParagonXp(state, xp);
     const bonusDrink = TACTICAL_DRINK_LIST[Math.floor(rng() * TACTICAL_DRINK_LIST.length)]!;
