@@ -529,7 +529,8 @@ export function castAimRay(
   originY: number,
   targetX: number,
   targetY: number,
-  tiles: Tile[]
+  tiles: Tile[],
+  bounceLength = AIM_BOUNCE_LENGTH,
 ): AimPreview {
   if (
     !Number.isFinite(originX) ||
@@ -560,8 +561,8 @@ export function castAimRay(
       angle,
       points: [
         origin,
-        { x: originX + dirX * AIM_BOUNCE_LENGTH, y: originY + dirY * AIM_BOUNCE_LENGTH },
-        { x: originX + dirX * AIM_BOUNCE_LENGTH, y: originY + dirY * AIM_BOUNCE_LENGTH },
+        { x: originX + dirX * bounceLength, y: originY + dirY * bounceLength },
+        { x: originX + dirX * bounceLength, y: originY + dirY * bounceLength },
       ],
     };
   }
@@ -571,10 +572,10 @@ export function castAimRay(
   const rDirX = reflected.vx / rLen;
   const rDirY = reflected.vy / rLen;
 
-  const hit2 = rayCastFirstHit(hit1.x, hit1.y, rDirX, rDirY, tiles, AIM_BOUNCE_LENGTH, true);
+  const hit2 = rayCastFirstHit(hit1.x, hit1.y, rDirX, rDirY, tiles, bounceLength, true);
   const end2: Point2D = hit2
     ? { x: hit2.x, y: hit2.y }
-    : { x: hit1.x + rDirX * AIM_BOUNCE_LENGTH, y: hit1.y + rDirY * AIM_BOUNCE_LENGTH };
+    : { x: hit1.x + rDirX * bounceLength, y: hit1.y + rDirY * bounceLength };
 
   return {
     valid: true,

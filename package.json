@@ -6,6 +6,8 @@
   "scripts": {
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:minigame": "node scripts/build-minigame.mjs",
+    "build:minigame:trial": "node scripts/build-minigame.mjs --trial",
     "preview": "vite preview",
     "test": "vitest run",
     "deploy": "npm run build && bash scripts/deploy-pages.sh"

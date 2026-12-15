@@ -1,6 +1,9 @@
+import { traceSvgPath } from './vector';
 import type { Ball, EquipId, GameSnapshot } from '../game/types';
 import { BOARD_WIDTH, LAUNCH_Y } from '../game/types';
 import type { SpriteAtlas } from './sprites';
+import { traceRoundedRect } from './tileArt';
+import { hsl } from './color';
 
 const ink = '#201936', cream = '#fff6de', sun = '#ffd760', mint = '#72ffcd';
 const shells = new Map<EquipId, HTMLCanvasElement>();
@@ -8,24 +11,40 @@ const colors: Partial<Record<EquipId, number>> = {
   splat_nozzle: 155, dual_squelcher: 190, heavy_roller: 319, thunderfury_nozzle: 204, hellfire_cannon: 18,
 };
 
+function createOffscreenCanvas(size: number): HTMLCanvasElement | null {
+  const wxGlobal = (globalThis as { wx?: { createCanvas?: () => HTMLCanvasElement } }).wx;
+  if (wxGlobal && typeof wxGlobal.createCanvas === 'function') {
+    const canvas = wxGlobal.createCanvas();
+    canvas.width = size;
+    canvas.height = size;
+    return canvas;
+  }
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  return canvas;
+}
+
 // Paint the five silhouettes once, in launcher-local coordinates. The pivot is
 // the real spawn point. Recoil and muzzle light are composited independently.
-function shell(id: EquipId): HTMLCanvasElement {
+function shell(id: EquipId): HTMLCanvasElement | null {
   const cached = shells.get(id);
   if (cached) return cached;
-  const canvas = document.createElement('canvas');
-  canvas.width = canvas.height = 192;
-  const c = canvas.getContext('2d')!;
+  const canvas = createOffscreenCanvas(192);
+  if (!canvas) return null;
+  const c = canvas.getContext('2d');
+  if (!c) return null;
   c.setTransform(3, 0, 0, 3, 96, 114);
   c.lineCap = c.lineJoin = 'round';
   function shape(d: string, fill: string, width = 2.3, stroke = ink) {
-    const path = new Path2D(d);
-    if (fill) { c.fillStyle = fill; c.fill(path); }
-    if (width) { c.strokeStyle = stroke; c.lineWidth = width; c.stroke(path); }
+    traceSvgPath(c!, d);
+    if (fill) { c!.fillStyle = fill; c!.fill(); }
+    if (width) { c!.strokeStyle = stroke; c!.lineWidth = width; c!.stroke(); }
   }
   function mirror(draw: (side: number) => void) {
     for (const sign of [-1, 1]) {
-      c.save(); c.scale(sign, 1); draw(sign); c.restore();
+      c!.save(); c!.scale(sign, 1); draw(sign); c!.restore();
     }
   }
   switch (id) {
@@ -79,13 +98,13 @@ function shell(id: EquipId): HTMLCanvasElement {
 }
 
 export function drawLauncherArt(ctx: CanvasRenderingContext2D, s: GameSnapshot, angle: number,
-  time: number, atlas: SpriteAtlas): void {
-  const weapon = s.mode === 'zen' ? 'splat_nozzle' : s.equippedWeapon;
+  time: number, atlas: SpriteAtlas, heroEffects = false, reduced = false): void {
+  const weapon = s.mode === 'zen' && !heroEffects ? 'splat_nozzle' : s.equippedWeapon;
   const x = s.launchX, y = LAUNCH_Y;
   const charged = s.overdriveArmed || s.overdriveReady;
   const hue = charged ? 45 : colors[weapon] ?? 155;
   const firing = s.phase === 'FIRING' && s.ballsPendingLaunch > 0;
-  const pulse = (1 + Math.cos(time * 42)) / 2;
+  const pulse = reduced ? 0.3 : (1 + Math.cos(time * 42)) / 2;
   const tilt = angle + Math.PI / 2;
   ctx.save();
   ctx.translate(x, y);
@@ -100,7 +119,7 @@ export function drawLauncherArt(ctx: CanvasRenderingContext2D, s: GameSnapshot, 
   ctx.fillStyle = '#30284a'; ctx.fill();
   ctx.strokeStyle = ink; ctx.lineWidth = 3; ctx.stroke();
   ctx.beginPath(); ctx.arc(0, 0, 15, 0.04, Math.PI - 0.04);
-  ctx.strokeStyle = charged ? sun : `hsl(${s.heroInkHue},90%,66%)`; ctx.lineWidth = 2.3; ctx.stroke();
+  ctx.strokeStyle = charged ? sun : hsl(s.heroInkHue, 90, 66); ctx.lineWidth = 2.3; ctx.stroke();
   if (s.weaponRemodels.includes('remodel_orbit_turret')) {
     for (const side of [-1, 1]) {
       ctx.beginPath(); ctx.arc(21 * side, -5 + side * Math.sin(time * 4) * 4, 3.5, 0, 6.29);
@@ -112,26 +131,27 @@ export function drawLauncherArt(ctx: CanvasRenderingContext2D, s: GameSnapshot, 
   if (firing) ctx.translate(0, pulse * 2.6);
   const size = s.weaponRemodels.includes('remodel_heavy_slug') ? 1.1 : 1;
   ctx.scale(size, size);
-  ctx.drawImage(shell(weapon), -32, -38, 64, 64);
+  const shellCanvas = shell(weapon);
+  if (shellCanvas) ctx.drawImage(shellCanvas, -32, -38, 64, 64);
   if (firing || charged) {
     const flare = atlas.getFlareSprite(hue);
     const radius = firing ? 13 + pulse * 6 : 8 + Math.sin(time * 5) * 2;
     const tip = weapon === 'hellfire_cannon' || weapon === 'thunderfury_nozzle' ? -33 : -28;
-    const offset = weapon === 'dual_squelcher' ? (s.ballsPendingLaunch % 2 ? 8 : -8) : 0;
+    const offset = weapon === 'dual_squelcher' && s.mode !== 'zen' ? (s.ballsPendingLaunch % 2 ? 8 : -8) : 0;
     ctx.globalCompositeOperation = 'lighter';
     if (flare) ctx.drawImage(flare, offset - radius, tip - radius, 2 * radius, 2 * radius);
   }
   ctx.restore();
   // Keep the counter off the aim line, including shots close to a side rail.
-  const count = s.phase === 'FIRING' ? s.ballsPendingLaunch : s.totalBalls;
+  const count = s.phase === 'FIRING' ? s.ballsPendingLaunch : (s.mainVolley ?? s.totalBalls);
   if (count > 0) {
     const side = x < 68 ? 1 : x > BOARD_WIDTH - 68 || tilt >= 0 ? -1 : 1;
     const nearEdge = side * tilt > 0.52;
     const w = count >= 100 ? 40 : 33;
     ctx.translate(nearEdge ? 0 : 44 * side, nearEdge ? -46 : -12);
-    ctx.beginPath(); ctx.roundRect(-w / 2, -9, w, 18, 9);
+    traceRoundedRect(ctx, -w / 2, -9, w, 18, 9);
     ctx.fillStyle = '#14162e'; ctx.fill();
-    ctx.strokeStyle = `hsl(${hue},92%,73%)`; ctx.lineWidth = 1.4; ctx.stroke();
+    ctx.strokeStyle = hsl(hue, 92, 73); ctx.lineWidth = 1.4; ctx.stroke();
     ctx.font = '900 11.5px ui-monospace, monospace';
     ctx.fillStyle = cream; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText('×' + count, 0, 0.6, w - 4);

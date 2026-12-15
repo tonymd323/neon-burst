@@ -13,6 +13,7 @@ export type GameMode = 'roguelite' | 'zen';
 
 export type GamePhase =
   | 'MENU'
+  | 'PROTOCOL_SELECT'
   | 'STARTER_SELECT'
   | 'AIMING'
   | 'FIRING'
@@ -219,6 +220,7 @@ export interface MetaState {
   armedDrinks: TacticalDrinkId[];
   capsulePulls: number;
   capsulePity: number;
+  wxSettlement?: string;
 }
 
 export interface MetaBonuses {
@@ -405,6 +407,7 @@ export interface Tile {
   regenRate?: number;
   fastStep?: boolean;
   isElite?: boolean;
+  contractElite?: boolean;
   chargeTurns?: number;
   chargeDamage?: number;
   buff?: EnemyBuff;
@@ -434,6 +437,7 @@ export interface Ball {
   echoed: boolean;
   prismUsed: boolean;
   wallBounced: boolean;
+  wallChain?: number;
   circuitBoosted: boolean;
   hoverTimer: number;
   hoverCastsLeft: number;
@@ -442,6 +446,9 @@ export interface Ball {
   isVoltOrb: boolean;
   isMagmaShell: boolean;
   launchSide?: number;
+  isSplatEmpower?: boolean;
+  engaged?: boolean;
+  wallPenalty?: number;
   hue: number;
   trailX: Float32Array;
   trailY: Float32Array;
@@ -483,7 +490,7 @@ export interface AimPreview {
 
 export type GameEvent =
   | { type: 'brick_hit'; x: number; y: number; hue: number; combo: number; crit: boolean; damage: number }
-  | { type: 'brick_destroy'; x: number; y: number; hue: number; kind: TileKind; combo: number; elite?: boolean }
+  | { type: 'brick_destroy'; x: number; y: number; hue: number; kind: TileKind; combo: number; elite?: boolean; contractElite?: boolean }
   | { type: 'shield_break'; x: number; y: number; fullBreak: boolean }
   | { type: 'burn_tick'; x: number; y: number; damage: number }
   | { type: 'boss_phase'; x: number; y: number; name: string }
@@ -497,13 +504,21 @@ export type GameEvent =
   | { type: 'splitter_trigger'; x: number; y: number }
   | { type: 'bumper_hit'; x: number; y: number; hue: number }
   | { type: 'lightning_arc'; x1: number; y1: number; x2: number; y2: number }
-  | { type: 'overdrive_cast'; starterCore?: StarterCoreId | null }
+  | { type: 'hero_action'; action: 'wall_chain' | 'pierce' | 'elite_hit'; x: number; y: number }
+  | { type: 'overdrive_impact'; x:number; y:number; starterCore:StarterCoreId|null }
+  | { type: 'overdrive_cast'; launchX?: number; starterCore?: StarterCoreId | null }
   | { type: 'zen_shield' }
   | { type: 'wave_clear'; wave: number }
   | { type: 'perk_prompt'; choices: PerkDef[] }
   | { type: 'game_over'; score: number; bestScore: number; wave: number };
 
 export interface GameSnapshot {
+  protocolUnlocked: boolean;
+  protocol: import('./protocol').ProtocolState | null;
+  assisted: boolean;
+  canAdReroll: boolean;
+  canDoubleCoins: boolean;
+  canRevive: boolean;
   mode: GameMode;
   phase: GamePhase;
   wave: number;
@@ -512,6 +527,7 @@ export interface GameSnapshot {
   bestRogueliteScore: number;
   bestZenScore: number;
   totalBalls: number;
+  mainVolley?: number;
   ballsInFlight: number;
   ballsPendingLaunch: number;
   combo: number;
@@ -520,6 +536,8 @@ export interface GameSnapshot {
   overdriveReady: boolean;
   overdrivePower: number;
   overdriveArmed: boolean;
+  overdrivePending?: boolean;
+  overdriveBoost?: number;
   fastForward: boolean;
   finishingVolley: boolean;
   firingElapsed: number;

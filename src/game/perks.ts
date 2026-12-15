@@ -94,7 +94,7 @@ export const STARTER_CORES: Record<StarterCoreId, StarterCoreDef> = {
     icon: '⚡',
     subtitle: '高频连锁电弧',
     ultimateName: '雷霆天罚',
-    ultimateDesc: '全屏雷暴打击 + 召唤 3 道纵贯高压激光，下轮火球暴击率 +25%',
+    ultimateDesc: '前排雷暴冲击 + 瞄准走廊 3 道纵贯高压激光，下轮火球暴击率 +25%',
     description: '初始携带「暴击雷霆 Lv.1」，开局 +1 颗弹珠',
     startingPerks: { thunder_crit: 1 },
     bonusBalls: 1,
@@ -105,7 +105,7 @@ export const STARTER_CORES: Record<StarterCoreId, StarterCoreDef> = {
     icon: '👻',
     subtitle: '贯通折跃阵地',
     ultimateName: '万影裂空',
-    ultimateDesc: '全屏冲击 + 3 道幽影穿甲斩击；下轮火球 +2 穿透且首击必裂幻影分身',
+    ultimateDesc: '前排冲击 + 3 道无遮挡幽影斩击；下轮领头火球 +2 穿透且首击必裂幻影分身',
     description: '穿透幽灵 1 级，开局多 1 颗球。打中无盾精英/首领会消耗穿透，换取高额穿甲伤害。',
     startingPerks: { phase_pierce: 1 },
     bonusBalls: 1,
@@ -116,10 +116,10 @@ export const STARTER_CORES: Record<StarterCoreId, StarterCoreDef> = {
     icon: '💣',
     subtitle: '重击破盾爆破',
     ultimateName: '聚变新星',
-    ultimateDesc: '全场伤害提高 6%，引爆已有炸弹，再放下 2 枚炸弹。',
-    description: '初始携带「巨力重锤 Lv.1」与 +15% 初始超载能量',
+    ultimateDesc: '前排聚变冲击 + 瞄准走廊 3×3 破盾重爆，引爆场上炸弹并空投 2 枚炸弹。',
+    description: '初始携带「巨力重锤 Lv.1」、开局 +1 颗弹珠与 +15% 初始超载能量',
     startingPerks: { heavy_impact: 1 },
-    bonusBalls: 0,
+    bonusBalls: 1,
   },
 };
 
@@ -167,7 +167,7 @@ export const WEAPON_REMODEL_DEFS: Record<WeaponRemodelId, WeaponRemodelDef> = {
     name: '浮游副炮环',
     icon: '🛰️',
     tag: '形态改造 · 浮游',
-    description: '每发射 4 颗主弹，底座副炮自动锁定最近敌人发射追踪浮游弹（65% 伤害）',
+    description: '每发射 4 颗主弹，底座副炮沿瞄准走廊追加 1 枚同向副弹（70% 伤害）',
     tradeoff: '代价：主弹连射间隔延长 18%',
   },
   remodel_sticky_mine: {
@@ -191,8 +191,8 @@ export const WEAPON_REMODEL_DEFS: Record<WeaponRemodelId, WeaponRemodelDef> = {
     name: '超频加特林',
     icon: '⚡',
     tag: '形态改造 · 狂暴',
-    description: '射速提升 55% 快速倾泻弹幕，且每满 14 连击额外追射 1 枚 1.35× 过热弹',
-    tradeoff: '代价：主弹附带 ±4.5° 机械散布',
+    description: '射速提升 55% 同轨高速钻孔，且每满 12 连击沿瞄准角追射 1 枚 1.35× 过热弹',
+    tradeoff: '代价：主弹单发基础伤害 ×0.92',
   },
 };
 
@@ -456,7 +456,7 @@ export const PERK_DEFS: Record<PerkId, PerkDef> = {
     rarity: 'cursed',
     school: 'chaos',
     role: 'pact',
-    description: '双刃剑遗物：每轮弹珠总量 +25%，附带 ±7.5° 狂乱散射角',
+    description: '双刃剑遗物：每轮弹珠总量 +25%，主弹分化为 0°/±3.5° 固定三轨弹束',
     maxStacks: 1,
   },
 };
@@ -1106,13 +1106,14 @@ export function computePerkStats(
   let dmgMult = glass > 0 ? 1.48 : 1;
   if (hasHeavySlug) dmgMult *= 1.75;
   if (hasScatter) dmgMult *= 0.76;
+  if (hasGatling) dmgMult *= 0.92;
 
   let ballCountMult = chaotic > 0 ? 1.25 : 1;
   if (hasScatter) ballCountMult *= 1.2;
   if (hasHeavySlug) ballCountMult *= 0.65;
 
-  let jitter = chaotic > 0 ? (7.5 * Math.PI) / 180 : 0;
-  if (hasGatling) jitter += (4.5 * Math.PI) / 180;
+  // Main ball stream never suffers random angular jitter; spread choices use deterministic lanes.
+  const jitter = 0;
 
   return {
     baseDamageBonus: heavy,

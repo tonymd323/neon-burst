@@ -27,11 +27,23 @@ type WebkitAudioWindow = Window & {
 };
 
 function nowMs(): number {
-  return typeof performance !== 'undefined' ? performance.now() : Date.now();
+  return Date.now();
 }
+
+type WxAudioGlobal = {
+  wx?: {
+    createWebAudioContext?: () => AudioContext;
+    vibrateShort?: (opts: { type: 'heavy' | 'medium' | 'light' }) => void;
+  };
+};
 
 function vibrate(pattern: number | number[]): void {
   try {
+    const wx = (globalThis as WxAudioGlobal).wx;
+    if (wx && typeof wx.vibrateShort === 'function') {
+      wx.vibrateShort({ type: 'light' });
+      return;
+    }
     if (typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function') {
       navigator.vibrate(pattern);
     }
@@ -55,6 +67,9 @@ export class SoundSynth {
   private lastGizmoMs = -Infinity;
   private lastBombMs = -Infinity;
   private lastLightningMs = -Infinity;
+  private bgmTimer: ReturnType<typeof setInterval> | null = null;
+  private bgmStep = 0;
+  private bgmPaused = false;
 
   constructor(initialMuted = false) {
     this.muted = initialMuted;
@@ -62,42 +77,111 @@ export class SoundSynth {
 
   unlock(): void {
     try {
-      if (typeof window === 'undefined') return;
-      const AudioCtx = window.AudioContext ?? (window as WebkitAudioWindow).webkitAudioContext;
-      if (!AudioCtx) return;
+      const wx = (globalThis as WxAudioGlobal).wx;
+      const createCtx = (): AudioContext | null => {
+        if (wx && typeof wx.createWebAudioContext === 'function') {
+          return wx.createWebAudioContext();
+        }
+        if (typeof window === 'undefined') return null;
+        const AudioCtx = window.AudioContext ?? (window as WebkitAudioWindow).webkitAudioContext;
+        return AudioCtx ? new AudioCtx() : null;
+      };
 
       if (!this.ctx) {
-        const ctx = new AudioCtx();
+        const ctx = createCtx();
+        if (!ctx) return;
         const masterGain = ctx.createGain();
-        const compressor = ctx.createDynamicsCompressor();
-
-        compressor.threshold.setValueAtTime(-14, ctx.currentTime);
-        compressor.knee.setValueAtTime(12, ctx.currentTime);
-        compressor.ratio.setValueAtTime(10, ctx.currentTime);
-        compressor.attack.setValueAtTime(0.002, ctx.currentTime);
-        compressor.release.setValueAtTime(0.12, ctx.currentTime);
+        let compressor: DynamicsCompressorNode | null = null;
+        if (typeof ctx.createDynamicsCompressor === 'function') {
+          try {
+            compressor = ctx.createDynamicsCompressor();
+            compressor.threshold.setValueAtTime(-14, ctx.currentTime);
+            compressor.knee.setValueAtTime(12, ctx.currentTime);
+            compressor.ratio.setValueAtTime(10, ctx.currentTime);
+            compressor.attack.setValueAtTime(0.002, ctx.currentTime);
+            compressor.release.setValueAtTime(0.12, ctx.currentTime);
+          } catch {
+            compressor = null;
+          }
+        }
 
         masterGain.gain.setValueAtTime(this.muted ? 0 : MASTER_GAIN_LEVEL, ctx.currentTime);
 
-        masterGain.connect(compressor);
-        compressor.connect(ctx.destination);
+        if (compressor) {
+          masterGain.connect(compressor);
+          compressor.connect(ctx.destination);
+        } else {
+          masterGain.connect(ctx.destination);
+        }
 
         this.ctx = ctx;
         this.masterGain = masterGain;
         this.compressor = compressor;
-        this.noiseBuffer = this.createNoiseBuffer(ctx);
+        try {
+          this.noiseBuffer = this.createNoiseBuffer(ctx);
+        } catch {
+          this.noiseBuffer = null;
+        }
       }
 
-      if (this.ctx.state === 'suspended') {
-        void this.ctx.resume().catch(() => {});
+      if (this.ctx.state === 'suspended' && typeof this.ctx.resume === 'function') {
+        const res = this.ctx.resume();
+        if (res && typeof (res as Promise<void>).catch === 'function') {
+          void (res as Promise<void>).catch(() => {});
+        }
+      }
+      if (!this.muted && !this.bgmPaused) {
+        this.startBgm();
       }
     } catch {
       // AudioContext unavailable or blocked
     }
   }
 
+  /** Starts a gentle neon arcade pentatonic BGM loop (procedural WebAudio, 0 KB assets). */
+  startBgm(): void {
+    if (this.bgmTimer !== null || this.muted || this.bgmPaused) return;
+    const arp = [261.63, 329.63, 392.0, 523.25, 392.0, 329.63, 293.66, 392.0, 440.0, 523.25, 440.0, 392.0, 261.63, 329.63, 392.0, 440.0];
+    const bass = [130.81, 130.81, 146.83, 146.83, 164.81, 164.81, 146.83, 130.81];
+    this.bgmTimer = setInterval(() => {
+      if (this.muted || this.bgmPaused || !this.ensureReady()) return;
+      try {
+        const step = this.bgmStep++;
+        const note = arp[step % arp.length]!;
+        this.playTone('triangle', note, note, 0.22, 0.036);
+        if (step % 2 === 0) {
+          const b = bass[Math.floor(step / 2) % bass.length]!;
+          this.playTone('sine', b, b, 0.38, 0.045);
+        }
+      } catch {
+        // Ignore transient audio scheduler errors
+      }
+    }, 280);
+  }
+
+  stopBgm(): void {
+    if (this.bgmTimer !== null) {
+      clearInterval(this.bgmTimer);
+      this.bgmTimer = null;
+    }
+  }
+
+  setPaused(paused: boolean): void {
+    this.bgmPaused = paused;
+    if (paused) {
+      this.stopBgm();
+    } else if (!this.muted && this.ctx) {
+      this.startBgm();
+    }
+  }
+
   setMuted(muted: boolean): void {
     this.muted = muted;
+    if (muted) {
+      this.stopBgm();
+    } else if (!this.bgmPaused && this.ctx) {
+      this.startBgm();
+    }
     try {
       if (this.ctx && this.masterGain) {
         this.masterGain.gain.setTargetAtTime(
@@ -222,11 +306,14 @@ export class SoundSynth {
   }
 
   private ensureReady(): boolean {
-    if (!this.ctx || !this.masterGain || !this.compressor) return false;
-    if (this.ctx.state === 'suspended') {
-      void this.ctx.resume().catch(() => {});
+    if (!this.ctx || !this.masterGain) return false;
+    if (this.ctx.state === 'suspended' && typeof this.ctx.resume === 'function') {
+      const res = this.ctx.resume();
+      if (res && typeof (res as Promise<void>).catch === 'function') {
+        void (res as Promise<void>).catch(() => {});
+      }
     }
-    return this.ctx.state === 'running';
+    return this.ctx.state === undefined || this.ctx.state === 'running';
   }
 
   private createNoiseBuffer(ctx: AudioContext): AudioBuffer {

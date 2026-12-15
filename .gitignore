@@ -5,3 +5,12 @@ dist/
 .wrangler/
 worker/.wrangler/
 .dev.vars
+
+# Local WeChat helper state, QR codes and signing keys
+.weixin-minigame-helper/
+*.key
+
+# Local tools and filing materials
+/.agents/
+/minigame/project*.config.json
+/wechat-filing-materials/

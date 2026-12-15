@@ -2,6 +2,7 @@ import { CELL_SIZE, type HeroId, type Tile, type TileKind } from '../game/types'
 import { HERO_DEFS } from '../game/meta';
 import type { TutorialItemId } from '../game/tutorial';
 import { getArtImage, getHeroArtKey, type ArtAssetKey } from './artAssets';
+import { hsl, hsla } from './color';
 import type { SpriteAtlas } from './sprites';
 
 const INK_OUTLINE = '#0d0f1d';
@@ -133,7 +134,7 @@ export function drawInkSplat(
   ctx.save();
   ctx.translate(cx, cy);
   ctx.globalAlpha = alpha;
-  ctx.fillStyle = `hsl(${hue}, 100%, 54%)`;
+  ctx.fillStyle = hsl(hue, 100, 54);
 
   ctx.beginPath();
   const lobes = 8;
@@ -194,9 +195,9 @@ function drawBloomGlow(
     return;
   }
   const grad = ctx.createRadialGradient(0, 0, radius * 0.08, 0, 0, radius);
-  grad.addColorStop(0, `hsla(${hue}, 100%, 70%, ${(alpha * 0.55).toFixed(3)})`);
-  grad.addColorStop(0.55, `hsla(${hue}, 100%, 56%, ${(alpha * 0.16).toFixed(3)})`);
-  grad.addColorStop(1, `hsla(${hue}, 100%, 50%, 0)`);
+  grad.addColorStop(0, hsla(hue, 100, 70, alpha * 0.55));
+  grad.addColorStop(0.55, hsla(hue, 100, 56, alpha * 0.16));
+  grad.addColorStop(1, hsla(hue, 100, 50, 0));
   ctx.fillStyle = grad;
   ctx.beginPath();
   ctx.arc(0, 0, radius, 0, Math.PI * 2);
@@ -222,7 +223,7 @@ function drawHpPill(
   traceRoundedRect(ctx, x - pw * 0.5, y - ph * 0.5, pw, ph, ph * 0.5);
   ctx.fillStyle = 'rgba(10, 13, 26, 0.92)';
   ctx.fill();
-  ctx.strokeStyle = `hsla(${hue}, 100%, 66%, 0.85)`;
+  ctx.strokeStyle = hsla(hue, 100, 66, 0.85);
   ctx.lineWidth = 1.4;
   ctx.stroke();
 
@@ -253,10 +254,14 @@ function drawSquareMonsterTile(
   // Subtle electric under-glow so monsters pop cleanly off the night concrete court
   drawBloomGlow(ctx, atlas, hue, Math.max(w, h) * 0.72, tile.isElite ? 0.5 : 0.28);
 
-  // Soft contact shadow
+  // Soft contact shadow (scale+arc instead of ctx.ellipse for WeChat native Canvas 2D)
   ctx.fillStyle = 'rgba(5, 7, 16, 0.52)';
+  ctx.save();
+  ctx.translate(0, hh - 2);
+  ctx.scale(hw * 0.78, 5);
   ctx.beginPath();
-  ctx.ellipse(0, hh - 2, hw * 0.78, 5, 0, 0, Math.PI * 2);
+  ctx.arc(0, 0, 1, 0, Math.PI * 2);
+  ctx.restore();
   ctx.fill();
 
   if (img) {
@@ -265,7 +270,7 @@ function drawSquareMonsterTile(
   } else {
     // Clean fallback while image loads
     traceRoundedRect(ctx, -hw + 2, -hh + 2, w - 4, h - 4, 10);
-    ctx.fillStyle = `hsl(${hue}, 96%, 52%)`;
+    ctx.fillStyle = hsl(hue, 96, 52);
     ctx.fill();
     ctx.strokeStyle = INK_OUTLINE;
     ctx.lineWidth = 2.4;
@@ -370,7 +375,7 @@ function drawBossMonsterTile(
   ctx.arc(0, 0, hw * 1.12, 0, Math.PI * 2);
   ctx.strokeStyle = urgent
     ? `rgba(255, 48, 92, ${(0.72 + pulse * 0.28).toFixed(3)})`
-    : `hsla(${activeHue}, 100%, 66%, ${(0.45 + pulse * 0.3).toFixed(3)})`;
+    : hsla(activeHue, 100, 66, 0.45 + pulse * 0.3);
   ctx.lineWidth = 2.8;
   ctx.stroke();
   ctx.setLineDash([]);
@@ -383,7 +388,7 @@ function drawBossMonsterTile(
     ctx.drawImage(img, -hw - 2, -hh - 5 + bob, w + 4, h + 4);
   } else {
     traceChamferRect(ctx, -hw, -hh, w, h, 14);
-    ctx.fillStyle = `hsl(${activeHue}, 92%, 44%)`;
+    ctx.fillStyle = hsl(activeHue, 92, 44);
     ctx.fill();
     ctx.strokeStyle = INK_OUTLINE;
     ctx.lineWidth = 3;
@@ -631,7 +636,7 @@ function drawLaserGadget(
     if (!horizontal) ctx.rotate(Math.PI * 0.5);
 
     ctx.lineCap = 'round';
-    ctx.strokeStyle = `hsla(${hue}, 100%, 70%, ${(0.68 * pulse).toFixed(3)})`;
+    ctx.strokeStyle = hsla(hue, 100, 70, 0.68 * pulse);
     ctx.lineWidth = 7.2;
     ctx.beginPath();
     ctx.moveTo(-16, 0);
@@ -760,7 +765,7 @@ function drawBombGadget(
 
   // Crisp Warm Cocoa-Plum & Glowing Coral Rim
   traceChamferRect(ctx, -hw, -hh, w, h, 9);
-  ctx.strokeStyle = `hsla(${hue}, 100%, 66%, 0.45)`;
+  ctx.strokeStyle = hsla(hue, 100, 66, 0.45);
   ctx.lineWidth = 4.4;
   ctx.stroke();
   ctx.strokeStyle = '#ffe082';
@@ -803,7 +808,7 @@ function drawBumperGadget(
   } else {
     ctx.beginPath();
     ctx.arc(0, 0, r, 0, Math.PI * 2);
-    ctx.fillStyle = `hsl(${hue}, 100%, 56%)`;
+    ctx.fillStyle = hsl(hue, 100, 56);
     ctx.fill();
     ctx.strokeStyle = INK_OUTLINE;
     ctx.lineWidth = 2.4;
@@ -835,8 +840,11 @@ function drawBlackHoleHazard(
   ctx.rotate(rot * 0.38);
   ctx.strokeStyle = '#d4b8ff';
   ctx.lineWidth = 2.2;
+  ctx.save();
+  ctx.scale(1, 0.58 / 1.19);
   ctx.beginPath();
-  ctx.ellipse(0, 0, r * 1.19, r * 0.58, 0, 0, Math.PI * 2);
+  ctx.arc(0, 0, r * 1.19, 0, Math.PI * 2);
+  ctx.restore();
   ctx.stroke();
   ctx.beginPath();
   ctx.arc(r * 1.19, 0, 2.7, 0, Math.PI * 2);
@@ -1319,7 +1327,7 @@ export function renderHeroPortrait(
     ctx.restore();
   } else {
     const bg = ctx.createRadialGradient(cssSize * 0.5, cssSize * 0.4, 4, cssSize * 0.5, cssSize * 0.5, cssSize * 0.7);
-    bg.addColorStop(0, `hsla(${def.inkHue}, 90%, 38%, 0.9)`);
+    bg.addColorStop(0, hsla(def.inkHue, 90, 38, 0.9));
     bg.addColorStop(1, '#0f1326');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, cssSize, cssSize);

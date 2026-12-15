@@ -1,0 +1,708 @@
+{
+  "ladderResults": [
+    {
+      "label": "Crisis_1_Lv1",
+      "winRate": 87.8,
+      "avgWave": 15.8,
+      "avgTurns": 22,
+      "avgDmgTaken": 1.93,
+      "oneShotClearPct": 35.5,
+      "bossTurns": {
+        "w5": 2.68,
+        "w10": 3.22,
+        "w15": 4.29
+      },
+      "enemySealFirePct": 0,
+      "friendlySealClaimPct": 0,
+      "dmgSources": {
+        "breach_normal": 0.01,
+        "breach_elite": 0.04,
+        "boss_enrage": 1.88,
+        "boss_breach": 0,
+        "trap": 0,
+        "feedback_oath": 0
+      }
+    },
+    {
+      "label": "Crisis_2_Lv1",
+      "winRate": 70,
+      "avgWave": 15.2,
+      "avgTurns": 23.3,
+      "avgDmgTaken": 4.1,
+      "oneShotClearPct": 31.4,
+      "bossTurns": {
+        "w5": 3.36,
+        "w10": 3.83,
+        "w15": 5.04
+      },
+      "enemySealFirePct": 0,
+      "friendlySealClaimPct": 0,
+      "dmgSources": {
+        "breach_normal": 0,
+        "breach_elite": 0.02,
+        "boss_enrage": 4.08,
+        "boss_breach": 0,
+        "trap": 0,
+        "feedback_oath": 0
+      }
+    },
+    {
+      "label": "Crisis_3_Lv1",
+      "winRate": 53.3,
+      "avgWave": 14.1,
+      "avgTurns": 22.9,
+      "avgDmgTaken": 5.52,
+      "oneShotClearPct": 21.7,
+      "bossTurns": {
+        "w5": 4.11,
+        "w10": 4.26,
+        "w15": 5.11
+      },
+      "enemySealFirePct": 0,
+      "friendlySealClaimPct": 0,
+      "dmgSources": {
+        "breach_normal": 0,
+        "breach_elite": 0.07,
+        "boss_enrage": 5.46,
+        "boss_breach": 0,
+        "trap": 0,
+        "feedback_oath": 0
+      }
+    },
+    {
+      "label": "Crisis_4_Lv1",
+      "winRate": 35.6,
+      "avgWave": 12.3,
+      "avgTurns": 20.1,
+      "avgDmgTaken": 7.22,
+      "oneShotClearPct": 14.3,
+      "bossTurns": {
+        "w5": 4.17,
+        "w10": 4.51,
+        "w15": 4.78
+      },
+      "enemySealFirePct": 0,
+      "friendlySealClaimPct": 0,
+      "dmgSources": {
+        "breach_normal": 0,
+        "breach_elite": 0.02,
+        "boss_enrage": 7.2,
+        "boss_breach": 0,
+        "trap": 0,
+        "feedback_oath": 0
+      }
+    },
+    {
+      "label": "Crisis_5_Lv1",
+      "winRate": 10,
+      "avgWave": 9.8,
+      "avgTurns": 16.6,
+      "avgDmgTaken": 5.79,
+      "oneShotClearPct": 8.6,
+      "bossTurns": {
+        "w5": 4.4,
+        "w10": 4.54,
+        "w15": 4.85
+      },
+      "enemySealFirePct": 0,
+      "friendlySealClaimPct": 0,
+      "dmgSources": {
+        "breach_normal": 0,
+        "breach_elite": 0.04,
+        "boss_enrage": 5.74,
+        "boss_breach": 0,
+        "trap": 0,
+        "feedback_oath": 0
+      }
+    },
+    {
+      "label": "Crisis_5_Lv3",
+      "winRate": 18.9,
+      "avgWave": 11,
+      "avgTurns": 17.8,
+      "avgDmgTaken": 5.13,
+      "oneShotClearPct": 15.5,
+      "bossTurns": {
+        "w5": 3.8,
+        "w10": 4.43,
+        "w15": 4.75
+      },
+      "enemySealFirePct": 0,
+      "friendlySealClaimPct": 0,
+      "dmgSources": {
+        "breach_normal": 0,
+        "breach_elite": 0,
+        "boss_enrage": 5.13,
+        "boss_breach": 0,
+        "trap": 0,
+        "feedback_oath": 0
+      }
+    },
+    {
+      "label": "Proto_0_Buffed(初燃)[0H]",
+      "winRate": 62.2,
+      "avgWave": 13.6,
+      "avgTurns": 21.1,
+      "avgDmgTaken": 5.28,
+      "oneShotClearPct": 11.4,
+      "bossTurns": {
+        "w5": 3.1,
+        "w10": 2.99,
+        "w15": 5.45
+      },
+      "enemySealFirePct": 59.6,
+      "friendlySealClaimPct": 42.2,
+      "dmgSources": {
+        "breach_normal": 0.07,
+        "breach_elite": 0.89,
+        "boss_enrage": 1.91,
+        "boss_breach": 0.76,
+        "trap": 1.36,
+        "feedback_oath": 0.3
+      }
+    },
+    {
+      "label": "Proto_0_Naked(裸0热)[0H]",
+      "winRate": 52.2,
+      "avgWave": 12.8,
+      "avgTurns": 19.9,
+      "avgDmgTaken": 4.69,
+      "oneShotClearPct": 11,
+      "bossTurns": {
+        "w5": 3,
+        "w10": 3.49,
+        "w15": 5.28
+      },
+      "enemySealFirePct": 60.5,
+      "friendlySealClaimPct": 43.8,
+      "dmgSources": {
+        "breach_normal": 0.04,
+        "breach_elite": 0.96,
+        "boss_enrage": 1.61,
+        "boss_breach": 0.22,
+        "trap": 1.69,
+        "feedback_oath": 0.17
+      }
+    },
+    {
+      "label": "Proto_8(灼热)[8H]",
+      "winRate": 46.7,
+      "avgWave": 12.6,
+      "avgTurns": 19.2,
+      "avgDmgTaken": 5.44,
+      "oneShotClearPct": 10.8,
+      "bossTurns": {
+        "w5": 2.67,
+        "w10": 3.48,
+        "w15": 5.34
+      },
+      "enemySealFirePct": 57.7,
+      "friendlySealClaimPct": 42.8,
+      "dmgSources": {
+        "breach_normal": 0.1,
+        "breach_elite": 0.7,
+        "boss_enrage": 2.28,
+        "boss_breach": 0.24,
+        "trap": 1.99,
+        "feedback_oath": 0.13
+      }
+    },
+    {
+      "label": "Proto_16(炼狱)[16H]",
+      "winRate": 20,
+      "avgWave": 9.5,
+      "avgTurns": 13.9,
+      "avgDmgTaken": 6.32,
+      "oneShotClearPct": 10.7,
+      "bossTurns": {
+        "w5": 2.82,
+        "w10": 3.71,
+        "w15": 4.83
+      },
+      "enemySealFirePct": 58.2,
+      "friendlySealClaimPct": 46.8,
+      "dmgSources": {
+        "breach_normal": 0.17,
+        "breach_elite": 0.96,
+        "boss_enrage": 2.66,
+        "boss_breach": 0,
+        "trap": 2.43,
+        "feedback_oath": 0.11
+      }
+    },
+    {
+      "label": "Proto_24(熔潮)[24H]",
+      "winRate": 18.9,
+      "avgWave": 9.3,
+      "avgTurns": 13,
+      "avgDmgTaken": 6.14,
+      "oneShotClearPct": 10.4,
+      "bossTurns": {
+        "w5": 2.44,
+        "w10": 3.31,
+        "w15": 4.85
+      },
+      "enemySealFirePct": 59.2,
+      "friendlySealClaimPct": 47.6,
+      "dmgSources": {
+        "breach_normal": 0.13,
+        "breach_elite": 0.84,
+        "boss_enrage": 2.74,
+        "boss_breach": 0,
+        "trap": 2.37,
+        "feedback_oath": 0.06
+      }
+    },
+    {
+      "label": "Proto_32(奇点)[32H]",
+      "winRate": 12.2,
+      "avgWave": 8.7,
+      "avgTurns": 11,
+      "avgDmgTaken": 5.54,
+      "oneShotClearPct": 12.4,
+      "bossTurns": {
+        "w5": 2.23,
+        "w10": 2.51,
+        "w15": 3.55
+      },
+      "enemySealFirePct": 56.5,
+      "friendlySealClaimPct": 51.2,
+      "dmgSources": {
+        "breach_normal": 0.51,
+        "breach_elite": 1.38,
+        "boss_enrage": 1.56,
+        "boss_breach": 0,
+        "trap": 2.08,
+        "feedback_oath": 0.02
+      }
+    },
+    {
+      "label": "Proto_40(极境)[40H]",
+      "winRate": 4.4,
+      "avgWave": 7.1,
+      "avgTurns": 8.9,
+      "avgDmgTaken": 5.97,
+      "oneShotClearPct": 9.1,
+      "bossTurns": {
+        "w5": 2.17,
+        "w10": 2.72,
+        "w15": 4.18
+      },
+      "enemySealFirePct": 59,
+      "friendlySealClaimPct": 45.7,
+      "dmgSources": {
+        "breach_normal": 0.42,
+        "breach_elite": 1.04,
+        "boss_enrage": 2.14,
+        "boss_breach": 0,
+        "trap": 2.34,
+        "feedback_oath": 0.01
+      }
+    }
+  ],
+  "waveCurve": [
+    {
+      "wave": 1,
+      "avgBoardEhp": 110,
+      "avgTurnDmgDealt": 69,
+      "overkillRatio": 0.63,
+      "avgSurvivorMaxRow": 3.89
+    },
+    {
+      "wave": 2,
+      "avgBoardEhp": 144,
+      "avgTurnDmgDealt": 87,
+      "overkillRatio": 0.6,
+      "avgSurvivorMaxRow": 3.76
+    },
+    {
+      "wave": 3,
+      "avgBoardEhp": 200,
+      "avgTurnDmgDealt": 108,
+      "overkillRatio": 0.54,
+      "avgSurvivorMaxRow": 4.1
+    },
+    {
+      "wave": 4,
+      "avgBoardEhp": 224,
+      "avgTurnDmgDealt": 151,
+      "overkillRatio": 0.68,
+      "avgSurvivorMaxRow": 4.11
+    },
+    {
+      "wave": 5,
+      "avgBoardEhp": 564,
+      "avgTurnDmgDealt": 502,
+      "overkillRatio": 0.89,
+      "avgSurvivorMaxRow": 4.7
+    },
+    {
+      "wave": 6,
+      "avgBoardEhp": 377,
+      "avgTurnDmgDealt": 177,
+      "overkillRatio": 0.47,
+      "avgSurvivorMaxRow": 4.28
+    },
+    {
+      "wave": 7,
+      "avgBoardEhp": 554,
+      "avgTurnDmgDealt": 322,
+      "overkillRatio": 0.58,
+      "avgSurvivorMaxRow": 4.31
+    },
+    {
+      "wave": 8,
+      "avgBoardEhp": 685,
+      "avgTurnDmgDealt": 484,
+      "overkillRatio": 0.71,
+      "avgSurvivorMaxRow": 3.78
+    },
+    {
+      "wave": 9,
+      "avgBoardEhp": 655,
+      "avgTurnDmgDealt": 430,
+      "overkillRatio": 0.66,
+      "avgSurvivorMaxRow": 3.91
+    },
+    {
+      "wave": 10,
+      "avgBoardEhp": 1825,
+      "avgTurnDmgDealt": 1513,
+      "overkillRatio": 0.83,
+      "avgSurvivorMaxRow": 4.31
+    },
+    {
+      "wave": 11,
+      "avgBoardEhp": 931,
+      "avgTurnDmgDealt": 571,
+      "overkillRatio": 0.61,
+      "avgSurvivorMaxRow": 3.3
+    },
+    {
+      "wave": 12,
+      "avgBoardEhp": 1310,
+      "avgTurnDmgDealt": 858,
+      "overkillRatio": 0.66,
+      "avgSurvivorMaxRow": 4.57
+    },
+    {
+      "wave": 13,
+      "avgBoardEhp": 1589,
+      "avgTurnDmgDealt": 947,
+      "overkillRatio": 0.6,
+      "avgSurvivorMaxRow": 4.03
+    },
+    {
+      "wave": 14,
+      "avgBoardEhp": 1557,
+      "avgTurnDmgDealt": 772,
+      "overkillRatio": 0.5,
+      "avgSurvivorMaxRow": 4.33
+    },
+    {
+      "wave": 15,
+      "avgBoardEhp": 4964,
+      "avgTurnDmgDealt": 3884,
+      "overkillRatio": 0.78,
+      "avgSurvivorMaxRow": 6.31
+    }
+  ],
+  "base0Summary": {
+    "label": "Base0",
+    "winRate": 50,
+    "avgWave": 12.8,
+    "avgTurns": 19.7,
+    "avgDmgTaken": 5.38,
+    "oneShotClearPct": 9.5,
+    "bossTurns": {
+      "w5": 2.83,
+      "w10": 3.68,
+      "w15": 5.15
+    },
+    "enemySealFirePct": 58.4,
+    "friendlySealClaimPct": 44.3,
+    "dmgSources": {
+      "breach_normal": 0.03,
+      "breach_elite": 0.95,
+      "boss_enrage": 1.8,
+      "boss_breach": 0.2,
+      "trap": 2.3,
+      "feedback_oath": 0.1
+    }
+  },
+  "contractAudits": [
+    {
+      "id": "fortify",
+      "name": "钢铁之躯",
+      "maxLv": 2,
+      "heat": 5,
+      "winRate": 33.3,
+      "dWin": -16.7,
+      "dWinPerHeat": -3.34,
+      "avgDmgTaken": 6.02,
+      "dDmg": 0.64,
+      "dDmgPerHeat": 0.128
+    },
+    {
+      "id": "armor",
+      "name": "铁壁阵列",
+      "maxLv": 2,
+      "heat": 3,
+      "winRate": 45,
+      "dWin": -5,
+      "dWinPerHeat": -1.67,
+      "avgDmgTaken": 6.13,
+      "dDmg": 0.75,
+      "dDmgPerHeat": 0.25
+    },
+    {
+      "id": "elite",
+      "name": "精英觉醒",
+      "maxLv": 2,
+      "heat": 5,
+      "winRate": 41.7,
+      "dWin": -8.3,
+      "dWinPerHeat": -1.66,
+      "avgDmgTaken": 5.78,
+      "dDmg": 0.4,
+      "dDmgPerHeat": 0.08
+    },
+    {
+      "id": "revenge",
+      "name": "复仇协议",
+      "maxLv": 2,
+      "heat": 3,
+      "winRate": 33.3,
+      "dWin": -16.7,
+      "dWinPerHeat": -5.57,
+      "avgDmgTaken": 8.3,
+      "dDmg": 2.92,
+      "dDmgPerHeat": 0.973
+    },
+    {
+      "id": "rush",
+      "name": "闪电突袭",
+      "maxLv": 2,
+      "heat": 3,
+      "winRate": 63.3,
+      "dWin": 13.3,
+      "dWinPerHeat": 4.43,
+      "avgDmgTaken": 4.62,
+      "dDmg": -0.76,
+      "dDmgPerHeat": -0.253
+    },
+    {
+      "id": "traps",
+      "name": "陷阱超载",
+      "maxLv": 2,
+      "heat": 5,
+      "winRate": 36.7,
+      "dWin": -13.3,
+      "dWinPerHeat": -2.66,
+      "avgDmgTaken": 5.57,
+      "dDmg": 0.19,
+      "dDmgPerHeat": 0.038
+    },
+    {
+      "id": "magnet",
+      "name": "引力紊乱",
+      "maxLv": 2,
+      "heat": 3,
+      "winRate": 46.7,
+      "dWin": -3.3,
+      "dWinPerHeat": -1.1,
+      "avgDmgTaken": 5.75,
+      "dDmg": 0.37,
+      "dDmgPerHeat": 0.123
+    },
+    {
+      "id": "wall",
+      "name": "危险边界",
+      "maxLv": 2,
+      "heat": 4,
+      "winRate": 38.3,
+      "dWin": -11.7,
+      "dWinPerHeat": -2.92,
+      "avgDmgTaken": 5.95,
+      "dDmg": 0.57,
+      "dDmgPerHeat": 0.142
+    },
+    {
+      "id": "line",
+      "name": "战场压缩",
+      "maxLv": 2,
+      "heat": 4,
+      "winRate": 46.7,
+      "dWin": -3.3,
+      "dWinPerHeat": -0.82,
+      "avgDmgTaken": 5.43,
+      "dDmg": 0.05,
+      "dDmgPerHeat": 0.013
+    },
+    {
+      "id": "choice",
+      "name": "苛刻抉择",
+      "maxLv": 2,
+      "heat": 5,
+      "winRate": 43.3,
+      "dWin": -6.7,
+      "dWinPerHeat": -1.34,
+      "avgDmgTaken": 5.48,
+      "dDmg": 0.1,
+      "dDmgPerHeat": 0.02
+    },
+    {
+      "id": "ration",
+      "name": "资源封锁",
+      "maxLv": 2,
+      "heat": 3,
+      "winRate": 45,
+      "dWin": -5,
+      "dWinPerHeat": -1.67,
+      "avgDmgTaken": 5.9,
+      "dDmg": 0.52,
+      "dDmgPerHeat": 0.173
+    },
+    {
+      "id": "surge",
+      "name": "过载反噬",
+      "maxLv": 2,
+      "heat": 3,
+      "winRate": 41.7,
+      "dWin": -8.3,
+      "dWinPerHeat": -2.77,
+      "avgDmgTaken": 6.17,
+      "dDmg": 0.79,
+      "dDmgPerHeat": 0.263
+    },
+    {
+      "id": "life",
+      "name": "生命契约",
+      "maxLv": 2,
+      "heat": 4,
+      "winRate": 33.3,
+      "dWin": -16.7,
+      "dWinPerHeat": -4.17,
+      "avgDmgTaken": 4.32,
+      "dDmg": -1.06,
+      "dDmgPerHeat": -0.265
+    },
+    {
+      "id": "extreme",
+      "name": "极限措施",
+      "maxLv": 3,
+      "heat": 6,
+      "winRate": 38.3,
+      "dWin": -11.7,
+      "dWinPerHeat": -1.95,
+      "avgDmgTaken": 6.07,
+      "dDmg": 0.69,
+      "dDmgPerHeat": 0.115
+    },
+    {
+      "id": "clock",
+      "name": "终焉倒计时",
+      "maxLv": 3,
+      "heat": 6,
+      "winRate": 33.3,
+      "dWin": -16.7,
+      "dWinPerHeat": -2.78,
+      "avgDmgTaken": 6.3,
+      "dDmg": 0.92,
+      "dDmgPerHeat": 0.153
+    }
+  ],
+  "coreAudit": [
+    {
+      "core": "thunder_core",
+      "winRate": 25,
+      "avgDmgTaken": 6.8,
+      "avgTurns": 14.3,
+      "boss15Turns": 5.75
+    },
+    {
+      "core": "phantom_core",
+      "winRate": 10,
+      "avgDmgTaken": 6.7,
+      "avgTurns": 12.9,
+      "boss15Turns": 3.5
+    },
+    {
+      "core": "fusion_core",
+      "winRate": 20,
+      "avgDmgTaken": 6.4,
+      "avgTurns": 12.3,
+      "boss15Turns": 5
+    }
+  ],
+  "heroAudit": [
+    {
+      "id": "abyss_valkyrie",
+      "name": "极光舞姬 · 薇拉",
+      "winRate": 19.4,
+      "avgDmgTaken": 7.17
+    },
+    {
+      "id": "inferno_reaper",
+      "name": "炽焰涂鸦王 · 阿烈",
+      "winRate": 19.4,
+      "avgDmgTaken": 6.83
+    },
+    {
+      "id": "inkling_ace",
+      "name": "小鱿阿墨",
+      "winRate": 19.4,
+      "avgDmgTaken": 7.03
+    },
+    {
+      "id": "octo_punk",
+      "name": "章鱼霓虹",
+      "winRate": 36.1,
+      "avgDmgTaken": 6.03
+    },
+    {
+      "id": "reef_tech",
+      "name": "珊珊工匠",
+      "winRate": 25,
+      "avgDmgTaken": 6.44
+    },
+    {
+      "id": "gold_captain",
+      "name": "黄金船长",
+      "winRate": 27.8,
+      "avgDmgTaken": 7.64
+    }
+  ],
+  "weaponAudit": [
+    {
+      "id": "thunderfury_nozzle",
+      "name": "超导雷弧喷枪",
+      "winRate": 25,
+      "avgDmgTaken": 5.86
+    },
+    {
+      "id": "hellfire_cannon",
+      "name": "热熔高压喷炮",
+      "winRate": 22.2,
+      "avgDmgTaken": 6.81
+    },
+    {
+      "id": "splat_nozzle",
+      "name": "增压宽口喷嘴",
+      "winRate": 19.4,
+      "avgDmgTaken": 7.03
+    },
+    {
+      "id": "heavy_roller",
+      "name": "重型滚筒压头",
+      "winRate": 30.6,
+      "avgDmgTaken": 6.31
+    },
+    {
+      "id": "dual_squelcher",
+      "name": "双枪极速扳机",
+      "winRate": 27.8,
+      "avgDmgTaken": 6.56
+    }
+  ]
+}

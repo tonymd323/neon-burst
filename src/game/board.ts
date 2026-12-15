@@ -133,10 +133,35 @@ export class BoardManager {
   tiles: Tile[] = [];
   lastWaveMeta: WaveGenerationMeta | null = null;
   private nextTileId = 1;
-  private rng: () => number = createMulberry32(createEntropySeed());
+  private rng = createMulberry32(createEntropySeed());
   private waveHistory: WaveHistory = createWaveHistory();
   private lastSpawnWave = 1;
-  private buffRng: (() => number) | null = null;
+  private buffRng: ReturnType<typeof createMulberry32> | null = null;
+
+  checkpoint() {
+    return {
+      tiles: this.tiles, history: this.waveHistory, nextId: this.nextTileId,
+      wave: this.lastSpawnWave, generation: this.lastWaveMeta,
+      random: this.rng.getState(), buffs: this.buffRng?.getState() ?? null,
+    };
+  }
+
+  restoreCheckpoint(state: ReturnType<BoardManager['checkpoint']>): boolean {
+    if (!state || !Array.isArray(state.tiles) || state.tiles.length > GRID_COLS * GRID_ROWS ||
+        !Number.isInteger(state.random) || !Number.isInteger(state.nextId) ||
+        !state.history || !Object.keys(createWaveHistory()).every(k => Array.isArray(state.history[k as keyof WaveHistory])) ||
+        state.tiles.some(t => !t || !Number.isInteger(t.id) || t.id >= state.nextId ||
+          !Number.isInteger(t.col) || !Number.isInteger(t.row) || !Number.isFinite(t.hp) ||
+          t.col < 0 || t.col >= GRID_COLS || t.row < 0 || t.row >= GRID_ROWS)) return false;
+    this.tiles = state.tiles;
+    this.nextTileId = state.nextId;
+    this.waveHistory = state.history;
+    this.lastSpawnWave = state.wave;
+    this.lastWaveMeta = state.generation;
+    this.rng = createMulberry32(state.random);
+    this.buffRng = state.buffs === null ? null : createMulberry32(state.buffs);
+    return true;
+  }
 
   reset(seed?: number): void {
     this.tiles = [];
@@ -568,6 +593,8 @@ export class BoardManager {
     onEvent?: (ev: GameEvent) => void,
     bossPulseActive = false,
     fusionInferno = false,
+    linePressure = 0,
+    protocol = false,
   ): RoguelikeAdvanceOutcome {
     // 0. End-of-turn Plasma Burn true damage (rebalanced so bosses require active targeting)
     const burning = this.tiles.filter((t) => isSolidTile(t.kind) && t.hp > 0 && (t.burnStacks ?? 0) > 0);
@@ -577,10 +604,13 @@ export class BoardManager {
       const mult = fusionInferno ? 1.45 : 1;
       const cap = tile.kind === 'boss_core' ? 0.105 : 0.2;
       const perStack = tile.kind === 'boss_core' ? 0.035 : 0.05;
-      const burnDmg = Math.min(tile.hp, Math.max(
-        stacks * 2,
-        Math.round(tile.hp * Math.min(cap, stacks * perStack * mult)),
-      ));
+      const pctRaw = Math.round(tile.hp * Math.min(cap, stacks * perStack * mult));
+      // Uninvested single-stack weapon burn is bounded; multi-stack burn builds unlock full %HP burn
+      const singleStackCap = Math.max(4, Math.round((12 + this.lastSpawnWave * 3.5) * mult));
+      const burnDmg = Math.min(
+        tile.hp,
+        protocol ? Math.round(stacks * (2 + this.lastSpawnWave) * mult) : Math.max(stacks * 2, stacks === 1 ? Math.min(pctRaw, singleStackCap) : pctRaw),
+      );
       const center = tileCenter(tile);
       onEvent?.({ type: 'burn_tick', x: center.x, y: center.y, damage: burnDmg });
       tile.hp = Math.max(0, tile.hp - burnDmg);
@@ -594,7 +624,7 @@ export class BoardManager {
           x: center.x,
           y: center.y,
           hue: 22,
-          kind: tile.kind, elite: !!tile.isElite,
+          kind: tile.kind, elite: !!tile.isElite, contractElite: !!tile.contractElite,
           combo: 1,
         });
       }
@@ -669,7 +699,7 @@ export class BoardManager {
     const survivors: Tile[] = [];
 
     for (const tile of this.tiles) {
-      const reachesLine = isSolidTile(tile.kind) && tile.row + tile.heightCells - 1 >= 10;
+      const reachesLine = isSolidTile(tile.kind) && tile.row + tile.heightCells - 1 >= 10 - (tile.kind === 'boss_core' ? 0 : linePressure);
       if (!reachesLine) {
         if (tile.buff === 'ward') {
           tile.shieldHp = Math.max(1, tile.shieldHp ?? 0);
@@ -856,7 +886,7 @@ export class BoardManager {
       x: center.x,
       y: center.y,
       hue: tile.hue,
-      kind: tile.kind, elite: !!tile.isElite,
+      kind: tile.kind, elite: !!tile.isElite, contractElite: !!tile.contractElite,
       combo: baseCombo,
     });
 
@@ -982,7 +1012,7 @@ export class BoardManager {
             x: vCenter.x,
             y: vCenter.y,
             hue: victim.hue,
-            kind: victim.kind, elite: !!victim.isElite,
+            kind: victim.kind, elite: !!victim.isElite, contractElite: !!victim.contractElite,
             combo: baseCombo + chainStep,
           });
           if (victim.kind === 'bomb' && !explodedBombIds.has(victim.id)) {
@@ -1090,7 +1120,7 @@ export class BoardManager {
     return best;
   }
 
-  findDensestColumns(count: number): number[] {
+  findDensestColumns(count: number, focusCol?: number): number[] {
     const scores = new Array<number>(GRID_COLS).fill(0);
     for (const t of this.tiles) {
       if (!isSolidTile(t.kind) || t.hp <= 0) continue;
@@ -1099,7 +1129,10 @@ export class BoardManager {
       }
     }
     return scores
-      .map((s, col) => ({ col, s }))
+      .map((s, col) => {
+        const nearBoost = focusCol !== undefined && s > 0 && Math.abs(col - focusCol) <= 2 ? 1.35 : 1;
+        return { col, s: s * nearBoost };
+      })
       .sort((a, b) => b.s - a.s)
       .slice(0, count)
       .map((e) => e.col);
@@ -1178,9 +1211,30 @@ export class BoardManager {
     onEvent?: (ev: GameEvent) => void,
     options?: { detonateBombs?: boolean },
   ): number {
-    const targets = this.tiles.filter(
-      (t) => isSolidTile(t.kind) && t.hp > 0,
-    );
+    // Physical occlusion law: the launcher shockwave strikes only the exposed
+    // frontline target in each column (plus volatile bombs when Fusion detonates),
+    // so front-row bricks act as real physical cover for backline targets & seals.
+    const exposed = new Set<Tile>();
+    for (let col = 0; col < GRID_COLS; col++) {
+      let front: Tile | null = null;
+      let frontBottom = -1;
+      for (const t of this.tiles) {
+        if (!isSolidTile(t.kind) || t.hp <= 0) continue;
+        if (col < t.col || col >= t.col + t.widthCells) continue;
+        const bottom = t.row + t.heightCells - 1;
+        if (bottom > frontBottom) {
+          frontBottom = bottom;
+          front = t;
+        }
+      }
+      if (front) exposed.add(front);
+    }
+    if (options?.detonateBombs) {
+      for (const t of this.tiles) {
+        if (t.kind === 'bomb' && t.hp > 0) exposed.add(t);
+      }
+    }
+    const targets = [...exposed];
     let affected = 0;
 
     for (const target of targets) {
@@ -1189,7 +1243,7 @@ export class BoardManager {
         const dmg = options?.detonateBombs && target.kind === 'bomb'
           ? Math.max(target.hp, damageAmount)
           : damageAmount;
-        this.damageTile(target, dmg, onEvent, true, { empMult: 2 });
+        this.damageTile(target, dmg, onEvent, true, { empMult: 1.35 });
       }
     }
 

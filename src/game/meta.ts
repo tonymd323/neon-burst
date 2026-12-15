@@ -116,7 +116,7 @@ export const HERO_DEFS: Record<HeroId, HeroDef> = {
     accentHex: '#ff2474',
     unlockCost: 150,
     passiveTitle: '霓虹重炮',
-    passiveDesc: '暴击率 +9%（每升1级暴击率 +3%，暴击倍率 +0.1×）',
+    passiveDesc: '暴击率 +10%、暴伤 +0.12×（每升1级暴击 +3%、暴伤 +0.08×；孤立目标暴击触发折返电弧）',
   },
   reef_tech: {
     id: 'reef_tech',
@@ -127,7 +127,7 @@ export const HERO_DEFS: Record<HeroId, HeroDef> = {
     accentHex: '#00e8d4',
     unlockCost: 220,
     passiveTitle: '极速蓄墨',
-    passiveDesc: '开局自带 16% 大招能量，充能 +14%（每级能量与充能 +6%）',
+    passiveDesc: '开局自带 16% 大招能量，充能 +16%（Lv.3 起弹珠 +1 且回路载荷威力 +20%）',
   },
   gold_captain: {
     id: 'gold_captain',
@@ -138,7 +138,7 @@ export const HERO_DEFS: Record<HeroId, HeroDef> = {
     accentHex: '#ffea28',
     unlockCost: 300,
     passiveTitle: '黄金防线',
-    passiveDesc: '防线护盾 +1、全伤 +10%（每级伤害 +6%，Lv.3 起刷新 +1）',
+    passiveDesc: '防线护盾 +1、全伤 +8%（每级伤害 +4.5%，Lv.3 起刷新 +1）',
   },
   abyss_valkyrie: {
     id: 'abyss_valkyrie',
@@ -205,7 +205,7 @@ export const EQUIP_DEFS: Record<EquipId, EquipDef> = {
     name: '双枪极速扳机',
     icon: '⚡',
     unlockCost: 160,
-    desc: '双联平行枪管（左右双轨高速连射+22%，单发×0.90极易触发回路），暴击率 +7%',
+    desc: '双联平行窄轨（总发射弹量 +20%、连射提速 22%，单发×0.88 高频触发回路），暴击率 +7%',
   },
   thunderfury_nozzle: {
     id: 'thunderfury_nozzle',
@@ -856,6 +856,7 @@ export function normalizeMetaState(parsed: Partial<MetaState>): MetaState {
       armedDrinks,
       capsulePulls,
       capsulePity,
+      ...(typeof parsed.wxSettlement === 'string' ? { wxSettlement: parsed.wxSettlement } : {}),
     };
   } catch {
     return def;
@@ -1048,16 +1049,17 @@ export function computeMetaBonuses(state: MetaState): MetaBonuses {
       damageMult += (hLvl - 1) * 0.04;
       break;
     case 'octo_punk':
-      bonusCritChance += 0.09 + (hLvl - 1) * 0.03;
-      bonusCritMult += (hLvl - 1) * 0.1;
+      bonusCritChance += 0.1 + (hLvl - 1) * 0.03;
+      bonusCritMult += 0.12 + (hLvl - 1) * 0.08;
       break;
     case 'reef_tech':
       startOverdriveCharge += 16 + (hLvl - 1) * 6;
-      overdriveChargeMult += 0.14 + (hLvl - 1) * 0.06;
+      overdriveChargeMult += 0.16 + (hLvl - 1) * 0.06;
+      if (hLvl >= 3) bonusBalls += 1;
       break;
     case 'gold_captain':
       bonusShield += 1;
-      damageMult += 0.1 + (hLvl - 1) * 0.06;
+      damageMult += 0.08 + (hLvl - 1) * 0.045;
       if (hLvl >= 3) bonusRerolls += 1;
       break;
     case 'abyss_valkyrie':
@@ -1092,7 +1094,7 @@ export function computeMetaBonuses(state: MetaState): MetaBonuses {
       bonusCritChance += 0.05 + (wLvl - 1) * 0.02;
       break;
     case 'hellfire_cannon':
-      bonusBalls += wLvl >= 3 ? 2 : 1;
+      bonusBalls += wLvl >= 5 ? 2 : 1;
       bossDamageMult += 0.1 + (wLvl - 1) * 0.045;
       break;
   }

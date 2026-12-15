@@ -3,7 +3,7 @@ import type {
   StarterCoreId, SynergyId, TacticalDrinkId, WeaponRemodelId,
 } from '../game/types';
 
-type ArtId = PerkId | StarterCoreId | BossEventId | SynergyId | EquipAffixId | CubePowerId
+export type ArtId = PerkId | StarterCoreId | BossEventId | SynergyId | EquipAffixId | CubePowerId
   | ParagonBranchId | TacticalDrinkId | BallSkinId | WeaponRemodelId | 'capsule' | 'machine' | 'dice' | 'xp'
   | 'jackpot' | 'gift' | 'bag' | 'crystal' | 'coin' | 'plugin' | 'star' | 'spark' | 'heart'
   | 'lightning' | 'fire' | 'shield' | 'soda' | 'skin' | 'sound' | 'mute' | 'book' | 'trophy';
@@ -170,6 +170,222 @@ const art: Record<ArtId, string> = {
   sound: speaker + p('M41 22Q50 32 41 42M49 15Q64 32 49 49','none',ink,7) + p('M41 22Q50 32 41 42M49 15Q64 32 49 49','none',mint,3),
   mute: speaker + p('M42 23L57 41M57 23L42 41','none',ink,8) + p('M42 23L57 41M57 23L42 41','none',blush,4),
 };
+
+export const EMBLEM_IDS = Object.keys(art) as ArtId[];
+const EMBLEM_SET = new Set<ArtId>(EMBLEM_IDS);
+
+function createEmblemCanvas(size: number): HTMLCanvasElement | null {
+  const wxGlobal = (globalThis as { wx?: { createCanvas?: () => HTMLCanvasElement } }).wx;
+  if (wxGlobal && typeof wxGlobal.createCanvas === 'function') {
+    const canvas = wxGlobal.createCanvas();
+    canvas.width = size;
+    canvas.height = size;
+    return canvas;
+  }
+  if (typeof document === 'undefined') return null;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  return canvas;
+}
+
+function traceEmblemPath(c: CanvasRenderingContext2D, d: string): void {
+  const tokens = d.match(/[a-zA-Z]|-?(?:\d+\.?\d*|\.\d+)/g);
+  if (!tokens) return;
+  c.beginPath();
+  let i = 0;
+  let cmd = '';
+  let cx = 0;
+  let cy = 0;
+  const num = (): number => parseFloat(tokens[i++]!);
+  while (i < tokens.length) {
+    if (/^[a-zA-Z]$/.test(tokens[i]!)) {
+      cmd = tokens[i++]!;
+    }
+    switch (cmd) {
+      case 'M':
+        cx = num(); cy = num();
+        c.moveTo(cx, cy);
+        cmd = 'L';
+        break;
+      case 'm':
+        cx += num(); cy += num();
+        c.moveTo(cx, cy);
+        cmd = 'l';
+        break;
+      case 'L':
+        cx = num(); cy = num();
+        c.lineTo(cx, cy);
+        break;
+      case 'l':
+        cx += num(); cy += num();
+        c.lineTo(cx, cy);
+        break;
+      case 'H':
+        cx = num();
+        c.lineTo(cx, cy);
+        break;
+      case 'h':
+        cx += num();
+        c.lineTo(cx, cy);
+        break;
+      case 'V':
+        cy = num();
+        c.lineTo(cx, cy);
+        break;
+      case 'v':
+        cy += num();
+        c.lineTo(cx, cy);
+        break;
+      case 'Q': {
+        const qx = num(), qy = num();
+        cx = num(); cy = num();
+        c.quadraticCurveTo(qx, qy, cx, cy);
+        break;
+      }
+      case 'q': {
+        const qx = cx + num(), qy = cy + num();
+        cx += num(); cy += num();
+        c.quadraticCurveTo(qx, qy, cx, cy);
+        break;
+      }
+      case 'C': {
+        const x1 = num(), y1 = num(), x2 = num(), y2 = num();
+        cx = num(); cy = num();
+        c.bezierCurveTo(x1, y1, x2, y2, cx, cy);
+        break;
+      }
+      case 'c': {
+        const x1 = cx + num(), y1 = cy + num(), x2 = cx + num(), y2 = cy + num();
+        cx += num(); cy += num();
+        c.bezierCurveTo(x1, y1, x2, y2, cx, cy);
+        break;
+      }
+      case 'Z':
+      case 'z':
+        c.closePath();
+        break;
+      default:
+        i++;
+        break;
+    }
+  }
+}
+
+function applySvgTransform(c: CanvasRenderingContext2D, tf: string): void {
+  const re = /(translate|rotate|scale)\(([^)]+)\)/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(tf)) !== null) {
+    const fn = m[1];
+    const args = m[2]!.trim().split(/[\s,]+/).map(Number);
+    if (fn === 'translate') {
+      c.translate(args[0] || 0, args[1] || 0);
+    } else if (fn === 'rotate') {
+      const rad = ((args[0] || 0) * Math.PI) / 180;
+      if (args.length >= 3) {
+        c.translate(args[1] || 0, args[2] || 0);
+        c.rotate(rad);
+        c.translate(-(args[1] || 0), -(args[2] || 0));
+      } else {
+        c.rotate(rad);
+      }
+    } else if (fn === 'scale') {
+      const sx = args[0] ?? 1;
+      const sy = args.length >= 2 ? args[1]! : sx;
+      c.scale(sx, sy);
+    }
+  }
+}
+
+function getAttr(tag: string, name: string): string {
+  const m = new RegExp(`${name}="([^"]*)"`).exec(tag);
+  return m ? m[1]! : '';
+}
+
+const bakedEmblems = new Map<ArtId, HTMLCanvasElement>();
+
+function bakeEmblemCanvas(id: ArtId): HTMLCanvasElement | null {
+  const cached = bakedEmblems.get(id);
+  if (cached) return cached;
+  const body = art[id];
+  if (!body) return null;
+  const size = 96;
+  const canvas = createEmblemCanvas(size);
+  if (!canvas) return null;
+  const c = canvas.getContext('2d');
+  if (!c) return null;
+
+  c.setTransform(size / 64, 0, 0, size / 64, 0, 0);
+  c.lineCap = 'round';
+  c.lineJoin = 'round';
+
+  const tagRe = /<\/?[^>]+>/g;
+  let m: RegExpExecArray | null;
+  while ((m = tagRe.exec(body)) !== null) {
+    const tag = m[0];
+    if (tag.startsWith('<g')) {
+      c.save();
+      const tf = getAttr(tag, 'transform');
+      if (tf) applySvgTransform(c, tf);
+    } else if (tag.startsWith('</g')) {
+      c.restore();
+    } else if (tag.startsWith('<path')) {
+      const d = getAttr(tag, 'd');
+      const fill = getAttr(tag, 'fill');
+      const stroke = getAttr(tag, 'stroke');
+      const sw = parseFloat(getAttr(tag, 'stroke-width') || '0');
+      traceEmblemPath(c, d);
+      if (fill && fill !== 'none') {
+        c.fillStyle = fill;
+        c.fill();
+      }
+      if (stroke && stroke !== 'none' && sw > 0) {
+        c.strokeStyle = stroke;
+        c.lineWidth = sw;
+        c.stroke();
+      }
+    } else if (tag.startsWith('<circle')) {
+      const cx = parseFloat(getAttr(tag, 'cx') || '0');
+      const cy = parseFloat(getAttr(tag, 'cy') || '0');
+      const r = parseFloat(getAttr(tag, 'r') || '0');
+      const fill = getAttr(tag, 'fill');
+      const stroke = getAttr(tag, 'stroke');
+      const sw = parseFloat(getAttr(tag, 'stroke-width') || '0');
+      c.beginPath();
+      c.arc(cx, cy, r, 0, Math.PI * 2);
+      if (fill && fill !== 'none') {
+        c.fillStyle = fill;
+        c.fill();
+      }
+      if (stroke && stroke !== 'none' && sw > 0) {
+        c.strokeStyle = stroke;
+        c.lineWidth = sw;
+        c.stroke();
+      }
+    }
+  }
+
+  bakedEmblems.set(id, canvas);
+  return canvas;
+}
+
+/**
+ * Draws any hand-drawn vector emblem onto Canvas 2D synchronously on Frame 1
+ * (zero external PNG load, 100% compatible with WeChat native Canvas 2D and Web).
+ */
+export function drawEmblem(
+  ctx: CanvasRenderingContext2D,
+  id: ArtId | string,
+  x: number,
+  y: number,
+  size: number,
+): boolean {
+  if (!EMBLEM_SET.has(id as ArtId)) return false;
+  const sprite = bakeEmblemCanvas(id as ArtId);
+  if (!sprite) return false;
+  ctx.drawImage(sprite, x, y, size, size);
+  return true;
+}
 
 const cache = new Map<ArtId, string>();
 export function emblemSource(id: ArtId): string {

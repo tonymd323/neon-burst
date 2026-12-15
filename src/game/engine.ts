@@ -115,6 +115,12 @@ import {
   type SeasonStorageKeys,
 } from './season';
 
+import {
+  type ProtocolConfig, type ProtocolChoice, type ProtocolState, createProtocol, protocolError,
+  WX_TRIAL, protocolRoll, protocolHeat, protocolIncome, protocolEnemies, sampleProtocol, setupProtocolWave,
+  setupProtocolNodes, routeChoices, TRAPS, RELICS, OATHS,
+} from './protocol';
+
 const MUTED_STORAGE_KEY = 'neon_burst_muted';
 
 const LAUNCH_INTERVAL_SEC = 0.026;
@@ -138,6 +144,7 @@ interface QueuedLaunchBall {
   isHeavySlug: boolean;
   isVoltOrb: boolean;
   isMagmaShell: boolean;
+  isSplatEmpower?: boolean;
 }
 
 export interface StartGameOptions {
@@ -236,7 +243,9 @@ export class GameEngine {
   private readonly voidImplosionCasts = new Map<number, number>();
   private bossHitCounterThisTurn = 0;
   private overdriveTriggerQuarter = 0;
-  private gatlingNextMark = 14;
+  private gatlingNextMark = 12;
+  private lastLaunchAngle = -Math.PI / 2;
+  private surgeFirstCastArmed = 0;
   private soulstoneBrokenThisTurn = false;
   private orbitTurretLaunched = 0;
   private frostNovaCastsThisTurn = 0;
@@ -262,6 +271,9 @@ export class GameEngine {
   private lastComboLaserMark = 0;
   private overdriveCharge = 0;
   private overdriveArmed = false;
+  private pendingImpact = 0;
+  private volleyBoost = 0;
+  private lastMainHit: {tile:Tile; scale:number} | null = null;
   private volleyCasts = 0;
 
   private get nextOverdrivePower(): number {
@@ -296,6 +308,13 @@ export class GameEngine {
   private blackHoleSwallowedThisTurn = 0;
   private readonly spatialGrid: Array<Tile | null> = new Array<Tile | null>(GRID_COLS * GRID_ROWS).fill(null);
   private frameBonuses: MetaBonuses | null = null;
+  private heroReactions = false;
+  enableHeroReactions(): void { this.heroReactions = true; }
+  private showHeroAction(hero: HeroId, action: 'wall_chain' | 'pierce' | 'elite_hit', ball: Ball): void {
+    if (this.heroReactions && (this.protocol?.config.hero ?? this.meta.selectedHero)===hero) {
+      this.emit({type:'hero_action', action, x:ball.x, y:ball.y});
+    }
+  }
   private activePerkStats: ReturnType<typeof computePerkStats> | null = null;
   private hitTextsThisFrame = 0;
   private suppressingOverdriveCharge = false;
@@ -305,6 +324,11 @@ export class GameEngine {
   private lastRunCoinsEarned = 0;
   private lastRunParagonXp = 0;
   private runCoinsAwarded = false;
+  private runReceipt = '';
+
+  bindRun(id: string): void {
+    this.runReceipt = id;
+  }
   private runKills = 0;
   private runCoinDrinkMult = 1;
   private runXpDrinkMult = 1;
@@ -379,6 +403,7 @@ export class GameEngine {
   useAccount(owner?: string | null): void {
     if (owner !== undefined) migrateLocalSave(owner);
     this.owner = owner;
+    this.protocolUnlocked = readStorage(progressKeys(owner).meta + ':protocol') === '1';
     this.meta = loadMetaState(progressKeys(owner).meta);
     const keys = this.getStorageKeys();
     this.bestScore = this.readStoredInt(keys.bestScore, 0);
@@ -424,7 +449,7 @@ export class GameEngine {
   }
 
   private getMetaBonuses(): MetaBonuses {
-    return computeMetaBonuses(this.meta);
+    return this.protocol?.bonuses ?? computeMetaBonuses(this.meta);
   }
 
   getMetaState(): MetaState {
@@ -695,15 +720,273 @@ export class GameEngine {
     writeStorage(keys.bestScore, String(this.bestScore));
   }
 
+  private protocol: ProtocolState | null = null;
+  private protocolUnlocked = false;
+  private assisted = false;
+  private adRerolled = false;
+  private adRevived = false;
+  private coinsDoubled = false;
+  private revivePoint: string | null = null;
+  private reviveCoins = 0;
+  private reviveXp = 0;
+  private reviveKills = 0;
+
+  private readonly runRoll = (): number => this.protocol ? protocolRoll(this.protocol) : Math.random();
+
+  unlockProtocol(): void {
+    if (this.protocolUnlocked) return;
+    this.protocolUnlocked = true;
+    writeStorage(progressKeys(this.owner).meta + ':protocol', '1');
+  }
+
+  startProtocol(config: ProtocolConfig): boolean {
+    if ((!this.protocolUnlocked && !(WX_TRIAL && config.practice)) || protocolError(config)) return false;
+    const run = createProtocol(config, this.meta.selectedHero, this.meta.equippedWeapon);
+    this.beginRun('roguelite', {crisisTier:5, promptStarter:true}, run);
+    return true;
+  }
+
+  private get canAdReroll(): boolean {
+    return this.phase === 'PERK_SELECT' && !this.adRerolled && this.rerollsLeft === 0 &&
+      !this.protocol?.config.practice && this.canReroll();
+  }
+
+  rerollWithAd(): boolean {
+    if (!this.canAdReroll) return false;
+    this.rerollsLeft++;
+    this.adRerolled = this.assisted = true;
+    return this.rerollPerks();
+  }
+
+  private get canRevive(): boolean {
+    return this.phase === 'GAME_OVER' && !!this.revivePoint && !this.adRevived && !this.coinsDoubled &&
+      this.coreHealth === 0 && !this.victoryAchieved && !this.protocol?.config.practice;
+  }
+
+  reviveWithAd(): boolean {
+    if (!this.canRevive || !this.revivePoint) return false;
+    const coins = this.lastRunCoinsEarned, xp = this.lastRunParagonXp, kills = this.runKills;
+    if (!this.restoreRun(this.revivePoint, true)) return false;
+    this.revivePoint = null;
+    this.adRevived = this.assisted = true;
+    this.reviveCoins = coins;
+    this.reviveXp = xp;
+    this.reviveKills = kills;
+    this.coreHealth = 1;
+    this.coreShield = Math.min(this.getEffectiveMaxShield(), 2);
+    return true;
+  }
+
+  private get canDoubleCoins(): boolean {
+    return this.phase === 'GAME_OVER' && this.runCoinsAwarded && this.lastRunCoinsEarned > 0 &&
+      !this.coinsDoubled && !this.protocol?.config.practice;
+  }
+
+  doubleRunCoins(): boolean {
+    if (!this.canDoubleCoins) return false;
+    this.coinsDoubled = true;
+    this.meta.inkCoins += this.lastRunCoinsEarned;
+    this.lastRunCoinsEarned *= 2;
+    this.persistMeta();
+    return true;
+  }
+
+  private offerProtocol(title:string, choices:ProtocolChoice[]):void {
+    const p = this.protocol!;
+    p.title = title;
+    p.choices = choices;
+    this.phase = choices.length ? 'PROTOCOL_SELECT' : 'AIMING';
+  }
+
+  private offerRelics():void {
+    const p = this.protocol!;
+    if (p.relics.length >= 3) {
+      protocolIncome(p,40);
+      this.phase = 'AIMING';
+      return;
+    }
+    const pool = Object.keys(RELICS).filter(name => !p.relics.includes(name));
+    const choices = sampleProtocol(p,pool,3).map(name => ({
+      id:'relic:'+name, name, desc:RELICS[name]!, tag:'遗物',
+    }));
+    this.offerProtocol('选择遗物',choices);
+  }
+
+  private offerMarket():void {
+    const p = this.protocol!;
+    const choices:ProtocolChoice[] = [];
+    const add = (id:string, name:string, desc:string, cost:number):void => {
+      if (p.embers >= cost) choices.push({id:'buy:'+id,name,desc,tag:cost+' 火种'});
+    };
+    const life = p.config.levels.life || 0;
+    if (life === 0 && this.coreHealth < this.maxCoreHealth) add('life','核心维修','恢复 1 生命',60);
+    if (life < 2 && this.coreShield < this.getEffectiveMaxShield()) add('shield','修补防线','恢复 1 护盾',30);
+    if (p.relics.length < 3) add('relic','宝库钥匙','挑选一件遗物',100);
+    add('perk','工坊图纸','挑选一项技能',45);
+    add('refresh','重骰','刷新次数 +1',20);
+    if (choices.length < 2 && this.coreShield >= 2) {
+      choices.push({id:'buy:blood_pact',name:'护盾献祭',desc:'献祭 1 点护盾，换取 65 火种并充满 40% 超载',tag:'风险交易'});
+    }
+    this.offerProtocol('夜市 · '+p.embers+' 火种',[
+      ...choices.slice(0,2),{id:'leave',name:'保留火种',desc:'带着剩余火种前往下一波',tag:'离开'},
+    ]);
+  }
+
+  chooseProtocol(id:string):boolean {
+    const p = this.protocol;
+    if (!p || this.phase !== 'PROTOCOL_SELECT' || !p.choices.some(c=>c.id===id)) return false;
+    p.choices = [];
+    p.title = '';
+    this.phase = 'AIMING';
+    if (id.startsWith('take:')) {
+      const pick = id.slice(5);
+      const pair = p.deck.slice(p.owned.length*2,p.owned.length*2+2);
+      p.owned.push(pick);
+      p.inherited.push(pair.find(t=>t!==pick)!);
+      this.advanceProtocolWave();
+      this.offerRelics();
+      return true;
+    }
+    if (id.startsWith('relic:')) {
+      const relic = id.slice(6);
+      p.relics.push(relic);
+      if (relic === '超导回路') p.bonuses.overdriveChargeMult *= 1.35;
+      if (relic === '精准主义') p.bonuses.bonusPierce++;
+      if (p.route === 'elite') {
+        p.route = '';
+        this.offerProtocolPerks();
+      }
+      return true;
+    }
+    if (id.startsWith('buy:') || id === 'leave') {
+      switch (id) {
+        case 'buy:life': p.embers -= 60; this.coreHealth++; break;
+        case 'buy:shield': p.embers -= 30; this.restoreShield(1); break;
+        case 'buy:relic': p.embers -= 100; this.offerRelics(); break;
+        case 'buy:perk': p.embers -= 45; this.offerProtocolPerks(); break;
+        case 'buy:refresh': p.embers -= 20; this.rerollsLeft++; break;
+        case 'buy:blood_pact':
+          if (this.coreShield >= 2) {
+            this.coreShield--;
+            protocolIncome(p, 65);
+            this.overdriveCharge = Math.min(100, this.overdriveCharge + 40);
+          }
+          break;
+      }
+      return true;
+    }
+    p.route = id;
+    this.advanceProtocolWave();
+    switch (id) {
+      case 'market': protocolIncome(p,20); this.offerMarket(); break;
+      case 'forge': this.offerProtocolPerks(true); break;
+      case 'supply': this.totalBalls += 2; this.rerollsLeft++; break;
+      case 'chaos': this.coreShield--; this.bonusPerk(true); this.overdriveCharge = 100; break;
+    }
+    return true;
+  }
+
+  private offerProtocolPerks(forge = false):void {
+    const p = this.protocol!;
+    const n = 3-(p.config.levels.choice||0);
+    this.chamberTheme = forge
+      ? {id:'circuit_conduit',title:'回路工坊',subtitle:'装配新的回路组件'}
+      : rollBoonChamberTheme(this.wave,this.perks,this.runRoll);
+    this.chamberTheme.title = this.chamberTheme.title.replace('3选1',n+'选1');
+    if (n<3) this.chamberTheme.subtitle = '苛刻抉择 · 候选 '+n+' 项';
+    this.perkChoices = rollPerkChoices(this.perks,n,this.runRoll,undefined,{
+      affinityPerks:new Set(p.bonuses.affinityPerks), chamber:this.chamberTheme, circuitSlots:this.circuitSlots,
+    });
+    if (p.config.buffs.includes('focus') && !forge) {
+      const synergy = this.starterCore === 'thunder_core' ? SYNERGY_DEFS.storm_matrix
+        : this.starterCore === 'phantom_core' ? SYNERGY_DEFS.phantom_swarm : SYNERGY_DEFS.fusion_inferno;
+      const pick = [synergy.keyPerk,...synergy.supportPerks].find(key =>
+        this.perks[key] < Math.min(2,PERK_DEFS[key].maxStacks) && !this.perkChoices.some(c=>c.id===key));
+      if (pick) this.perkChoices[0] = PERK_DEFS[pick];
+    }
+    this.phase = this.perkChoices.length ? 'PERK_SELECT' : 'AIMING';
+    if (this.perkChoices.length) this.emit({type:'perk_prompt',choices:[...this.perkChoices]});
+  }
+
+  private offerProtocolRemodel():void {
+    this.remodelChoices = rollWeaponRemodels(this.weaponRemodels,3,this.runRoll);
+    this.phase = this.remodelChoices.length ? 'REMODEL_SELECT' : 'AIMING';
+  }
+
+  private advanceProtocolWave():void {
+    const p = this.protocol!;
+    const firstId = this.board.tiles.reduce((max,t)=>Math.max(max,t.id+1),1);
+    this.wave++;
+    const ration = p.config.levels.ration || 0;
+    const rationSuppress = (ration === 1 && this.wave % 3 === 0) || (ration >= 2 && this.wave % 2 === 0);
+    this.board.spawnWave(this.wave,'roguelite',this.totalBalls,{
+      crisisTier:5,
+      suppressFreeAddBall:computePerkStats(this.perks,this.weaponRemodels).suppressFreeAddBall || rationSuppress,
+    });
+    setupProtocolWave(p,this.wave,this.board.tiles,firstId);
+    this.phase = 'AIMING';
+    if (this.board.hasBoss()) {
+      const turns = this.wave === 5 ? 5 : this.wave === 10 ? 6 : 7;
+      const minTurns = this.wave === 15 ? 4 : 3;
+      this.bossTurnsLeft = Math.max(minTurns,turns - (p.config.levels.clock || 0)) + Number(p.relics.includes('时间锚点')) + Number(this.wave===15 && p.oathsWon?.includes(14) === true);
+      this.enrageDamage = 2;
+    } else this.bossTurnsLeft = null;
+  }
+
+  private clearProtocolWave(wasBoss:boolean):void {
+    const p = this.protocol!;
+    const wave = this.wave;
+    const beforeEmbers = p.embers;
+    protocolIncome(p,wasBoss ? 36 : 14);
+    const gainedEmbers = p.embers - beforeEmbers;
+    if (gainedEmbers > 0) {
+      this.spawnFloatingText(BOARD_WIDTH / 2, GRID_OFFSET_Y + 92, `+${gainedEmbers} 火种`, 38, 1.05);
+    }
+    this.emit({type:'wave_clear',wave});
+    if (wave === 15 && wasBoss) {
+      this.victoryAchieved = true;
+      this.triggerGameOver();
+      return;
+    }
+    if (wasBoss) {
+      const pair = p.deck.slice(p.owned.length*2,p.owned.length*2+2);
+      this.offerProtocol('收编一枚 · 另一枚归终章首领',pair.map((id,i)=>({
+        id:'take:'+id,name:TRAPS[id]!.name,tag:'收编',
+        desc:TRAPS[id]!.friendly+'。首领获得'+TRAPS[pair[1-i]!]!.name+'，'+TRAPS[pair[1-i]!]!.desc+'。',
+      })));
+      return;
+    }
+    if ([1,7,11,13].includes(wave)) {
+      this.offerProtocol('选择第 '+(wave+1)+' 波路线',routeChoices(p,this.coreShield,wave+1));
+      return;
+    }
+    this.advanceProtocolWave();
+    if (p.route === 'elite') { this.offerRelics(); return; }
+    p.route = '';
+    if (wave===3 || wave===9) this.offerProtocolRemodel();
+    else if (wave%2===0) this.offerProtocolPerks();
+  }
+
   startGame(mode: GameMode, options?: StartGameOptions): void {
+    this.beginRun(mode,options,null);
+  }
+
+  private beginRun(mode:GameMode, options:StartGameOptions|undefined, protocol:ProtocolState|null):void {
+    this.protocol = protocol;
+    this.assisted = this.adRerolled = this.adRevived = this.coinsDoubled = false;
+    this.revivePoint = null;
+    this.reviveCoins = this.reviveXp = this.reviveKills = 0;
     const metaBonuses = this.getMetaBonuses();
     this.mode = mode;
     this.wave = 1;
     this.score = 0;
     this.lastRunCoinsEarned = 0;
     this.lastRunParagonXp = 0;
+    this.runReceipt = '';
     this.runCoinsAwarded = false;
     this.runKills = 0;
+    this.pendingImpact = 0;
+    this.volleyBoost = 0;
     this.volleyCasts = 0;
     this.runCoinDrinkMult = 1;
     this.runXpDrinkMult = 1;
@@ -721,7 +1004,7 @@ export class GameEngine {
     let drinkStartCharge = 0;
     let drinkBonusShield = 0;
     let drinkBonusRerolls = 0;
-    if (mode === 'roguelite' && this.meta.armedDrinks.length > 0) {
+    if (!protocol && mode === 'roguelite' && this.meta.armedDrinks.length > 0) {
       const remainingArmed: TacticalDrinkId[] = [];
       let changed = false;
       for (const drinkId of this.meta.armedDrinks) {
@@ -747,9 +1030,10 @@ export class GameEngine {
       }
     }
 
-    this.rescueReady = this.runDrinks.has('drink_nano_shield');
+    this.rescueReady = this.runDrinks.has('drink_nano_shield') || !!protocol?.config.buffs.includes('rescue');
     this.totalBalls = (mode === 'zen' ? 30 : 6) + metaBonuses.bonusBalls;
     this.pendingBallsGained = 0;
+    this.lastMainHit = null;
     this.combo = 0;
     this.maxCombo = 0;
     this.lastComboLaserMark = 0;
@@ -784,7 +1068,9 @@ export class GameEngine {
     this.curseTurns = 0;
     this.trial = null;
     this.runDurationSec = 0;
-    this.rerollsLeft = 3 + metaBonuses.bonusRerolls + drinkBonusRerolls;
+    const choiceLv = protocol?.config.levels.choice || 0;
+    const baseRerolls = choiceLv >= 2 ? 0 : choiceLv === 1 ? 1 : 3;
+    this.rerollsLeft = baseRerolls + metaBonuses.bonusRerolls + drinkBonusRerolls;
     this.knownSynergies.clear();
     this.bossTurnsLeft = null;
     this.launchQueue = [];
@@ -797,7 +1083,7 @@ export class GameEngine {
 
     if (mode === 'roguelite') {
       const requestedTier = options?.crisisTier ?? this.crisisTier;
-      this.crisisTier = Math.max(1, Math.min(this.unlockedTier, Math.floor(requestedTier)));
+      this.crisisTier = protocol ? 5 : Math.max(1, Math.min(this.unlockedTier, Math.floor(requestedTier)));
       const tierCfg = getCrisisTierConfig(this.crisisTier);
       this.baseMaxShield = tierCfg.startShield + metaBonuses.bonusShield + drinkBonusShield;
       this.coreShield = tierCfg.startShield + metaBonuses.bonusShield + drinkBonusShield;
@@ -821,7 +1107,7 @@ export class GameEngine {
       t.active = false;
     });
 
-    this.board.reset();
+    this.board.reset(this.protocol?.seed);
     this.board.spawnWave(1, mode, this.totalBalls, { crisisTier: this.crisisTier });
   }
 
@@ -854,9 +1140,13 @@ export class GameEngine {
       this.overdriveCharge = Math.min(75, this.overdriveCharge + 15);
     }
 
-    this.board.reset();
+    this.board.reset(this.protocol?.seed);
     this.board.spawnWave(1, this.mode, this.totalBalls, { crisisTier: this.crisisTier });
     this.phase = 'AIMING';
+    if (this.protocol) {
+      setupProtocolWave(this.protocol,1,this.board.tiles,1);
+      if (this.protocol.config.buffs.includes('forge')) this.offerProtocolRemodel();
+    }
     this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
   }
 
@@ -864,6 +1154,7 @@ export class GameEngine {
     if (this.phase !== 'REMODEL_SELECT') {
       return false;
     }
+    if (this.protocol && !this.remodelChoices.some(option=>option.id===remodelId)) return false;
     const def = WEAPON_REMODEL_DEFS[remodelId];
     if (!def || this.weaponRemodels.includes(remodelId)) {
       return false;
@@ -902,7 +1193,7 @@ export class GameEngine {
     }
     this.rerollsLeft -= 1;
     const prevIds = new Set<PerkId>(this.perkChoices.map((c) => c.id));
-    this.perkChoices = rollPerkChoices(this.perks, 3, Math.random, prevIds, {
+    this.perkChoices = rollPerkChoices(this.perks, 3-(this.protocol?.config.levels.choice || 0), this.runRoll, prevIds, {
       affinityPerks: new Set(this.getMetaBonuses().affinityPerks),
       chamber: this.chamberTheme,
       circuitSlots: this.circuitSlots,
@@ -932,7 +1223,7 @@ export class GameEngine {
   private bonusPerk(highGrade: boolean): void {
     const available = Object.values(PERK_DEFS).filter(p => this.perks[p.id] < p.maxStacks &&
       (highGrade ? p.rarity !== 'common' : p.rarity !== 'cursed'));
-    const pick = available[Math.floor(Math.random() * available.length)];
+    const pick = available[Math.floor(this.runRoll() * available.length)];
     if (pick) {
       this.grantPerk(pick);
       this.spawnFloatingText(BOARD_WIDTH / 2, LAUNCH_Y - 60, '+' + pick.name, 48, 1.05);
@@ -1054,6 +1345,8 @@ export class GameEngine {
 
   returnToMenu(): void {
     this.saveBestScore();
+    this.protocol = null;
+    this.assisted = false;
     this.quickFinishSteps = 0;
     this.phase = 'MENU';
     this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
@@ -1080,11 +1373,37 @@ export class GameEngine {
       x,
       y,
       this.board.tiles,
+      this.protocol?.config.buffs.includes('aim') ? 440 : undefined,
     );
   }
 
   cancelAim(): void {
     this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
+  }
+
+  private volleyPlan(stats: ReturnType<typeof computePerkStats>, baseAngle: number) {
+    const p = this.protocol;
+    const weapon = this.mode === 'roguelite' ? (p?.config.weapon ?? this.meta.equippedWeapon) : 'splat_nozzle';
+    const weaponBallMult = weapon === 'heavy_roller' ? 0.85 : weapon === 'dual_squelcher' ? 1.2 : 1;
+    const hasHeavySlug = this.weaponRemodels.includes('remodel_heavy_slug');
+    const curse = this.curseTurns ? this.lastCurse : null;
+    const curseMult = curse ? 1 - cursePenalty(curse, this.wave) / 100 : 1;
+    const volleySize = !p && this.endlessAbyss ? Math.min(this.totalBalls,120) : Math.max(1,this.totalBalls + (p?.extraBalls ?? 0));
+    const minBalls = hasHeavySlug ? 4 : 1;
+    let angleAmmo = 0;
+    let wideBankShot = false;
+    if (p?.relics.includes('斜角弹匣')) {
+      const tilt = Math.abs(baseAngle + Math.PI / 2);
+      wideBankShot = tilt >= 35 * Math.PI / 180;
+      angleAmmo = wideBankShot ? 3 : -2;
+    }
+    const requested = Math.max(
+      minBalls,
+      Math.round(volleySize * stats.ballCountMultiplier * weaponBallMult * (curse === 'shortage' ? curseMult : 1)) + angleAmmo,
+    );
+    // Cap after weapon, remodel, curse and angle adjustments.
+    const mainCount = p ? Math.min(requested, 14) : requested;
+    return {requested, mainCount, wideBankShot};
   }
 
   launchAim(): boolean {
@@ -1094,24 +1413,35 @@ export class GameEngine {
 
     const stats = computePerkStats(this.perks, this.weaponRemodels);
     const metaBonuses = this.getMetaBonuses();
+    const p = this.protocol;
+    if (!this.adRevived && this.mode === 'roguelite' && !this.victoryAchieved && !p?.config.practice) this.revivePoint = this.saveCheckpoint();
+    if (p) p.turns++;
     const isOd = this.overdriveArmed;
+    this.volleyBoost = p && isOd ? this.overdriveMultiplier(stats) : 0;
     this.overdriveArmed = false;
 
-    this.overdriveCritBonusThisTurn = isOd && this.starterCore === 'thunder_core' ? 0.25 : 0;
+    this.overdriveCritBonusThisTurn = isOd && this.starterCore === 'thunder_core' ? 0.3 : 0;
     this.overdrivePhantomSplitThisTurn = isOd && this.starterCore === 'phantom_core';
 
-    const weapon = this.mode === 'roguelite' ? this.meta.equippedWeapon : 'splat_nozzle';
+    const weapon = this.mode === 'roguelite' ? (p?.config.weapon ?? this.meta.equippedWeapon) : 'splat_nozzle';
     const isHeavyRoller = weapon === 'heavy_roller';
     const isDualSquelcher = weapon === 'dual_squelcher';
     const hasHeavySlug = this.weaponRemodels.includes('remodel_heavy_slug');
     const hasScatterFan = this.weaponRemodels.includes('remodel_scatter_fan');
     const hasOrbitTurret = this.weaponRemodels.includes('remodel_orbit_turret');
     const hasGatling = this.weaponRemodels.includes('remodel_gatling_pulse');
+    const hasChaoticSplit = (this.perks.chaotic_split ?? 0) > 0;
 
-    // Convert extra ammo into impact instead of lengthening an endless volley indefinitely.
-    const volleySize = this.endlessAbyss ? Math.min(this.totalBalls, 120) : this.totalBalls;
-    const weaponDmgMult = isHeavyRoller ? 1.28 : isDualSquelcher ? 0.9 : 1;
-    const weaponBallMult = isHeavyRoller ? 0.85 : 1;
+    // Restrained volley density in Protocol & Endless Abyss: cap physical main balls in flight
+    // for readable gap-drilling, converting any surplus ammo 1:1 into per-ball impact.
+    const rawVolley = Math.max(1, this.totalBalls + (p?.extraBalls ?? 0));
+    const volleySize = p
+      ? rawVolley
+      : this.endlessAbyss
+        ? Math.min(this.totalBalls, 120)
+        : rawVolley;
+    const ammoImpactMult = rawVolley / Math.max(1, volleySize);
+    const weaponDmgMult = isHeavyRoller ? 1.28 : isDualSquelcher ? 0.88 : 1;
     const ballRadius = BALL_RADIUS * (isHeavyRoller ? 1.16 : 1) * (hasHeavySlug ? 1.25 : 1);
 
     const curse = this.curseTurns ? this.lastCurse : null;
@@ -1119,36 +1449,51 @@ export class GameEngine {
     const baseDamage = Math.max(
       1,
       (1 + stats.baseDamageBonus) * stats.damageMultiplier * metaBonuses.damageMult *
-        weaponDmgMult * (curse === 'weaken' ? curseMult : 1) * (this.totalBalls / Math.max(1, volleySize)),
+        weaponDmgMult * (curse === 'weaken' ? curseMult : 1) * ammoImpactMult *
+        (p?.relics.includes('孤注一掷') && this.coreHealth === 1 ? 1.7 : 1),
     );
     const primaryDamage = isOd
-      ? Math.max(baseDamage + 1, baseDamage * stats.overdriveDamageMult)
+      ? Math.max(baseDamage + 1, baseDamage * this.overdriveMultiplier(stats))
       : baseDamage;
     const primaryHue = isOd ? 45 : metaBonuses.heroHue;
     const sideHue = isOd ? 45 : metaBonuses.heroHue === 338 ? 185 : 320;
     const baseAngle = this.aimPreview.angle;
+    this.lastLaunchAngle = baseAngle;
     const ballSpeed = BASE_BALL_SPEED * stats.speedMultiplier;
     const extraOdPierce = isOd ? this.overdrivePierce(stats) : 0;
-    const totalPierce = stats.pierceCount + extraOdPierce + metaBonuses.bonusPierce;
-
-    const minBalls = hasHeavySlug ? 4 : 1;
-    const mainCount = Math.max(
-      minBalls,
-      Math.round(volleySize * stats.ballCountMultiplier * weaponBallMult * (curse === 'shortage' ? curseMult : 1)),
+    const desperateLance = Boolean(
+      p && this.coreHealth === 1 && p.relics.includes('精准主义') && p.relics.includes('孤注一掷'),
     );
+    const rawPierce = Math.max(
+      0,
+      stats.pierceCount + extraOdPierce + metaBonuses.bonusPierce + (p?.extraPierce ?? 0) + (desperateLance ? 1 : 0),
+    );
+    // Preserve physical pocket rebounds: lead 3 vanguard balls can breach up to 4 layers to open a gap,
+    // while follow-up main balls cap pierce at 2 so they bounce solidly inside enemy pockets.
+    const vanguardPierce = Math.min(4, rawPierce);
+    const bodyPierce = Math.min(2, rawPierce);
+
+    const {requested, mainCount, wideBankShot} = this.volleyPlan(stats,baseAngle);
+    if (p) {
+      // Bit 4 tracks wide-angle shot for the 镜面奇袭 (折射法则 + 斜角弹匣) relic resonance.
+      p.strike = wideBankShot ? (p.strike | 4) : (p.strike & ~4);
+    }
+    const impact = primaryDamage * requested / mainCount;
     const totalSideBalls =
-      stats.twinSideBalls + (stats.twinRatio > 0 ? Math.floor(mainCount * stats.twinRatio) : 0);
+      (p?.extraSides ?? 0) + stats.twinSideBalls + (stats.twinRatio > 0 ? Math.floor(mainCount * stats.twinRatio) : 0);
 
     const fanSpread = (8.5 * Math.PI) / 180;
+    const chaoticSpread = (3.5 * Math.PI) / 180;
     const fanAngleFor = (idx: number): number => {
       let ang = baseAngle;
       if (hasScatterFan) {
         const lane = idx % 3;
         if (lane === 1) ang -= fanSpread;
         else if (lane === 2) ang += fanSpread;
-      }
-      if (stats.jitterRad > 0) {
-        ang += (Math.random() * 2 - 1) * stats.jitterRad;
+      } else if (hasChaoticSplit) {
+        const lane = idx % 3;
+        if (lane === 1) ang -= chaoticSpread;
+        else if (lane === 2) ang += chaoticSpread;
       }
       return clampLaunchAngle(ang);
     };
@@ -1161,11 +1506,11 @@ export class GameEngine {
 
     this.launchQueue = [];
     for (let i = 0; i < mainCount; i++) {
-      const isSplatEmpower = weapon === 'splat_nozzle' && i % 4 === 3;
+      const isSplatEmpower = this.mode === 'roguelite' && weapon === 'splat_nozzle' && i % 4 === 3;
       const isVoltOrb = weapon === 'thunderfury_nozzle' && i % 5 === 4;
       const isMagmaShell = weapon === 'hellfire_cannon' && i % 5 === 4;
-      const spawnOffsetX = isDualSquelcher ? (i % 2 === 0 ? -8 : 8) : 0;
-      const dmg = isSplatEmpower ? Math.max(primaryDamage + 1, primaryDamage * 1.25) : primaryDamage;
+      const spawnOffsetX = isDualSquelcher ? (i % 2 === 0 ? -7 : 7) : 0;
+      const dmg = isSplatEmpower ? Math.max(impact + 1, impact * 1.25) : impact;
       const hue = isOd ? 45 : isSplatEmpower ? (primaryHue + 35) % 360 : primaryHue;
 
       this.launchQueue.push({
@@ -1175,13 +1520,14 @@ export class GameEngine {
         damage: dmg,
         speed: ballSpeed,
         hue,
-        pierceLeft: totalPierce,
+        pierceLeft: i < 3 ? vanguardPierce : bodyPierce,
         radius: ballRadius,
         spawnOffsetX,
         circuitBoosted: false,
         isHeavySlug: hasHeavySlug || (isHeavyRoller && i === 0),
         isVoltOrb,
         isMagmaShell,
+        isSplatEmpower,
       });
 
       // Interleave twin side balls right after the lead shot for clean wave geometry
@@ -1197,7 +1543,7 @@ export class GameEngine {
             damage: primaryDamage,
             speed: ballSpeed,
             hue: sideHue,
-            pierceLeft: totalPierce,
+            pierceLeft: bodyPierce,
             radius: ballRadius,
             spawnOffsetX: 0,
             circuitBoosted: this.circuitSlots[0] === 'twin_volley',
@@ -1213,6 +1559,7 @@ export class GameEngine {
     this.spawnAccumulator = this.activeLaunchInterval;
     this.firingElapsed = 0;
     this.quickFinishSteps = 0;
+    this.lastMainHit = null;
     this.combo = 0;
     this.lastComboLaserMark = 0;
     this.nextLaunchX = null;
@@ -1223,7 +1570,7 @@ export class GameEngine {
     this.cubeEchoUsedThisTurn = false;
     this.orbitTurretLaunched = 0;
     this.frostNovaCastsThisTurn = 0;
-    this.gatlingNextMark = 14;
+    this.gatlingNextMark = 12;
     this.bossHitCounterThisTurn = 0;
     this.overdriveTriggerQuarter = Math.floor(this.overdriveCharge / 25);
     this.soulstoneBrokenThisTurn = false;
@@ -1241,6 +1588,7 @@ export class GameEngine {
     const dt = Math.min(Math.max(dtSeconds, 0), 0.05);
 
     if (
+      this.phase === 'PROTOCOL_SELECT' ||
       this.phase === 'STARTER_SELECT' ||
       this.phase === 'AIMING' ||
       this.phase === 'FIRING' ||
@@ -1297,7 +1645,7 @@ export class GameEngine {
     }
 
     // Replay normal 60 Hz physics without advancing the run clock or blocking input.
-    const deadline = performance.now() + 6;
+    const deadline = Date.now() + 6;
     for (let i = 0; i < 120; i++) {
       this.advanceVolley(speed / 60, stats, metaBonuses);
       if (this.phase !== 'FIRING') return;
@@ -1305,7 +1653,7 @@ export class GameEngine {
         this.recallBalls();
         return;
       }
-      if (performance.now() >= deadline) return;
+      if (Date.now() >= deadline) return;
     }
   }
 
@@ -1335,20 +1683,17 @@ export class GameEngine {
       if (hasOrbitTurret) {
         this.orbitTurretLaunched += 1;
         if (this.orbitTurretLaunched % 4 === 0) {
-          const target = this.findNearestSolidTile(this.launchX, LAUNCH_Y);
-          if (target) {
-            const to = tileCenter(target);
-            const ang = Math.atan2(to.y - (LAUNCH_Y - 10), to.x - this.launchX);
-            const spd = spec.speed * 1.15;
-            this.spawnPhantomBall(
-              this.launchX,
-              LAUNCH_Y - 10,
-              Math.cos(ang) * spd,
-              Math.sin(ang) * spd,
-              Math.max(1, Math.round(spec.damage * 0.65)),
-              195,
-            );
-          }
+          const offsetSide = this.orbitTurretLaunched % 8 === 0 ? -11 : 11;
+          const ox = Math.min(BOARD_WIDTH - 12, Math.max(12, this.launchX + offsetSide));
+          const spd = spec.speed * 1.12;
+          this.spawnPhantomBall(
+            ox,
+            LAUNCH_Y - 10,
+            Math.cos(spec.angle) * spd,
+            Math.sin(spec.angle) * spd,
+            Math.max(1, Math.round(spec.damage * 0.7)),
+            195,
+          );
         }
       }
       this.spawnAccumulator -= launchInterval;
@@ -1414,14 +1759,49 @@ export class GameEngine {
     this.finishTurn();
   }
 
+  private overdriveMultiplier(stats: ReturnType<typeof computePerkStats>): number {
+    return stats.overdriveDamageMult * (this.protocol ? 1.6 : 1);
+  }
+
   private overdrivePierce(stats: ReturnType<typeof computePerkStats>): number {
     return (this.starterCore === 'phantom_core' ? 2 : 0) + (stats.bloodLance ? 1 : 0);
+  }
+
+  private impactDamage(pulse:number, scale:number): number {
+    return Math.round(pulse * scale * (this.starterCore === 'phantom_core' ? 2.4 : 1.5));
+  }
+
+  private resolveImpact(tile:Tile, pulse:number, cryo:boolean): void {
+    const center = tileCenter(tile);
+    const previous = this.suppressingOverdriveCharge;
+    this.suppressingOverdriveCharge = true;
+    try {
+      this.emit({type:'overdrive_impact', ...center, starterCore:this.starterCore});
+      if (this.starterCore === 'fusion_core') {
+        this.board.detonateMicroFusion(tile,pulse,this.combo,this.handleBoardEvent,cryo);
+      } else if (this.starterCore === 'thunder_core') {
+        const seen = new Set([tile.id]);
+        let from = center;
+        for (let hop=0; hop<3; hop++) {
+          const next = this.findNearestSolidTile(from.x,from.y,seen);
+          if (!next) break;
+          seen.add(next.id);
+          const to = tileCenter(next);
+          this.spawnVisualLaser(from.x,from.y,to.x,to.y,195,9);
+          this.board.damageTile(next,pulse,this.handleBoardEvent,true);
+          from = to;
+        }
+      }
+    } finally {
+      this.suppressingOverdriveCharge = previous;
+    }
   }
 
   activateOverdrive(): boolean {
     if (
       (this.phase !== 'AIMING' && this.phase !== 'FIRING') ||
       this.overdriveCharge < 100 ||
+      (this.protocol && this.pendingImpact > 0) ||
       this.overdriveArmed
     ) {
       return false;
@@ -1435,8 +1815,15 @@ export class GameEngine {
     const power = this.nextOverdrivePower;
     // Do not reset circuit milestones: each quarter can proc once per volley.
     if (this.mode === 'roguelite') this.volleyCasts++;
+    const surgeLv = this.protocol?.config.levels.surge || 0;
+    if (this.protocol && surgeLv > 0 && this.volleyCasts > 1) {
+      this.protocol.feedback += surgeLv;
+    }
+    const litFuse = this.volleyCasts === 1 && this.protocol?.relics.includes('烈火引信');
+    const overloadFurnace = Boolean(litFuse && this.protocol?.relics.includes('超导回路'));
+    if (litFuse && this.protocol) this.protocol.feedback += overloadFurnace ? 1 : 2;
 
-    // Rebalanced Overdrive: strong tactical swing without instant board-wiping bosses
+    // Rebalanced Overdrive: directional & frontline-occluded tactical swing
     const baseWaveDmg = Math.max(
       6,
       Math.round(
@@ -1450,57 +1837,107 @@ export class GameEngine {
     const isThunderUlt = this.starterCore === 'thunder_core';
     const isPhantomUlt = this.starterCore === 'phantom_core';
 
-    const fullWave = isFusionUlt ? Math.round(baseWaveDmg * 1.06) : baseWaveDmg;
-    const waveDmg = Math.max(1, Math.round(fullWave * power / 100));
+    const fullWave = isFusionUlt ? Math.round(baseWaveDmg * 1.12) : baseWaveDmg;
+    const fuseMult = litFuse ? (overloadFurnace ? 1.55 : 1.35) : 1;
+    const waveDmg = Math.max(1, Math.round(fullWave * power / 100 * fuseMult));
+    const launcherCol = Math.max(0, Math.min(GRID_COLS - 1, Math.floor((this.launchX - GRID_OFFSET_X) / CELL_SIZE)));
 
     this.suppressingOverdriveCharge = true;
     try {
-      this.board.triggerOverdriveWave(waveDmg, this.handleBoardEvent, {
-        detonateBombs: isFusionUlt,
-      });
-
-      if (isThunderUlt) {
-        const denseCols = this.board.findDensestColumns(power === 100 ? 3 : 1);
-        const laserDmg = Math.max(power === 100 ? 4 : 1, Math.round(waveDmg * 0.55));
-        for (const col of denseCols) {
-          const beam = this.board.fireColumnLaser(col, laserDmg, 195, this.handleBoardEvent, {
-            empMult: Math.max(1.35, stats.empBonusMult),
-            bossDamageBonus: stats.bossDamageBonus,
-            corrosionBonus: stats.corrosionBonusPerStack,
-            applyCryo: stats.hasCryoLock,
+      if (this.protocol) {
+        this.handleBoardEvent({type:'overdrive_cast',launchX:this.launchX,starterCore:this.starterCore});
+        // Never retarget an unrelated enemy when the struck brick has disappeared.
+        const hit = this.phase === 'FIRING' ? this.lastMainHit : null;
+        if (hit && hit.tile.hp > 0 && this.board.tiles.includes(hit.tile)) {
+          this.board.damageTile(hit.tile,this.impactDamage(waveDmg,hit.scale),this.handleBoardEvent,false,{
+            combo:this.combo, empMult:stats.empBonusMult, bossDamageBonus:stats.bossDamageBonus,
           });
-          this.spawnVisualLaser(beam.x1, beam.y1, beam.x2, beam.y2, beam.hue, 11);
+          this.resolveImpact(hit.tile,waveDmg,stats.hasCryoLock);
+        } else {
+          this.pendingImpact = waveDmg;
         }
-      } else if (isFusionUlt && power === 100) {
-        this.board.spawnBonusBombs(2, Math.round(waveDmg * 0.92));
-      } else if (isPhantomUlt) {
-        const strikeCount = power === 100 ? 3 : 1;
-        const strikeDmg = Math.max(power === 100 ? 4 : 1, Math.round(waveDmg * 0.82));
-        const hitCounts = new Map<number, number>();
-        for (let s = 0; s < strikeCount; s++) {
-          const candidates = this.board.tiles
-            .filter((t) => isSolidTile(t.kind) && t.hp > 0 && (hitCounts.get(t.id) ?? 0) < 2)
-            .sort((a, b) => {
-              const aBoss = a.kind === 'boss_core' ? 1 : 0;
-              const bBoss = b.kind === 'boss_core' ? 1 : 0;
-              if (aBoss !== bBoss) return bBoss - aBoss;
-              const aHits = hitCounts.get(a.id) ?? 0;
-              const bHits = hitCounts.get(b.id) ?? 0;
-              if (aHits !== bHits) return aHits - bHits;
-              return b.hp - a.hp;
+      } else {
+        this.board.triggerOverdriveWave(waveDmg, this.handleBoardEvent, {
+          detonateBombs: isFusionUlt,
+        });
+
+        if (isThunderUlt) {
+          const denseCols = this.board.findDensestColumns(power === 100 ? 3 : 1, launcherCol);
+          const laserDmg = Math.max(power === 100 ? 4 : 1, Math.round(waveDmg * (this.protocol && this.bossTurnsLeft !== null ? 0.75 : 0.55)));
+          for (const col of denseCols) {
+            const beam = this.board.fireColumnLaser(col, laserDmg, 195, this.handleBoardEvent, {
+              empMult: Math.max(1.35, stats.empBonusMult),
+              bossDamageBonus: stats.bossDamageBonus,
+              corrosionBonus: stats.corrosionBonusPerStack,
+              applyCryo: stats.hasCryoLock,
             });
-          const target = candidates[0];
-          if (!target) break;
-          hitCounts.set(target.id, (hitCounts.get(target.id) ?? 0) + 1);
-          const tc = tileCenter(target);
-          this.board.damageTile(target, strikeDmg, this.handleBoardEvent, false, {
-            combo: this.combo,
-            empMult: Math.max(1.5, stats.empBonusMult),
-            bossDamageBonus: stats.bossDamageBonus,
-            corrosionBonus: stats.corrosionBonusPerStack,
-            applyCryo: stats.hasCryoLock,
-          });
-          this.spawnVisualLaser(this.launchX, LAUNCH_Y - 10, tc.x, tc.y, 285, 9);
+            this.spawnVisualLaser(beam.x1, beam.y1, beam.x2, beam.y2, beam.hue, 11);
+          }
+        } else if (isFusionUlt) {
+          // Immediate 3x3 concussive mortar on the exposed frontline target nearest to the launcher column
+          const mortarTarget = this.board.tiles
+            .filter((t) => isSolidTile(t.kind) && t.kind !== 'bomb' && t.hp > 0)
+            .sort((a, b) => {
+              const aDist = Math.abs(a.col + a.widthCells * 0.5 - (launcherCol + 0.5));
+              const bDist = Math.abs(b.col + b.widthCells * 0.5 - (launcherCol + 0.5));
+              const aNear = aDist <= 2 ? 1 : 0;
+              const bNear = bDist <= 2 ? 1 : 0;
+              if (aNear !== bNear) return bNear - aNear;
+              return b.row - a.row || b.hp - a.hp;
+            })[0];
+          if (mortarTarget) {
+            this.board.detonateMicroFusion(
+              mortarTarget,
+              Math.max(3, Math.round(waveDmg * 0.58)),
+              this.combo,
+              this.handleBoardEvent,
+              stats.hasCryoLock,
+            );
+          }
+          if (power === 100) {
+            this.board.spawnBonusBombs(2, Math.round(waveDmg * 0.95));
+          }
+        } else if (isPhantomUlt) {
+          const strikeCount = power === 100 ? 3 : 1;
+          const strikeDmg = Math.max(power === 100 ? 4 : 1, Math.round(waveDmg * 0.82));
+          const hitCounts = new Map<number, number>();
+          const isExposedFromBelow = (t: Tile): boolean => {
+            if (t.kind === 'boss_core') return true;
+            return !this.board.tiles.some(
+              (u) =>
+                u.id !== t.id &&
+                isSolidTile(u.kind) &&
+                u.hp > 0 &&
+                u.row > t.row &&
+                u.col <= t.col &&
+                t.col < u.col + u.widthCells,
+            );
+          };
+          for (let s = 0; s < strikeCount; s++) {
+            const candidates = this.board.tiles
+              .filter((t) => isSolidTile(t.kind) && t.hp > 0 && (hitCounts.get(t.id) ?? 0) < 2 && isExposedFromBelow(t))
+              .sort((a, b) => {
+                const aBoss = a.kind === 'boss_core' ? 1 : 0;
+                const bBoss = b.kind === 'boss_core' ? 1 : 0;
+                if (aBoss !== bBoss) return bBoss - aBoss;
+                const aHits = hitCounts.get(a.id) ?? 0;
+                const bHits = hitCounts.get(b.id) ?? 0;
+                if (aHits !== bHits) return aHits - bHits;
+                return b.hp - a.hp;
+              });
+            const target = candidates[0];
+            if (!target) break;
+            hitCounts.set(target.id, (hitCounts.get(target.id) ?? 0) + 1);
+            const tc = tileCenter(target);
+            this.board.damageTile(target, strikeDmg, this.handleBoardEvent, false, {
+              combo: this.combo,
+              empMult: Math.max(1.5, stats.empBonusMult),
+              bossDamageBonus: stats.bossDamageBonus,
+              corrosionBonus: stats.corrosionBonusPerStack,
+              applyCryo: stats.hasCryoLock,
+            });
+            this.spawnVisualLaser(this.launchX, LAUNCH_Y - 10, tc.x, tc.y, 285, 9);
+          }
         }
       }
     } finally {
@@ -1517,16 +1954,21 @@ export class GameEngine {
     if (this.phase === 'AIMING') {
       this.overdriveArmed = true;
     } else if (this.phase === 'FIRING') {
-      if (isThunderUlt) this.overdriveCritBonusThisTurn = 0.25;
+      if (this.protocol) this.volleyBoost = this.overdriveMultiplier(stats);
+      if (isThunderUlt) this.overdriveCritBonusThisTurn = 0.3;
       if (isPhantomUlt) this.overdrivePhantomSplitThisTurn = true;
+      let vanguardGrants = 4;
       for (const ball of this.ballPool.items) {
         if (ball.active && !ball.isPhantom && !ball.isOverdrive) {
           ball.isOverdrive = true;
           ball.damage = Math.max(
             ball.damage + 1,
-            ball.damage * stats.overdriveDamageMult,
+            ball.damage * this.overdriveMultiplier(stats),
           );
-          ball.pierceLeft += this.overdrivePierce(stats);
+          if (vanguardGrants > 0) {
+            ball.pierceLeft = Math.min(4, ball.pierceLeft + this.overdrivePierce(stats));
+            vanguardGrants--;
+          }
           ball.hue = 45;
         }
       }
@@ -1536,9 +1978,12 @@ export class GameEngine {
           queued.isOverdrive = true;
           queued.damage = Math.max(
             queued.damage + 1,
-            queued.damage * stats.overdriveDamageMult,
+            queued.damage * this.overdriveMultiplier(stats),
           );
-          queued.pierceLeft += this.overdrivePierce(stats);
+          if (vanguardGrants > 0) {
+            queued.pierceLeft = Math.min(4, queued.pierceLeft + this.overdrivePierce(stats));
+            vanguardGrants--;
+          }
           queued.hue = 45;
         }
       }
@@ -1551,6 +1996,7 @@ export class GameEngine {
     if (this.phase === 'MENU' || this.phase === 'GAME_OVER') {
       return;
     }
+    if (this.protocol && (this.phase !== 'PERK_SELECT' || !this.perkChoices.some(c=>c.id===perkId))) return;
     const def = PERK_DEFS[perkId];
     if (!def) {
       return;
@@ -1609,12 +2055,21 @@ export class GameEngine {
     return {
       mode: this.mode,
       phase: this.phase,
+      protocol: this.protocol,
+      protocolUnlocked: this.protocolUnlocked,
+      assisted: this.assisted,
+      canRevive: this.canRevive,
+      canDoubleCoins: this.canDoubleCoins,
+      canAdReroll: this.canAdReroll,
       wave: this.wave,
       score: this.score,
       bestScore: Math.max(activeModeBest, this.score),
       bestRogueliteScore: this.bestRogueliteScore,
       bestZenScore: this.bestZenScore,
       totalBalls: this.totalBalls,
+      mainVolley: this.protocol && this.phase === 'AIMING'
+        ? this.volleyPlan(computePerkStats(this.perks,this.weaponRemodels),this.aimPreview.angle).mainCount
+        : undefined,
       ballsInFlight: this.ballPool.countActive((b) => b.active),
       ballsPendingLaunch: Math.max(
         0,
@@ -1623,7 +2078,11 @@ export class GameEngine {
       combo: this.combo,
       maxCombo: this.maxCombo,
       overdriveCharge: this.overdriveCharge,
-      overdriveReady: this.overdriveCharge >= 100 && !this.overdriveArmed,
+      overdrivePending: this.pendingImpact > 0,
+      overdriveBoost: this.protocol && this.overdriveArmed
+        ? this.overdriveMultiplier(computePerkStats(this.perks,this.weaponRemodels))
+        : this.phase === 'FIRING' && this.volleyBoost ? this.volleyBoost : undefined,
+      overdriveReady: this.overdriveCharge >= 100 && !this.overdriveArmed && !this.pendingImpact,
       overdrivePower: this.nextOverdrivePower,
       overdriveArmed: this.overdriveArmed,
       fastForward: this.fastForward,
@@ -1667,9 +2126,9 @@ export class GameEngine {
       endlessAbyss: this.endlessAbyss,
       runDurationSec: Math.round(this.runDurationSec),
       topPerksSummary: summarizeTopPerks(this.perks, 3),
-      heroId: this.meta.selectedHero,
-      heroInkHue: HERO_DEFS[this.meta.selectedHero].inkHue,
-      equippedWeapon: this.meta.equippedWeapon,
+      heroId: this.protocol?.config.hero ?? this.meta.selectedHero,
+      heroInkHue: this.protocol?.bonuses.heroHue ?? HERO_DEFS[this.meta.selectedHero].inkHue,
+      equippedWeapon: this.protocol?.config.weapon ?? this.meta.equippedWeapon,
       ballSkin: this.meta.selectedBallSkin,
       inkCoins: this.meta.inkCoins,
       lastRunCoinsEarned: this.lastRunCoinsEarned,
@@ -1746,6 +2205,7 @@ export class GameEngine {
         b.echoed = false;
         b.prismUsed = false;
         b.wallBounced = false;
+        b.wallChain = 0;
         b.circuitBoosted = spec.circuitBoosted;
         b.hoverTimer = 0;
         b.hoverCastsLeft = 2;
@@ -1753,6 +2213,9 @@ export class GameEngine {
         b.isHeavySlug = spec.isHeavySlug;
         b.isVoltOrb = spec.isVoltOrb;
         b.isMagmaShell = spec.isMagmaShell;
+        b.isSplatEmpower = !!spec.isSplatEmpower;
+        b.engaged = false;
+        b.wallPenalty = 0;
         b.launchSide = Math.sign(spec.spawnOffsetX);
         b.hue = spec.hue;
         b.trailCount = 1;
@@ -1791,6 +2254,7 @@ export class GameEngine {
         b.echoed = false;
         b.prismUsed = true;
         b.wallBounced = false;
+        b.wallChain = 0;
         b.circuitBoosted = circuitBoosted || this.circuitSlots[0] === 'prism_split';
         b.hoverTimer = 0;
         b.hoverCastsLeft = 0;
@@ -1798,6 +2262,9 @@ export class GameEngine {
         b.isHeavySlug = false;
         b.isVoltOrb = false;
         b.isMagmaShell = false;
+        b.isSplatEmpower = false;
+        b.engaged = false;
+        b.wallPenalty = 0;
         b.launchSide = 0;
         b.hue = hue;
         b.trailCount = 1;
@@ -1823,7 +2290,7 @@ export class GameEngine {
     if (chance <= 0) return;
 
     ball.prismUsed = true;
-    if (!guaranteed && Math.random() >= chance) return;
+    if (!guaranteed && this.runRoll() >= chance) return;
 
     this.prismClonesThisTurn += 1;
     const speed = Math.hypot(ball.vx, ball.vy) || BASE_BALL_SPEED;
@@ -1942,13 +2409,24 @@ export class GameEngine {
         hitWall = true;
       }
 
+      // Predictable first-segment boundary rule: wall penalty applies ONLY before the ball hits
+      // any brick/bumper (100% visible on the aim preview), never punishing chaotic late bounces.
+      if (hitWall && !ball.wallBounced && !ball.engaged && this.protocol?.wall && Math.sign(this.protocol.wall) * (ball.x - BOARD_WIDTH/2) > 0 &&
+          (ball.x === r || ball.x === BOARD_WIDTH-r)) {
+        ball.wallPenalty = Math.abs(this.protocol.wall);
+        ball.pierceLeft = 0;
+      }
       if (hitWall) {
+        if (this.heroReactions) {
+          ball.wallChain=(ball.wallChain ?? 0)+1;
+          if (ball.wallChain===2) this.showHeroAction('inkling_ace','wall_chain',ball);
+        }
         ball.wallBounced = true;
         this.tryPrismSplit(ball, stats);
       }
 
       if (ball.y >= LAUNCH_Y && ball.vy > 0) {
-        if (!ball.echoed && stats.echoChance > 0 && Math.random() < stats.echoChance) {
+        if (!ball.echoed && stats.echoChance > 0 && this.runRoll() < stats.echoChance) {
           ball.y = LAUNCH_Y - 1;
           ball.echoed = true;
           if (this.circuitSlots[0] === 'echo_bounce') {
@@ -2075,7 +2553,7 @@ export class GameEngine {
             grid[rowOff + col] = null;
 
             const bonusAngle = clampLaunchAngle(
-              -Math.PI / 2 + (Math.random() - 0.5) * 0.6,
+              -Math.PI / 2 + (this.runRoll() - 0.5) * 0.6,
             );
             this.spawnPhantomBall(
               cx,
@@ -2194,6 +2672,7 @@ export class GameEngine {
     metaBonuses: MetaBonuses,
   ): void {
     ball.lastSplitterId = 0;
+    ball.wallChain = 0;
     this.combo += 1;
     if (this.combo > this.maxCombo) {
       this.maxCombo = this.combo;
@@ -2211,7 +2690,11 @@ export class GameEngine {
       this.combo - this.lastComboLaserMark >= stats.comboLaserThreshold;
     if (orbital || drinkShot || laserReady) {
       if (laserReady) this.lastComboLaserMark = this.combo;
-      const topTarget = this.board.findHighestHpSolid();
+      const launchCol = Math.max(0, Math.min(GRID_COLS - 1, Math.floor((this.launchX - GRID_OFFSET_X) / CELL_SIZE)));
+      const alignedBest = this.board.tiles
+        .filter((t) => isSolidTile(t.kind) && t.hp > 0 && Math.abs(t.col + t.widthCells * 0.5 - (launchCol + 0.5)) <= 2.5)
+        .sort((a, b) => b.hp - a.hp)[0];
+      const topTarget = this.protocol ? this.board.tiles.find(t => isSolidTile(t.kind) && t.hp > 0 && t.col <= launchCol && launchCol < t.col + t.widthCells) : alignedBest ?? this.board.findHighestHpSolid();
       if (topTarget) {
         const orbitalPct = topTarget.kind === 'boss_core' ? 0.035 : 0.12;
         const laserDmg = Math.max(2, Math.round(
@@ -2220,7 +2703,7 @@ export class GameEngine {
           (laserReady ? ball.damage * (1.05 + this.wave * 0.07) : 0),
         ));
         const beam = this.board.fireColumnLaser(
-          topTarget.col,
+          this.protocol ? launchCol : topTarget.col,
           laserDmg,
           190,
           this.handleBoardEvent,
@@ -2240,7 +2723,7 @@ export class GameEngine {
     if (this.circuitSlots[1] === 'combo_overclock') {
       const interval = (this.perks.combo_overclock ?? 1) >= 2 ? 14 : 18;
       if (this.combo > 0 && this.combo % interval === 0) {
-        const topTarget = this.board.findHighestHpSolid();
+        const topTarget = this.protocol ? tile : this.board.findHighestHpSolid();
         if (topTarget) {
           this.tryTriggerCircuitPayload('combo_overclock', topTarget, ball.damage, ball, stats, metaBonuses);
         }
@@ -2259,20 +2742,65 @@ export class GameEngine {
     }
 
     const ricochetCritBonus = ricochetActive && ball.wallBounced ? 0.15 : 0;
+    const desperateCritBonus = this.protocol && this.coreHealth === 1 &&
+      this.protocol.relics.includes('精准主义') && this.protocol.relics.includes('孤注一掷') ? 0.2 : 0;
     const totalCritChance = Math.min(
       0.95,
-      stats.critChance + metaBonuses.bonusCritChance + this.overdriveCritBonusThisTurn + ricochetCritBonus,
+      stats.critChance + metaBonuses.bonusCritChance + this.overdriveCritBonusThisTurn + ricochetCritBonus + desperateCritBonus,
     );
     const glassCrit = stats.glassStrike && !this.glassStrikeUsed && !ball.isPhantom && !tile.shieldHp && tile.hp > 0;
     if (glassCrit) this.glassStrikeUsed = true;
     const isCrit = glassCrit || (this.abyssPower === 'abyss_bargain' && ball.isOverdrive) ||
-      (totalCritChance > 0 && Math.random() < totalCritChance);
+      (totalCritChance > 0 && this.runRoll() < totalCritChance);
     const isBossOrElite = tile.kind === 'boss_core' || Boolean(tile.isElite);
     if (isBossOrElite && this.circuitSlots[0] === 'gravity_well_shot') {
       ball.circuitBoosted = true;
     }
 
     let dmgScale = 1 + ball.pierceBonusMult;
+    let armorBlockedPierce = false;
+    if (this.protocol) {
+      const p = this.protocol;
+      if (p.armor.includes(tile.id)) {
+        if (!ball.wallBounced) {
+          dmgScale *= 0.5;
+          armorBlockedPierce = true;
+        } else {
+          p.armor = p.armor.filter((id) => id !== tile.id);
+          if (tile.buff === 'shell') tile.buff = undefined;
+        }
+      }
+      if (ball.wallPenalty) {
+        dmgScale *= ball.wallPenalty >= 2 ? 0.35 : 0.55;
+        ball.wallPenalty = 0;
+      }
+      if (ball.wallBounced && p.relics.includes('折射法则')) {
+        dmgScale *= 1.35;
+        if ((p.strike & 4) && p.relics.includes('斜角弹匣')) dmgScale *= 1.25;
+      }
+      if (p.relics.includes('破印长矛')) {
+        const seal = p.nodes.find(n => n.tileId === tile.id && !n.broken);
+        if (seal) dmgScale *= seal.friendly ? 0.7 : 1.5;
+      }
+      const magLv = p.config.levels.magnet || 0;
+      if (!ball.wallBounced && (magLv > 0 || p.weak)) {
+        dmgScale *= magLv >= 2 ? 0.55 : magLv === 1 ? 0.75 : 0.7;
+      }
+      if (p.strike & 1) dmgScale *= 1.2;
+      if ((p.strike & 2) && ball.wallBounced) dmgScale *= 1.45;
+      if (tile.kind === 'boss_core') {
+        // In protocol, clearing a true hostile seal opens a damage window for Thunder.
+        if (this.starterCore === 'thunder_core' && p.nodes.some(n => n.broken && !n.friendly && !n.revenge)) dmgScale *= 1.35;
+        if (this.wave === 5 && (!ball.wallBounced || (p.config.levels.extreme && p.bossTurn%2===1 && ball.vy < 0))) {
+          dmgScale *= p.config.levels.extreme ? 0.48 : 0.6;
+        }
+        if (this.wave === 10 && p.config.levels.extreme >= 2 && protocolEnemies(this.board.tiles).length > 0) {
+          dmgScale *= 0.62;
+        }
+        if (this.wave === 15 && p.phase === 0 && p.nodes.some(n=>!n.friendly && !n.broken)) dmgScale *= .75;
+        if (this.wave === 15 && p.phase === 2) dmgScale *= 1.4;
+      }
+    }
     // High-HP Boss/Elite targets offer no immediate kill to pierce. Spend pierce
     // charges directly as armor-piercing impact (or extra shield shatter).
     const phantomShieldPierce = this.starterCore === 'phantom_core' && isBossOrElite &&
@@ -2287,9 +2815,9 @@ export class GameEngine {
       tile.kind !== 'boss_core' && !tile.shieldHp && !ball.isPhantom && ball.pierceLeft > 0;
     const focusPierce = focusPierceBoss || focusPierceElite;
     const pierceImpact = focusPierceBoss
-      ? Math.min(3, ball.pierceLeft) * 0.55
+      ? Math.min(3, ball.pierceLeft) * (this.protocol ? 0.26 : 0.48)
       : focusPierceElite
-        ? 0.45
+        ? 0.38
         : 0;
     if (focusPierceBoss) ball.pierceLeft = 0;
     else if (focusPierceElite) ball.pierceLeft -= 1;
@@ -2306,6 +2834,9 @@ export class GameEngine {
       dmgScale *= 1 + stats.wallRicochetBonus;
     }
 
+    if (this.protocol && !ball.isPhantom) this.lastMainHit = {tile, scale:dmgScale};
+    const pulse = !ball.isPhantom && this.protocol ? this.pendingImpact : 0;
+    if (pulse) this.pendingImpact = 0;
     const effectiveBase = (isBossOrElite
       ? ball.damage * metaBonuses.bossDamageMult
       : ball.damage) * dmgScale;
@@ -2323,7 +2854,7 @@ export class GameEngine {
     const hadFullShieldBefore = (tile.shieldHp ?? 0) > 0;
     const applySoulstoneCorrosion =
       this.mode === 'roguelite' &&
-      this.meta.equippedCharm === 'soulstone_relic' &&
+      !this.protocol && this.meta.equippedCharm === 'soulstone_relic' &&
       hadFullShieldBefore &&
       !this.soulstoneBrokenThisTurn;
     const effectiveCorrosion = applySoulstoneCorrosion
@@ -2334,7 +2865,7 @@ export class GameEngine {
       !this.shocked.has(tile.id) && (!(tile.shieldHp ?? 0) || stats.empBonusMult > 1);
     let destroyed = this.board.damageTile(
       tile,
-      damage + pierceDamage,
+      damage + pierceDamage + this.impactDamage(pulse,dmgScale),
       this.handleBoardEvent,
       isCrit,
       {
@@ -2348,6 +2879,11 @@ export class GameEngine {
         tacticalBreacher: stats.hasTacticalBreacher,
       },
     );
+    if (pulse) {
+      this.resolveImpact(tile, pulse, stats.hasCryoLock);
+      destroyed ||= tile.hp <= 0;
+    }
+    if (isBossOrElite) this.showHeroAction('inferno_reaper','elite_hit',ball);
     if (applySoulstoneCorrosion && (tile.shieldHp ?? 0) === 0) {
       this.soulstoneBrokenThisTurn = true;
     }
@@ -2373,9 +2909,10 @@ export class GameEngine {
       this.tryTriggerCircuitPayload('thunder_crit', tile, ball.damage, ball, stats, metaBonuses);
     }
 
-    // Heavy Roller first-ball / heavy-slug neighbor concussion
-    if (this.mode === 'roguelite' && this.meta.equippedWeapon === 'heavy_roller' && ball.isHeavySlug && !ball.isPhantom) {
-      const side = this.findNearestSolidTile(center.x, center.y, new Set([tile.id]));
+    // Heavy Roller first-ball / heavy-slug local neighbor concussion (strictly bounded radius)
+    const localArcRange = CELL_SIZE * 2.85;
+    if (this.mode === 'roguelite' && (this.protocol?.config.weapon ?? this.meta.equippedWeapon) === 'heavy_roller' && ball.isHeavySlug && !ball.isPhantom) {
+      const side = this.findNearestSolidTile(center.x, center.y, new Set([tile.id]), localArcRange);
       if (side) {
         this.board.damageTile(side, Math.max(1, Math.round(ball.damage * 0.45)), this.handleBoardEvent, false, {
           combo: this.combo,
@@ -2384,9 +2921,9 @@ export class GameEngine {
       }
     }
 
-    // Weapon Signature: Thunderfury 5th shot volt orb arc
+    // Weapon Signature: Thunderfury 5th shot volt orb local arc
     if (ball.isVoltOrb) {
-      const next = this.findNearestSolidTile(center.x, center.y, new Set([tile.id]));
+      const next = this.findNearestSolidTile(center.x, center.y, new Set([tile.id]), localArcRange);
       if (next) {
         const tc = tileCenter(next);
         this.board.damageTile(next, Math.max(1, Math.round(damage * 0.55)), this.handleBoardEvent, false, {
@@ -2414,14 +2951,14 @@ export class GameEngine {
     if (stats.thermalShock && tile.hp > 0 && (tile.burnStacks ?? 0) >= 3 &&
         !this.shattered.has(tile.id) && !tile.shieldHp) {
       this.shattered.add(tile.id);
-      this.board.detonateMicroFusion(tile, Math.max(2, Math.round(tile.maxHp *
+      this.board.detonateMicroFusion(tile, Math.max(2, Math.round(this.protocol ? ball.damage * 2 : tile.maxHp *
         (tile.kind === 'boss_core' ? 0.04 : 0.18))), this.combo, this.handleBoardEvent, true);
       this.spawnFloatingText(center.x, center.y - 30, '冰爆', 190, 1.15, 'thermal_shock');
       destroyed = tile.hp <= 0;
     }
 
     // Frost Nova perk (+ Blizzard Prism synergy)
-    if (tile.hp > 0 && stats.frostNovaChance > 0 && this.frostNovaCastsThisTurn < 12 && Math.random() < stats.frostNovaChance) {
+    if (tile.hp > 0 && stats.frostNovaChance > 0 && this.frostNovaCastsThisTurn < 12 && this.runRoll() < stats.frostNovaChance) {
       this.frostNovaCastsThisTurn += 1;
       this.triggerFrostNova(tile, ball.damage, stats);
       destroyed = tile.hp <= 0;
@@ -2465,23 +3002,18 @@ export class GameEngine {
       }
     }
 
-    // Remodel: Gatling overheat bonus shot every 14 combo
+    // Remodel: Gatling overheat bonus shot every 12 combo strictly along aimed corridor
     if (this.weaponRemodels.includes('remodel_gatling_pulse') && this.combo >= this.gatlingNextMark) {
-      this.gatlingNextMark += 14;
-      const gTarget = this.findNearestSolidTile(this.launchX, LAUNCH_Y);
-      if (gTarget) {
-        const to = tileCenter(gTarget);
-        const ang = Math.atan2(to.y - (LAUNCH_Y - 12), to.x - this.launchX);
-        const spd = BASE_BALL_SPEED * stats.speedMultiplier;
-        this.spawnPhantomBall(
-          this.launchX,
-          LAUNCH_Y - 12,
-          Math.cos(ang) * spd,
-          Math.sin(ang) * spd,
-          Math.max(1, Math.round(ball.damage * 1.35)),
-          32,
-        );
-      }
+      this.gatlingNextMark += 12;
+      const spd = BASE_BALL_SPEED * stats.speedMultiplier;
+      this.spawnPhantomBall(
+        this.launchX,
+        LAUNCH_Y - 12,
+        Math.cos(this.lastLaunchAngle) * spd,
+        Math.sin(this.lastLaunchAngle) * spd,
+        Math.max(1, Math.round(ball.damage * 1.35)),
+        32,
+      );
     }
 
     if (destroyed && tile.isElite && stats.suppressFreeAddBall) {
@@ -2490,17 +3022,30 @@ export class GameEngine {
       this.emit({ type: 'pickup_ball', x: center.x, y: center.y, amount: 1 });
     }
 
-    // Multi-hop Lightning Crit (+ Storm Matrix synergy)
+    // Multi-hop Lightning Crit (+ Storm Matrix synergy) bounded to local neighborhood
     if (isCrit) {
       const hops = Math.max(1, stats.lightningJumps);
       let fromX = center.x;
       let fromY = center.y;
       const hitIds = new Set<number>([tile.id]);
       const arcDamage = Math.max(1, Math.round(damage * 0.55));
+      const activeHero = this.protocol?.config.hero ?? this.meta.selectedHero;
 
       for (let h = 0; h < hops; h++) {
-        const next = this.findNearestSolidTile(fromX, fromY, hitIds);
-        if (!next) break;
+        const next = this.findNearestSolidTile(fromX, fromY, hitIds, localArcRange);
+        if (!next) {
+          // Isolated Boss/Elite rebound arc for Octo Punk or dedicated Lightning builds
+          if (h === 0 && tile.hp > 0 && (activeHero === 'octo_punk' || stats.lightningJumps > 0)) {
+            const reboundDmg = Math.max(1, Math.round(damage * 0.35));
+            destroyed = this.board.damageTile(tile, reboundDmg, this.handleBoardEvent, false, {
+              combo: this.combo,
+              bossDamageBonus: stats.bossDamageBonus,
+              corrosionBonus: stats.corrosionBonusPerStack,
+              applyCryo: stats.hasCryoLock,
+            });
+          }
+          break;
+        }
         hitIds.add(next.id);
         const targetCenter = tileCenter(next);
         this.board.damageTile(next, arcDamage, this.handleBoardEvent, false, {
@@ -2524,12 +3069,12 @@ export class GameEngine {
         fromX = targetCenter.x;
         fromY = targetCenter.y;
       }
-      if (stats.hasStormMatrix && tile.hp > 0) {
+      if (stats.hasStormMatrix && tile.hp > 0 && hitIds.size > 1) {
         destroyed = this.board.damageTile(tile, arcDamage, this.handleBoardEvent, false, {
           combo: this.combo, applyCryo: stats.hasCryoLock,
           corrosionBonus: stats.corrosionBonusPerStack, tacticalBreacher: stats.hasTacticalBreacher,
         });
-        if (hitIds.size > 1) this.emit({ type: 'lightning_arc', x1: fromX, y1: fromY,
+        this.emit({ type: 'lightning_arc', x1: fromX, y1: fromY,
           x2: center.x, y2: center.y });
       }
     }
@@ -2543,7 +3088,7 @@ export class GameEngine {
     }
 
     if (destroyed && stats.executeRelayRatio > 0) {
-      const next = this.findNearestSolidTile(center.x, center.y);
+      const next = this.findNearestSolidTile(center.x, center.y, undefined, localArcRange);
       if (next) {
         const tc = tileCenter(next);
         const relayDmg = Math.max(1, Math.round(ball.damage * stats.executeRelayRatio));
@@ -2560,7 +3105,7 @@ export class GameEngine {
     }
 
     if (destroyed && stats.hasFusionInferno && tile.kind !== 'bomb' &&
-        ((tile.burnStacks ?? 0) > 0 || Math.random() < 0.16)) {
+        ((tile.burnStacks ?? 0) > 0 || this.runRoll() < 0.16)) {
       this.board.detonateMicroFusion(
         tile,
         Math.max(3, Math.round(ball.damage * 1.25)),
@@ -2580,7 +3125,9 @@ export class GameEngine {
       }
     }
 
-    if (destroyed && ball.pierceLeft > 0) {
+    ball.engaged = true;
+    if (destroyed && ball.pierceLeft > 0 && !armorBlockedPierce) {
+      this.showHeroAction('abyss_valkyrie','pierce',ball);
       ball.pierceLeft -= 1;
       if (this.circuitSlots[0] === 'phase_pierce') {
         ball.circuitBoosted = true;
@@ -2644,6 +3191,7 @@ export class GameEngine {
     stats: ReturnType<typeof computePerkStats>,
   ): void {
     ball.lastSplitterId = 0;
+    ball.engaged = true;
     ball.x += hit.nx * hit.penetration;
     ball.y += hit.ny * hit.penetration;
     const reflected = reflectVelocity(ball.vx, ball.vy, hit.nx, hit.ny);
@@ -2749,9 +3297,11 @@ export class GameEngine {
     x: number,
     y: number,
     excludeIds?: Set<number>,
+    maxDistPx = Infinity,
   ): Tile | null {
     let best: Tile | null = null;
-    let bestDistSq = Infinity;
+    const range = this.protocol ? Math.min(maxDistPx, CELL_SIZE * 1.6) : maxDistPx;
+    let bestDistSq = range * range;
 
     for (const tile of this.board.tiles) {
       if (excludeIds?.has(tile.id) || !isSolidTile(tile.kind) || tile.hp <= 0) {
@@ -2801,6 +3351,7 @@ export class GameEngine {
   private chargeOverdrive(
     baseAmount: number,
     stats?: ReturnType<typeof computePerkStats>,
+    origin?: {x:number;y:number;damage:number},
   ): void {
     if (this.suppressingOverdriveCharge || this.overdriveCharge >= 100 || baseAmount <= 0) {
       return;
@@ -2821,10 +3372,10 @@ export class GameEngine {
       this.circuitSlots[1] === 'overdrive_surge'
     ) {
       this.overdriveTriggerQuarter = nextQuarter;
-      const target = this.board.findHighestHpSolid();
+      const target = this.protocol ? (origin && this.findNearestSolidTile(origin.x, origin.y)) : this.board.findHighestHpSolid();
       if (target) {
         const s = stats ?? computePerkStats(this.perks, this.weaponRemodels);
-        this.tryTriggerCircuitPayload('overdrive_surge', target, Math.max(2, Math.round(target.maxHp * 0.04)), null, s, metaBonuses);
+        this.tryTriggerCircuitPayload('overdrive_surge', target, Math.max(2, this.protocol && origin ? origin.damage : Math.round(target.maxHp * 0.04)), null, s, metaBonuses);
       }
     }
   }
@@ -2877,7 +3428,7 @@ export class GameEngine {
     let count = 0;
     const seen = new Set<number>();
     while (count < maxCount) {
-      const target = this.findNearestSolidTile(c.x, c.y, seen);
+      const target = this.findNearestSolidTile(c.x, c.y, seen, CELL_SIZE * 2.85);
       if (!target) break;
       seen.add(target.id);
       target.corroded = true;
@@ -2944,6 +3495,7 @@ export class GameEngine {
     let potency = 1;
     if (ball?.circuitBoosted && this.circuitSlots[0] !== null) potency *= 1.25;
     if (metaBonuses.affinityPerks.includes(payloadId)) potency *= 1.12;
+    if ((this.protocol?.config.hero ?? this.meta.selectedHero) === 'reef_tech') potency *= 1.2;
 
     const center = tileCenter(tile);
     const dmg = (mult: number) => Math.max(1, Math.round(baseDamage * mult * potency));
@@ -2961,7 +3513,7 @@ export class GameEngine {
         let count = 0;
         const exclude = new Set<number>([tile.id]);
         while (count < 2) {
-          const next = this.findNearestSolidTile(center.x, center.y, exclude);
+          const next = this.findNearestSolidTile(center.x, center.y, exclude, CELL_SIZE * 2.85);
           if (!next) break;
           exclude.add(next.id);
           count++;
@@ -2998,13 +3550,17 @@ export class GameEngine {
   }
 
   private awardRunInkCoins(): void {
-    if (this.runCoinsAwarded) {
+    if (this.runCoinsAwarded || this.protocol?.config.practice) {
       return;
     }
     if (this.defeatReason === 'manual_settle' && this.wave <= 1 && this.score <= 0 && this.runKills <= 0) {
       this.lastRunCoinsEarned = 0;
       this.lastRunParagonXp = 0;
       this.runCoinsAwarded = true;
+      if (this.runReceipt) {
+        this.meta.wxSettlement = this.runReceipt + ':final';
+        this.persistMeta();
+      }
       return;
     }
     const metaBonuses = this.getMetaBonuses();
@@ -3024,6 +3580,8 @@ export class GameEngine {
       earned = Math.max(4, Math.round(earned * ratio));
       xpEarned = Math.max(10, Math.round(xpEarned * ratio));
     }
+    earned = Math.max(0,earned - this.reviveCoins);
+    xpEarned = Math.max(0,xpEarned - this.reviveXp);
     this.lastRunCoinsEarned = earned;
     this.lastRunParagonXp = xpEarned;
     this.meta.inkCoins += earned;
@@ -3033,15 +3591,16 @@ export class GameEngine {
     if (this.meta.journey.seasonId !== activeSeasonId) {
       this.meta.journey = createEmptyJourney(activeSeasonId);
     }
-    this.meta.journey.runsPlayed += 1;
+    if (!this.adRevived) this.meta.journey.runsPlayed += 1;
     this.meta.journey.maxWave = Math.max(this.meta.journey.maxWave, this.wave);
     this.meta.journey.maxCombo = Math.max(this.meta.journey.maxCombo, this.maxCombo);
-    this.meta.journey.totalKills += this.runKills;
-    if (this.victoryAchieved) {
+    this.meta.journey.totalKills += Math.max(0,this.runKills - this.reviveKills);
+    if (this.victoryAchieved && !this.assisted && !this.protocol) {
       this.meta.journey.victories += 1;
     }
 
     this.runCoinsAwarded = true;
+    if (this.runReceipt) this.meta.wxSettlement = this.runReceipt + (this.canRevive ? ':base' : ':final');
     this.persistMeta();
   }
 
@@ -3075,10 +3634,11 @@ export class GameEngine {
     this.voidHitCounts.clear();
     this.voidImplosionCasts.clear();
     this.frostNovaCastsThisTurn = 0;
+    this.surgeFirstCastArmed = 0;
   }
 
   private restoreShield(amount: number): void {
-    if (this.abyssPower === 'abyss_bargain') return;
+    if (this.protocol?.config.levels.life === 2 || this.abyssPower === 'abyss_bargain') return;
     const before = this.coreShield;
     this.coreShield = Math.min(this.getEffectiveMaxShield(), this.coreShield + amount);
     if (this.coreShield > before) {
@@ -3096,7 +3656,7 @@ export class GameEngine {
     if (blocked > 0 && this.abyssPower === 'nano_repair') {
       this.overdriveCharge = Math.min(100, this.overdriveCharge + 35);
     } else if (blocked > 0 && this.coreShield === 0) {
-      this.overdriveCharge = Math.min(100, this.overdriveCharge + 50);
+      this.overdriveCharge = this.protocol?.relics.includes('破晓核心') ? 100 : Math.min(100, this.overdriveCharge + 50);
     }
     if (this.coreHealth === 0 && this.rescueReady) {
       this.coreHealth = 1;
@@ -3111,8 +3671,149 @@ export class GameEngine {
     return true;
   }
 
+  // Freeze the set of broken hosts before applying their effects. An explosion
+  // cannot recursively trigger another seal or autonomously clear the next wave.
+  private resolveProtocolNodes(hazards: string[]):number {
+    const p = this.protocol!;
+    const enemies = protocolEnemies(this.board.tiles);
+    const boss = this.board.getBossTile();
+    const targets = boss ? [boss,...enemies] : enemies;
+    const front = enemies.slice(0,2);
+    let damage = 0;
+    let hacked = false;
+    p.extraBalls = p.extraSides = p.extraPierce = p.weak = p.strike = 0;
+    if ((p.config.levels.surge || 0) > 0 && this.volleyCasts >= 1) {
+      this.overdriveCharge = Math.max(0, this.overdriveCharge - (p.config.levels.surge === 2 ? 24 : 12));
+    }
+    this.surgeFirstCastArmed = 0;
+    for (const n of p.nodes) {
+      n.broken = !enemies.some(t => t.id === n.tileId);
+      if (n.broken) {
+        if (p.feedback) p.feedback--;
+        if (!n.revenge && p.relics.includes('余烬回收')) {
+          protocolIncome(p,8);
+          if (p.relics.includes('时间锚点')) this.overdriveCharge = Math.min(100, this.overdriveCharge + 8);
+        }
+      }
+    }
+    const nearZone = (n: typeof p.nodes[number], t: Tile, radius = 2): boolean => {
+      const dc = Math.max(n.col - (t.col + t.widthCells - 1), t.col - n.col);
+      const dr = Math.max(n.row - (t.row + t.heightCells - 1), t.row - n.row);
+      return Math.max(dc, dr) <= radius;
+    };
+    const crossZone = (n: typeof p.nodes[number], t: Tile): boolean =>
+      (n.col >= t.col - 1 && n.col <= t.col + t.widthCells) ||
+      (n.row >= t.row - 1 && n.row <= t.row + t.heightCells);
+    for (const n of p.nodes) {
+      let friendly = n.friendly;
+      if (n.broken !== friendly) {
+        if (!friendly && !hacked && !n.revenge && p.relics.includes('反向工程')) {
+          hacked = true;
+          friendly = true;
+          if (p.relics.includes('破印长矛')) {
+            this.overdriveCharge = Math.min(100, this.overdriveCharge + 15);
+            protocolIncome(p, 6);
+          }
+        } else continue;
+      }
+      const centerX = GRID_OFFSET_X + (n.col + .5) * CELL_SIZE;
+      const centerY = GRID_OFFSET_Y + (n.row + .5) * CELL_SIZE;
+      if (!friendly && p.insulated) {
+        p.insulated = false;
+        this.spawnFloatingText(centerX,centerY,'绝缘',177,1);
+        continue;
+      }
+      const def = TRAPS[n.id]!;
+      this.spawnFloatingText(centerX,centerY,def.name, friendly ? 177 : 345,.85);
+      if (friendly) {
+        switch (n.id) {
+          case 'hole': p.extraBalls += 3; break;
+          case 'volt': for (const t of targets) if (crossZone(n, t)) t.shieldHp = Math.max(0,(t.shieldHp||0)-2); break;
+          case 'prism': p.extraPierce++; break;
+          case 'lava': for (const t of targets) if (nearZone(n, t, 2)) t.burnStacks = Math.min(5,(t.burnStacks||0)+2); break;
+          case 'frost': for (const t of enemies) if (crossZone(n, t)) {t.cryoFrozen = true; t.regenRate = 0;} break;
+          case 'bomb': for (const t of targets) if (t.hp > 0 && nearZone(n, t, 2)) {
+            const blastCap = Math.round(24 + this.wave * 9);
+            const blast = Math.min(Math.ceil(t.hp * .22), blastCap);
+            this.board.damageTile(t,blast,this.handleBoardEvent,false,{combo:this.combo});
+          } break;
+          case 'mirror': p.extraSides += 2; break;
+          case 'magnet': p.strike |= 2; break;
+          case 'drain': this.overdriveCharge = Math.min(100,this.overdriveCharge+35); break;
+          case 'gate': p.strike |= 1; break;
+          case 'ward': this.restoreShield(1); break;
+          case 'time':
+            if (this.bossTurnsLeft !== null) this.bossTurnsLeft++;
+            else for (const t of enemies) if (nearZone(n, t, 2)) t.cryoFrozen = true;
+            break;
+        }
+      } else {
+        switch (n.id) {
+          case 'hole': p.extraBalls -= 2; break;
+          case 'volt': for (const t of front) t.shieldHp = t.maxShieldHp = Math.max(1,t.shieldHp||0); break;
+          case 'prism': p.weak = 1; break;
+          case 'lava': case 'bomb': damage++; hazards.push(def.name+' −1'); break;
+          case 'frost': p.extraBalls--; this.overdriveCharge = Math.max(0,this.overdriveCharge-15); break;
+          case 'mirror': for (const t of front) t.regenRate = .2; break;
+          case 'magnet': p.extraPierce--; break;
+          case 'drain': this.overdriveCharge = Math.max(0,this.overdriveCharge-35); break;
+          case 'gate': for (const t of front) t.fastStep = true; break;
+          case 'ward': {
+            const target = boss ?? enemies.find(t=>t.isElite) ?? enemies[0];
+            if (target) target.shieldHp = target.maxShieldHp = Math.min(4,(target.shieldHp||0)+1);
+            break;
+          }
+          case 'time':
+            if (this.bossTurnsLeft !== null) this.bossTurnsLeft = Math.max(0,this.bossTurnsLeft-1);
+            else if (front[0]) front[0].fastStep = true;
+            break;
+        }
+      }
+    }
+    if (boss && this.wave === 10 && enemies.length) {
+      boss.hp = Math.min(boss.maxHp, boss.hp + Math.ceil(boss.maxHp*.02*Math.min(3,enemies.length)));
+    }
+    if (p.feedback) hazards.push('超载反噬 −'+p.feedback);
+    damage += p.feedback;
+    p.feedback = 0;
+    return damage;
+  }
+
+  // Resolve against this volley, before row advance can remove a breached host.
+  private settleOath(casts: number): number {
+    const p=this.protocol;
+    const oath=OATHS[this.wave];
+    if (!p || p.route!=='oath' || !oath) return 0;
+    p.route='';
+    const cleared=protocolEnemies(this.board.tiles).length===0;
+    const removed=(friendly:boolean) => p.nodes.some(n=>n.friendly===friendly && n.broken);
+    const success=this.wave===2 ? cleared || this.turnKills>=2
+      : this.wave===8 ? cleared || (removed(true) && removed(false))
+      : this.wave===12 ? casts===0 && (cleared || this.turnKills>=3)
+      : p.nodes.every(n=>n.friendly || n.broken);
+    p.oathResult={wave:this.wave, success, text:oath.name+(success?'达成 · '+oath.reward:'失约 · 受到 1 点伤害')};
+    if (!success) return 1;
+    (p.oathsWon ??= []).push(this.wave);
+    if (this.wave===2) this.totalBalls+=3;
+    if (this.wave===8) p.bonuses.bonusPierce++;
+    if (this.wave===12) p.bonuses.overdriveChargeMult*=1.35;
+    return 0;
+  }
+
   private finishTurn(): void {
+    // A late tap without another physical contact must not consume a full meter.
+    if (this.protocol && this.pendingImpact > 0) {
+      this.overdriveCharge = 100;
+      const cost = this.volleyCasts > 1 ? this.protocol.config.levels.surge ?? 0
+        : this.protocol.relics.includes('烈火引信') ? (this.protocol.relics.includes('超导回路') ? 1 : 2) : 0;
+      this.protocol.feedback = Math.max(0,this.protocol.feedback - cost);
+      // The button was used even if refunded, so the silent oath still records it.
+    }
+    this.lastMainHit = null;
+    const casts=this.volleyCasts;
     this.quickFinishSteps = 0;
+    this.pendingImpact = 0;
+    this.volleyBoost = 0;
     this.volleyCasts = 0;
     this.overdriveCritBonusThisTurn = 0;
     this.overdrivePhantomSplitThisTurn = false;
@@ -3156,10 +3857,15 @@ export class GameEngine {
     const wasBossTurn = this.bossTurnsLeft !== null;
 
     // 1. Advance rows (includes Plasma Burn end-of-turn ticks, Regen, Boss Aura, Blitz 2-step)
+    const hazards:string[]=[];
+    const protocolDamage = this.protocol ? this.resolveProtocolNodes(hazards) : 0;
+    const oathDamage = this.protocol ? this.settleOath(casts) : 0;
     const outcome = this.board.advanceRoguelikeTurn(
       this.handleBoardEvent,
       this.wave >= 10 && this.board.hasBoss(),
       stats.hasFusionInferno,
+      this.protocol?.config.levels.line ?? 0,
+      !!this.protocol,
     );
 
     const bossStillAlive = this.board.hasBoss();
@@ -3172,7 +3878,9 @@ export class GameEngine {
     if (outcome.furyDamage) sources.push('狂怒 −' + outcome.furyDamage);
     if (outcome.bossBreached) sources.push('首领撞击 −4');
     if (outcome.chargedDamage) sources.push('闪电蓄力 −' + outcome.chargedDamage);
-    let incoming = outcome.shieldDamage + outcome.chargedDamage;
+    if (protocolDamage) sources.push(...hazards);
+    if (oathDamage) sources.push('失约 −1');
+    let incoming = outcome.shieldDamage + outcome.chargedDamage + protocolDamage + oathDamage;
     // A real hit already paid the penalty. Devices left behind never count as enemies.
     if (this.trial && !wasBossTurn && incoming === 0 && this.trialProgress < this.trial.target &&
         this.board.tiles.some(t => t.kind !== 'bomb' && isSolidTile(t.kind) && t.hp > 0)) {
@@ -3191,11 +3899,37 @@ export class GameEngine {
         reason = 'boss_enrage';
       }
     }
+    const capLoop = Boolean(this.protocol?.relics.includes('应急电容') && this.protocol?.relics.includes('破晓核心'));
+    const capCost = capLoop ? 25 : 40;
+    if (incoming > 0 && this.overdriveCharge >= capCost && this.protocol?.relics.includes('应急电容') &&
+        this.protocol.nodes.some(n => n.broken && !n.friendly)) {
+      this.overdriveCharge -= capCost;
+      incoming--;
+      if (capLoop && this.protocol) this.protocol.extraBalls += 2;
+      sources.push(capLoop ? '电容闭环 +1' : '应急电容 +1');
+      this.spawnFloatingText(BOARD_WIDTH / 2, LAUNCH_Y - 40, capLoop ? '电容闭环 抵伤+2球' : '应急电容 抵伤 1', 185, 1);
+    }
+    if (this.protocol) {
+      const p=this.protocol;
+      const history=p.history ??= [];
+      const blocked=Math.min(this.coreShield,incoming);
+      const health=Math.max(0,this.coreHealth-(incoming-blocked));
+      const rescued=health===0 && this.rescueReady;
+      history.unshift({
+        turn:p.turns,wave:this.wave,kills:this.turnKills,casts,
+        seals:p.nodes.filter(n=>n.broken).length,totalSeals:p.nodes.length,
+        sources,shield:this.coreShield-blocked,health:rescued?1:health,rescued,
+        oath:p.oathResult?.wave===this.wave ? p.oathResult.text : undefined,
+      });
+      if(history.length>4) history.length=4;
+    }
     if (this.takeCoreDamage(incoming, sources.join(' · '), reason)) return;
     if (wasBossTurn && !bossStillAlive) {
       this.bossTurnsLeft = null;
       this.stolenShieldThisCycle = false;
-      if (this.getMetaBonuses().bossKillHealShield || this.wave <= 10) this.restoreShield(1);
+      if ((this.getMetaBonuses().bossKillHealShield || this.wave <= 10) && (this.protocol?.config.levels.life || 0) === 0) {
+        this.restoreShield(1);
+      }
       this.rerollsLeft++;
       if (this.runDrinks.has('drink_lucky_fizz')) this.bonusPerk(false);
     }
@@ -3207,11 +3941,19 @@ export class GameEngine {
 
     // While Boss is still alive on its Boss wave, stay on that Boss encounter turn
     if (wasBossTurn && bossStillAlive) {
+      if (this.protocol) {
+        this.protocol.bossTurn++;
+        setupProtocolNodes(this.protocol,this.wave,this.board.tiles);
+      }
       this.saveBestScore();
       this.phase = 'AIMING';
       return;
     }
 
+    if (this.protocol) {
+      this.clearProtocolWave(wasBossTurn);
+      return;
+    }
     const clearedWave = this.wave;
     this.wave += 1;
     this.board.spawnWave(this.wave, 'roguelite', this.totalBalls, {
@@ -3253,7 +3995,8 @@ export class GameEngine {
         this.crisisTier,
         true,
       ));
-      const nextTier = Math.min(5, this.crisisTier + 1);
+      if (this.crisisTier === 5 && !this.assisted) this.unlockProtocol();
+      const nextTier = this.assisted ? this.crisisTier : Math.min(5, this.crisisTier + 1);
       if (nextTier > this.unlockedTier) {
         this.unlockedTier = nextTier;
         writeStorage(this.getStorageKeys().unlockedTier, String(this.unlockedTier));
@@ -3309,8 +4052,20 @@ export class GameEngine {
     const stats = this.activePerkStats ?? computePerkStats(this.perks, this.weaponRemodels);
 
     if (ev.type === 'brick_hit') {
+      if (this.protocol && this.wave === 15) {
+        const boss = this.board.getBossTile();
+        if (boss) {
+          const stage = boss.hp <= boss.maxHp*.35 ? 2 : boss.hp <= boss.maxHp*.7 ? 1 : 0;
+          if (stage > this.protocol.phase) {
+            this.protocol.phase = stage;
+            const center = tileCenter(boss);
+            this.emit({type:'boss_phase', ...center, name:stage===2 ? '零界崩塌' : '双印重构'});
+            this.spawnFloatingText(center.x, center.y, stage===2 ? '弱点暴露' : '双印重构',335,1.15);
+          }
+        }
+      }
       this.addScore(ev.damage);
-      this.chargeOverdrive(1.45, stats);
+      this.chargeOverdrive(1.45, stats, ev);
       const maxHitTexts = this.fastForward ? 4 : 8;
       if (
         (ev.crit && this.hitTextsThisFrame < maxHitTexts + 4) ||
@@ -3328,6 +4083,14 @@ export class GameEngine {
       }
     } else if (ev.type === 'brick_destroy') {
       this.runKills += 1;
+      if (this.protocol) {
+        const p = this.protocol;
+        for (const n of p.nodes) {
+          if (!n.broken && !this.board.tiles.some(t=>t.id===n.tileId && t.hp>0)) n.broken = true;
+        }
+        if (ev.elite && !ev.contractElite && ev.kind !== 'boss_core') protocolIncome(p,8);
+        if (p.config.levels.revenge && this.runKills % (p.config.levels.revenge === 1 ? 5 : 3) === 0) p.backlash++;
+      }
       if (ev.kind !== 'bomb') {
         this.turnKills++;
         if (ev.elite) this.eliteKills++;
@@ -3412,6 +4175,7 @@ export class GameEngine {
     if (points <= 0) return;
     const scaled = Math.max(1, Math.round(points * this.scoreMultiplier));
     this.score += scaled;
+    if (this.assisted || this.protocol) return;
     if (this.mode === 'roguelite' && this.score > this.bestRogueliteScore) {
       this.bestRogueliteScore = this.score;
     } else if (this.mode === 'zen' && this.score > this.bestZenScore) {
@@ -3423,6 +4187,7 @@ export class GameEngine {
   }
 
   private saveBestScore(): void {
+    if (this.assisted || this.protocol) return;
     if (this.mode === 'roguelite' && this.score > this.bestRogueliteScore) {
       this.bestRogueliteScore = this.score;
     } else if (this.mode === 'zen' && this.score > this.bestZenScore) {
@@ -3433,6 +4198,88 @@ export class GameEngine {
     writeStorage(keys.bestScore, String(this.bestScore));
     writeStorage(keys.bestRoguelite, String(this.bestRogueliteScore));
     writeStorage(keys.bestZen, String(this.bestZenScore));
+  }
+
+  // Only persist a stable decision boundary. Never overwrite the profile, unlocks,
+  // record scores, callbacks or rewards with an older copy of the player's save.
+  private static readonly savedFields = [
+    'mode', 'phase', 'wave', 'score', 'crisisTier', 'scoreMultiplier', 'baseMaxShield',
+    'coreShield', 'coreHealth', 'rescueReady', 'abyssPower', 'barrierUsed', 'enrageDamage',
+    'trial', 'lastCurse', 'curseTurns', 'stolenShieldThisCycle', 'shieldChargeKills',
+    'lastShieldHealWave', 'weaponRemodels', 'remodelChoices', 'circuitSlots', 'chamberTheme',
+    'bossTurnsLeft', 'starterCore', 'eventChoices', 'defeatReason', 'victoryAchieved',
+    'endlessAbyss', 'runDurationSec', 'rerollsLeft', 'totalBalls', 'pendingBallsGained',
+    'combo', 'maxCombo', 'lastComboLaserMark', 'overdriveCharge', 'overdriveArmed',
+    'pendingImpact', 'volleyCasts', 'overdriveCritBonusThisTurn', 'overdrivePhantomSplitThisTurn',
+    'fastForward', 'launchX', 'perks', 'perkChoices', 'lastRunCoinsEarned',
+    'lastRunParagonXp', 'runCoinsAwarded', 'runKills', 'runCoinDrinkMult', 'runXpDrinkMult',
+    'cubeEchoUsedThisTurn', 'damageRemainder', 'protocol', 'assisted', 'adRerolled',
+    'adRevived', 'coinsDoubled', 'reviveCoins', 'reviveXp', 'reviveKills',
+  ] as const;
+
+  saveCheckpoint(): string | null {
+    if (this.phase === 'MENU' || this.phase === 'FIRING' || this.phase === 'GAME_OVER') return null;
+    const state: Record<string, unknown> = {};
+    for (const key of GameEngine.savedFields) state[key] = this[key];
+    return JSON.stringify({
+      version: 1, state, board: this.board.checkpoint(), receipt: this.runReceipt,
+      // An armed overdrive can already have destroyed targets before launch.
+      turnKills:this.turnKills, eliteKills:this.eliteKills,
+      drinks: [...this.runDrinks], synergies: [...this.knownSynergies],
+    });
+  }
+
+  restoreCheckpoint(payload: string): boolean {
+    return this.restoreRun(payload, false);
+  }
+
+  private restoreRun(payload: string, reviving: boolean): boolean {
+    try {
+      const data = JSON.parse(payload);
+      const s = data?.state;
+      const receipt = typeof data?.receipt === 'string' ? data.receipt : '';
+      // A process exit between paying out and removing the old checkpoint must
+      // not make that checkpoint payable again. Only a live revive may rewind.
+      if (receipt && (this.meta.wxSettlement === receipt + ':final' ||
+          (this.meta.wxSettlement === receipt + ':base' && !s?.adRevived && !reviving))) return false;
+      if (data?.version !== 1 || !s || !['roguelite', 'zen'].includes(s.mode) ||
+          !['STARTER_SELECT', 'AIMING', 'PERK_SELECT', 'REMODEL_SELECT', 'EVENT_SELECT',
+            'VICTORY_PROMPT', 'PROTOCOL_SELECT'].includes(s.phase) ||
+          !Number.isInteger(s.wave) || s.wave < 1 || !Number.isFinite(s.score) ||
+          !Number.isInteger(s.totalBalls) || s.totalBalls < 1 || !s.perks ||
+          !Array.isArray(s.circuitSlots) || s.circuitSlots.length !== 3 ||
+          !Array.isArray(data.drinks) || !Array.isArray(data.synergies) ||
+          (s.protocol && ((!this.protocolUnlocked && !(WX_TRIAL && s.protocol.config?.practice)) || s.wave > 15 || !s.protocol.config ||
+            protocolError(s.protocol.config) || s.protocol.heat !== protocolHeat(s.protocol.config) ||
+            !Array.isArray(s.protocol.nodes) || !Array.isArray(s.protocol.choices))) ||
+          (s.phase === 'PROTOCOL_SELECT' && !s.protocol?.choices.length) ||
+          GameEngine.savedFields.some(k => !Object.prototype.hasOwnProperty.call(s, k)) ||
+          !this.board.restoreCheckpoint(data.board)) return false;
+
+      const target = this as unknown as Record<string, unknown>;
+      this.runReceipt = receipt;
+      for (const key of GameEngine.savedFields) target[key] = s[key];
+      this.runDrinks = new Set(data.drinks);
+      this.knownSynergies = new Set(data.synergies);
+      this.ballPool.resetAll(b => { b.active = false; });
+      this.laserPool.resetAll(b => { b.active = false; });
+      this.textPool.resetAll(b => { b.active = false; });
+      this.launchQueue = [];
+      this.launchQueueIndex = this.spawnAccumulator = this.firingElapsed = this.quickFinishSteps = 0;
+      this.nextLaunchX = null;
+      this.frameBonuses = this.activePerkStats = null;
+      this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
+      this.resetReactions();
+      if (Number.isSafeInteger(data.turnKills) && data.turnKills>=0 && data.turnKills<=this.runKills) {
+        this.turnKills=data.turnKills;
+        if (Number.isSafeInteger(data.eliteKills) && data.eliteKills>=0 && data.eliteKills<=this.turnKills) {
+          this.eliteKills=data.eliteKills;
+        }
+      }
+      return true;
+    } catch {
+      return false;
+    }
   }
 
   private emit(ev: GameEvent): void {
