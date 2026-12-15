@@ -1,3 +1,4 @@
+import { isPrivateWxStorage, wxNativeStorageKey } from './wxStorage';
 export interface WxTouch {
   identifier: number;
   clientX: number;
@@ -229,57 +230,50 @@ export function getSafeLayoutInsets(win: WxWindowInfo): {
   return { safeTop, safeBottom, menuBottom };
 }
 
-/** Bridges globalThis.localStorage to wx.*StorageSync when running in WeChat Minigame. */
-export function installWxStorageShim(): void {
+/** Install before bootstrapping the engine. Private builds also shadow an
+ * available browser localStorage, so a browser preview cannot see live keys. */
+export function installWxStorageShim(): boolean {
   const wx = getWx();
-  if (!wx || typeof globalThis.localStorage !== 'undefined') return;
-  if (typeof wx.getStorageSync !== 'function' || typeof wx.setStorageSync !== 'function') return;
+  let existing: Storage | undefined;
+  try { existing = globalThis.localStorage; } catch { /* file and guest contexts */ }
+  const native = wx && typeof wx.getStorageSync === 'function' && typeof wx.setStorageSync === 'function';
+  if (!isPrivateWxStorage() && (!native || existing)) return true;
 
   const memory = new Map<string, string>();
   const storage = {
     getItem(key: string): string | null {
+      const scoped = wxNativeStorageKey(key);
       try {
-        const val = wx.getStorageSync!(key);
-        if (val === '' || val === undefined || val === null) {
-          return memory.get(key) ?? null;
-        }
-        return String(val);
-      } catch {
-        return memory.get(key) ?? null;
-      }
+        const val = native ? wx!.getStorageSync!(scoped) : existing?.getItem(scoped);
+        if (val !== '' && val != null) return String(val);
+      } catch { /* Use only this session's fallback. */ }
+      return memory.get(key) ?? null;
     },
     setItem(key: string, value: string): void {
+      const scoped = wxNativeStorageKey(key);
       memory.set(key, value);
       try {
-        wx.setStorageSync!(key, value);
-      } catch {
-        // Keep in-memory fallback
-      }
+        if (native) wx!.setStorageSync!(scoped, value);
+        else existing?.setItem(scoped, value);
+      } catch { /* The game is still playable when persistence is unavailable. */ }
     },
     removeItem(key: string): void {
+      const scoped = wxNativeStorageKey(key);
       memory.delete(key);
       try {
-        if (typeof wx.removeStorageSync === 'function') {
-          wx.removeStorageSync(key);
-        }
-      } catch {
-        // Ignore removal errors
-      }
+        if (native) wx!.removeStorageSync?.(scoped);
+        else existing?.removeItem(scoped);
+      } catch { /* Never touch an unscoped key. */ }
     },
-    clear(): void {
-      memory.clear();
-    },
-    key(index: number): string | null {
-      return Array.from(memory.keys())[index] ?? null;
-    },
-    get length(): number {
-      return memory.size;
-    },
-  };
+    clear(): void { memory.clear(); },
+    key(index: number): string | null { return Array.from(memory.keys())[index] ?? null; },
+    get length(): number { return memory.size; },
+  } as Storage;
 
   try {
-    (globalThis as { localStorage?: Storage }).localStorage = storage as Storage;
+    Object.defineProperty(globalThis, 'localStorage', { value: storage, configurable: true, writable: true });
   } catch {
-    // Ignore read-only global
+    try { globalThis.localStorage = storage; } catch { /* read-only host global */ }
   }
+  try { return globalThis.localStorage === storage; } catch { return false; }
 }

@@ -1,15 +1,28 @@
+import { COMBAT_RULESET } from '../game/ruleset';
+import { getActiveStorageSeasonId, getSeasonState } from '../game/season';
+import { isRunOrigin, WX_BUILD_POLICY, type WxRecordScope, type WxRunOrigin } from './wxRunPolicy';
 import type { GameMode, GameSnapshot, StarterCoreId } from '../game/types';
 import { readWxText, writeWxText } from './wxCheckpoint';
 import { HERO_DEFS } from '../game/meta';
 import { CONTRACTS, protocolError, protocolHeat } from '../game/protocol';
 import { getWx, type WxOpenDataContext } from './wxShim';
 
-const LOCAL_RANK_KEY = 'neon_burst_wx_local_rank_v1';
+export const LEGACY_LOCAL_RANK_KEY = 'neon_burst_wx_local_rank_v1';
+const CRISIS_V_PROOF_KEY = 'neon_burst_wx_crisis_v_clear_v2';
 const MAX_LOCAL_ENTRIES = 10;
 const MAX_HEAT = CONTRACTS.reduce((total, c) => total + Math.max(...c.heat), 0);
 
 export type RankedMode = GameMode | 'protocol';
 type LocalMode = RankedMode | 'assisted';
+export type LocalRankSource = 'current' | 'legacy';
+export interface WxRankPolicy { scope: WxRecordScope; friendSync: boolean }
+
+export function localRankKey(seasonId: string, scope: WxRecordScope): string {
+  return 'neon_burst_wx_local_rank_v2:' + COMBAT_RULESET + ':' + scope + ':' + seasonId;
+}
+export function friendRankKey(seasonId: string, mode: RankedMode): string {
+  return 'nb_best_v2_' + COMBAT_RULESET + '_' + seasonId + '_' + mode;
+}
 
 export interface LocalRankEntry {
   runId?: string;
@@ -51,12 +64,12 @@ function compareHeat(a: LocalRankEntry, b: LocalRankEntry): number {
     || (a.turns ?? Infinity) - (b.turns ?? Infinity) || b.score - a.score;
 }
 
-function loadLocalRanks(): StoredLocalRanks {
+function loadLocalRanks(key: string): StoredLocalRanks {
   const empty: StoredLocalRanks = {
     roguelite: [], zen: [], protocol: [], assisted: [], crisisVCleared: false, bestHeat: {},
   };
   try {
-    const raw = readWxText(LOCAL_RANK_KEY);
+    const raw = readWxText(key);
     if (!raw) return empty;
     const parsed = JSON.parse(raw) as Partial<StoredLocalRanks>;
     const list = (mode: LocalMode): LocalRankEntry[] => {
@@ -82,7 +95,6 @@ function loadLocalRanks(): StoredLocalRanks {
       const best = parsed.bestHeat?.[core] ?? ranks.protocol.find(r => r.core === core)?.heat;
       if (validHeat(best)) ranks.bestHeat[core] = best;
     }
-    if (confirmed && !parsed.crisisVCleared) saveLocalRanks(ranks);
     return ranks;
   } catch {
     return empty;
@@ -93,167 +105,125 @@ function validHeat(value: unknown): value is number {
   return typeof value === 'number' && Number.isSafeInteger(value) && value >= 0 && value <= MAX_HEAT;
 }
 
-function saveLocalRanks(data: StoredLocalRanks): void {
-  writeWxText(LOCAL_RANK_KEY, JSON.stringify(data));
-}
-
 export class WxLeaderboardManager {
-  private ranks: StoredLocalRanks = loadLocalRanks();
+  private readonly legacy = loadLocalRanks(LEGACY_LOCAL_RANK_KEY);
+  private readonly viewedRecords = new Map<string, StoredLocalRanks>();
   private openCtx: WxOpenDataContext | null = null;
   private friendRequest = 0;
+  private friendConsent = false;
+
+  constructor(private readonly policy: WxRankPolicy = WX_BUILD_POLICY) {}
 
   isProtocolUnlocked(): boolean {
-    return this.ranks.crisisVCleared;
+    return this.legacy.crisisVCleared || readWxText(CRISIS_V_PROOF_KEY) === '1';
   }
 
-  markVictory(snapshot: GameSnapshot): void {
-    if (this.ranks.crisisVCleared || snapshot.protocol || snapshot.assisted || !snapshot.victoryAchieved ||
-        snapshot.crisisTier !== 5 || snapshot.wave < 15 || snapshot.mode !== 'roguelite') return;
-    this.ranks.crisisVCleared = true;
-    saveLocalRanks(this.ranks);
+  markVictory(s: GameSnapshot): void {
+    if (this.isProtocolUnlocked() || s.protocol || s.assisted || !s.victoryAchieved ||
+        s.crisisTier !== 5 || s.wave < 15 || s.mode !== 'roguelite' ||
+        s.coreHealth <= 0 || s.defeatReason === 'manual_settle') return;
+    writeWxText(CRISIS_V_PROOF_KEY, '1');
+  }
+
+  private records(seasonId = getActiveStorageSeasonId()): StoredLocalRanks {
+    const key = localRankKey(seasonId, this.policy.scope);
+    const viewed = this.viewedRecords.get(key);
+    if (viewed) return viewed;
+    const rows = loadLocalRanks(key);
+    this.rememberRecords(key, rows);
+    return rows;
+  }
+
+  private rememberRecords(key: string, rows: StoredLocalRanks): void {
+    // The HUD renders often; don't synchronously read WeChat storage per frame.
+    if (this.viewedRecords.size >= 24 && !this.viewedRecords.has(key)) {
+      const oldest = this.viewedRecords.keys().next().value;
+      if (oldest !== undefined) this.viewedRecords.delete(oldest);
+    }
+    this.viewedRecords.set(key, rows);
   }
 
   getBestHeat(core?: StarterCoreId): number | null {
-    return (core ? this.ranks.bestHeat[core] : this.ranks.protocol[0]?.heat) ?? null;
+    const ranks = this.records();
+    return (core ? ranks.bestHeat[core] : ranks.protocol[0]?.heat) ?? null;
   }
 
-  getLocalEntries(mode: LocalMode): LocalRankEntry[] {
-    return this.ranks[mode];
+  getLocalEntries(mode: LocalMode, source: LocalRankSource = 'current', seasonId?: string): LocalRankEntry[] {
+    return (source === 'legacy' ? this.legacy : this.records(seasonId))[mode];
   }
 
-  backfillPlayerProfile(nickName: string, avatarUrl?: string): void {
-    const cleanNick = nickName.trim();
-    if (!cleanNick) return;
-    let changed = false;
-    for (const mode of ['roguelite', 'zen', 'protocol', 'assisted'] as const) {
-      for (const e of this.ranks[mode]) {
-        if (!e.playerName) {
-          e.playerName = cleanNick;
-          if (avatarUrl) e.avatarUrl = avatarUrl;
-          changed = true;
-        }
-      }
-    }
-    if (changed) saveLocalRanks(this.ranks);
-  }
-
-  /** Records a finished run into local top-10 history and uploads best score to WeChat Friend Cloud Storage. */
-  recordRun(
-    snapshot: GameSnapshot,
-    player?: { nickName?: string; avatarUrl?: string },
-    runId?: string,
-  ): void {
-    const { assisted, protocol } = snapshot;
-    if (protocol?.config.practice) return;
-    this.markVictory(snapshot);
-    const bucket: LocalMode = assisted ? 'assisted' : protocol ? 'protocol' : snapshot.mode;
+  /** A result never sends data. Only an explicit friend-board view can sync. */
+  recordRun(s: GameSnapshot, origin: WxRunOrigin | null, runId: string): boolean {
+    if (!runId || s.phase !== 'GAME_OVER' || s.defeatReason === 'manual_settle' ||
+        !isRunOrigin(origin) || origin.scope !== this.policy.scope ||
+        origin.startedAt > Date.now() || s.protocol?.config.practice) return false;
+    const { assisted, protocol } = s;
+    const bucket: LocalMode = assisted ? 'assisted' : protocol ? 'protocol' : s.mode;
     if (protocol) {
-      if (!validHeat(protocol.heat) || protocolError(protocol.config) || protocol.heat !== protocolHeat(protocol.config)) return;
-      if (!assisted && (!snapshot.victoryAchieved || snapshot.wave !== 15 || snapshot.coreHealth <= 0 ||
-          !Number.isInteger(protocol.turns) || protocol.turns < 1)) return;
+      if (!validHeat(protocol.heat) || protocolError(protocol.config) || protocol.heat !== protocolHeat(protocol.config)) return false;
+      if (!assisted && (!s.victoryAchieved || s.wave !== 15 || s.coreHealth <= 0 ||
+          !Number.isSafeInteger(protocol.turns) || protocol.turns < 1)) return false;
     }
-    if (runId && this.ranks[bucket].some(r => r.runId === runId)) return;
-    const score = Math.max(0, Math.floor(snapshot.score));
-    if (!Number.isFinite(score) || score <= 0) return;
-
-    const mode = snapshot.mode;
-    const heroName = HERO_DEFS[snapshot.heroId]?.name ?? '小鱿阿墨';
-    const playerName = player?.nickName?.trim() || undefined;
-    const avatarUrl = player?.avatarUrl?.trim() || undefined;
+    const key = localRankKey(origin.seasonId, this.policy.scope);
+    const ranks = loadLocalRanks(key);
+    if (ranks[bucket].some(r => r.runId === runId)) return false;
+    const score = Math.max(0, Math.floor(s.score));
+    if (!Number.isFinite(score) || score <= 0) return false;
+    this.markVictory(s);
     const entry: LocalRankEntry = {
-      runId,
-      assisted,
-      core: snapshot.starterCore ?? undefined,
-      heat: protocol?.heat,
-      turns: protocol?.turns,
-      health: snapshot.coreHealth,
-      mode,
-      score,
-      wave: Math.max(1, Math.floor(snapshot.wave)),
-      maxCombo: Math.max(0, Math.floor(snapshot.maxCombo)),
-      crisisTier: snapshot.crisisTier,
-      victory: snapshot.victoryAchieved,
-      heroName,
-      playerName,
-      avatarUrl,
+      runId, assisted, core: s.starterCore ?? undefined, heat: protocol?.heat,
+      turns: protocol?.turns, health: s.coreHealth, mode: s.mode, score,
+      wave: Math.max(1, Math.floor(s.wave)), maxCombo: Math.max(0, Math.floor(s.maxCombo)),
+      crisisTier: s.crisisTier, victory: s.victoryAchieved,
+      heroName: HERO_DEFS[s.heroId]?.name ?? '小鱿阿墨',
       date: formatDate(Date.now()),
     };
-
-    const entries = [...this.ranks[bucket], entry];
+    const rows = [...ranks[bucket], entry];
     if (bucket === 'protocol' && protocol) {
-      entries.sort(compareHeat);
-      if (entry.core) {
-        this.ranks.bestHeat[entry.core] = Math.max(this.ranks.bestHeat[entry.core] ?? 0, protocol.heat);
-      }
+      rows.sort(compareHeat);
+      if (entry.core) ranks.bestHeat[entry.core] = Math.max(ranks.bestHeat[entry.core] ?? 0, protocol.heat);
     } else {
-      entries.sort((a, b) => b.score - a.score || b.wave - a.wave);
+      rows.sort((a, b) => b.score - a.score || b.wave - a.wave);
     }
-    this.ranks[bucket] = entries.slice(0, MAX_LOCAL_ENTRIES);
-    saveLocalRanks(this.ranks);
-    // Upload the winning row verbatim. Snapshot bests can belong to an
-    // unrelated past run and must never leak an assisted or practice score.
-    if (bucket !== 'assisted') this.syncLocalBestToCloud(bucket);
+    ranks[bucket] = rows.slice(0, MAX_LOCAL_ENTRIES);
+    if (!writeWxText(key, JSON.stringify(ranks))) return false;
+    this.rememberRecords(key, ranks);
+    return true;
   }
 
-  private uploadFriendCloudScore(
-    mode: RankedMode,
-    entry: LocalRankEntry,
-    onDone?: () => void,
-  ): void {
-    let finished = false;
-    const finish = (): void => {
-      if (!finished) {
-        finished = true;
-        onDone?.();
-      }
-    };
+  hasFriendRankSupport(): boolean {
+    if (this.policy.scope !== 'ranked' || !this.policy.friendSync) return false;
     const wx = getWx();
-    if (!wx || typeof wx.setUserCloudStorage !== 'function') {
-      finish();
-      return;
-    }
-    const key = 'nb_best_' + mode;
-    const payload = JSON.stringify({
-      wxgame: {
-        score: mode === 'protocol' ? entry.heat : entry.score,
-        update_time: Math.floor(Date.now() / 1000),
-      },
-      wave: entry.wave,
-      ...(mode === 'protocol' && {
-        cleared: true, health: entry.health, turns: entry.turns, points: entry.score,
-      }),
-    });
-    try {
-      wx.setUserCloudStorage({
-        KVDataList: [{ key, value: payload }],
-        success: finish,
-        fail: finish,
-      });
-    } catch {
-      finish();
-    }
+    return Boolean(wx && typeof wx.getOpenDataContext === 'function' && typeof wx.getSetting === 'function');
   }
 
-  private syncLocalBestToCloud(mode: RankedMode, onDone?: () => void): void {
-    const top = this.ranks[mode][0];
-    if (top && top.score > 0) {
-      this.uploadFriendCloudScore(mode, top, onDone);
-      return;
-    }
-    onDone?.();
+  isFriendSyncEnabled(): boolean {
+    // Session consent avoids reviving a withdrawn opt-in after a failed disk
+    // write or a cold start. Nothing is sent simply because the game opened.
+    return this.friendConsent && this.hasFriendRankSupport();
   }
 
-  private postToOpenData(
-    msg: Record<string, unknown>,
-    width: number,
-    height: number,
-  ): HTMLCanvasElement | null {
+  setFriendSyncEnabled(enabled: boolean): boolean {
+    if (!enabled) {
+      // Invalidate asynchronous authorization and uploads before persistence.
+      // This cannot unsend a score already given to the platform.
+      this.friendConsent = false;
+      this.friendRequest++;
+      try { this.openCtx?.postMessage({ type: 'rank_stop' }); } catch { /* local cleanup */ }
+      this.openCtx = null;
+      return true;
+    }
+    if (!this.hasFriendRankSupport()) return false;
+    this.friendConsent = true;
+    return true;
+  }
+
+  private postToOpenData(msg: Record<string, unknown>, width: number, height: number): HTMLCanvasElement | null {
+    if (!this.isFriendSyncEnabled()) return null;
     const wx = getWx();
-    if (!wx || typeof wx.getOpenDataContext !== 'function') return null;
+    if (!wx?.getOpenDataContext) return null;
     try {
-      if (!this.openCtx) {
-        this.openCtx = wx.getOpenDataContext();
-      }
+      this.openCtx ??= wx.getOpenDataContext();
       const shared = this.openCtx.canvas;
       if (shared.width !== width) shared.width = width;
       if (shared.height !== height) shared.height = height;
@@ -264,123 +234,61 @@ export class WxLeaderboardManager {
     }
   }
 
-  hasFriendRankSupport(): boolean {
-    const wx = getWx();
-    return Boolean(wx && typeof wx.getOpenDataContext === 'function');
-  }
-
   requestFriendRender(mode: RankedMode, width: number, height: number): HTMLCanvasElement | null {
-    const request = ++this.friendRequest;
-    const shared = this.postToOpenData(
-      {
-        type: 'render_status',
-        text: '正在读取微信好友战绩…',
-        width,
-        height,
-      },
-      width,
-      height,
-    );
+    if (!this.isFriendSyncEnabled()) return null;
+    const id = ++this.friendRequest;
+    const seasonId = getSeasonState().writableSeasonId;
+    const status = (text: string) => this.postToOpenData({ type: 'render_status', text, width, height }, width, height);
+    if (!seasonId) return status('赛季结算期间，好友榜暂停同步');
+    const active = () => id === this.friendRequest && this.isFriendSyncEnabled() &&
+      seasonId === getSeasonState().writableSeasonId;
+    const shared = status('正在检查好友榜授权…');
     if (!shared) return null;
 
-    const proceed = (): void => {
-      if (request !== this.friendRequest) return;
-      this.syncLocalBestToCloud(mode, () => {
-        if (request !== this.friendRequest) return;
-        this.postToOpenData(
-          {
-            type: 'render_friends',
-            mode,
-            width,
-            height,
-          },
-          width,
-          height,
-        );
-      });
-    };
-
     const wx = getWx();
-    if (!wx || typeof wx.getSetting !== 'function' || typeof wx.authorize !== 'function') {
-      proceed();
-      return shared;
-    }
-
-    try {
-      wx.getSetting({
-        success: (res) => {
-          if (request !== this.friendRequest) return;
-          const scope = res?.authSetting?.['scope.WxFriendInteraction'];
-          if (scope === true) {
-            proceed();
-            return;
-          }
-          if (scope === false) {
-            this.postToOpenData(
-              {
-                type: 'render_status',
-                text: '需要授权「微信朋友信息」才能查看好友榜',
-                width,
-                height,
-              },
-              width,
-              height,
-            );
-            if (typeof wx.showModal === 'function' && typeof wx.openSetting === 'function') {
-              wx.showModal({
-                title: '开启好友榜授权',
-                content: '需要授权「微信朋友信息」以查看微信好友排行榜，是否前往设置开启？',
-                confirmText: '去开启',
-                cancelText: '暂不开启',
-                success: (mRes) => {
-                  if (mRes?.confirm) {
-                    wx.openSetting?.({
-                      success: (oRes) => {
-                        if (oRes?.authSetting?.['scope.WxFriendInteraction'] === true) {
-                          proceed();
-                        }
-                      },
-                    });
-                  }
-                },
-              });
-            }
-            return;
-          }
-
-          wx.authorize?.({
-            scope: 'scope.WxFriendInteraction',
-            success: proceed,
-            fail: (err) => {
-              if (request !== this.friendRequest) return;
-              const msg = String(err?.errMsg ?? '').toLowerCase();
-              const text =
-                err?.errno === 112 || msg.includes('privacy')
-                  ? '需在后台隐私指引添加“微信朋友关系”'
-                  : '未授权好友信息，可切回本地战绩榜';
-              this.postToOpenData(
-                {
-                  type: 'render_status',
-                  text,
-                  width,
-                  height,
-                },
-                width,
-                height,
-              );
-            },
-          });
-        },
-        fail: proceed,
+    const key = friendRankKey(seasonId, mode);
+    let began = false;
+    let drew = false;
+    const render = () => {
+      if (drew || !active()) return;
+      drew = true;
+      this.postToOpenData({
+        type: 'render_friends', mode, key, seasonId, ruleset: COMBAT_RULESET, width, height,
+      }, width, height);
+    };
+    const proceed = () => {
+      if (began || !active()) return;
+      began = true;
+      const best = this.records(seasonId)[mode][0];
+      if (!best || !wx?.setUserCloudStorage) { render(); return; }
+      const payload = JSON.stringify({
+        ruleset: COMBAT_RULESET, seasonId,
+        wxgame: { score: mode === 'protocol' ? best.heat : best.score, update_time: Math.floor(Date.now() / 1000) },
+        wave: best.wave,
+        ...(mode === 'protocol' ? { cleared: true, health: best.health, turns: best.turns, points: best.score } : {}),
       });
-    } catch {
-      proceed();
-    }
-
+      try {
+        wx.setUserCloudStorage({ KVDataList: [{ key, value: payload }], success: render, fail: render });
+      } catch { render(); }
+    };
+    const unavailable = () => { if (active()) status('未授权好友信息，本机记录可正常使用'); };
+    try {
+      wx?.getSetting?.({
+        success: res => {
+          if (!active()) return;
+          const granted = res?.authSetting?.['scope.WxFriendInteraction'];
+          if (granted === true) proceed();
+          else if (granted === undefined && wx.authorize) {
+            wx.authorize({ scope: 'scope.WxFriendInteraction', success: proceed, fail: unavailable });
+          } else unavailable();
+        },
+        fail: unavailable,
+      });
+    } catch { unavailable(); }
     return shared;
   }
 
   getSharedCanvas(): HTMLCanvasElement | null {
-    return this.openCtx?.canvas ?? null;
+    return this.isFriendSyncEnabled() ? this.openCtx?.canvas ?? null : null;
   }
 }

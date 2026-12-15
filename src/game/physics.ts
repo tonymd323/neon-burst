@@ -1,6 +1,10 @@
 import {
-  AimPreview,
+  type AimContactKind,
+  type AimPreview,
+  type AimTrack,
+  type AimUncertainty,
   BALL_RADIUS,
+  BOARD_HEIGHT,
   BOARD_WIDTH,
   CELL_SIZE,
   GRID_OFFSET_X,
@@ -34,7 +38,13 @@ interface RayHit {
 }
 
 const MIN_AIM_SIN = Math.sin((7 * Math.PI) / 180);
-const AIM_BOUNCE_LENGTH = 160;
+export const BASE_REFLECTION_EMPHASIS = 160;
+export const BUMPER_RADIUS = CELL_SIZE * 0.34;
+export const BLACK_HOLE_RADIUS = CELL_SIZE * 0.28;
+export const BOARD_DEVICE_RADIUS = CELL_SIZE * 0.35;
+// Physics substeps move at most 8px in the incoming ballistic segment.
+// A grazing contact shorter than one step is not a reliable lock.
+const AIM_CONTACT_STEP = 8;
 const EPS = 1e-12;
 const RAY_EPS = 1e-4;
 
@@ -446,140 +456,210 @@ function rayCastConvexPolygon(
   return best;
 }
 
-function rayCastFirstHit(
-  ox: number,
-  oy: number,
-  dx: number,
-  dy: number,
-  tiles: Tile[],
-  maxT: number,
-  includeFloor: boolean
-): RayHit | null {
-  let best: RayHit | null = null;
-  let bestT = maxT;
+export type PrimaryAimBall = {
+  originX: number;
+  angle: number;
+  radius: number;
+  barrel: AimTrack['barrel'];
+};
 
-  const tryWall = (t: number, nx: number, ny: number): void => {
-    if (t >= 0 && t < bestT) {
-      bestT = t;
-      best = {
-        t,
-        x: ox + t * dx,
-        y: oy + t * dy,
-        nx,
-        ny,
-      };
-    }
-  };
+export type AimTraceOptions = {
+  gravity?: boolean;
+  returnArc?: boolean;
+  hoverAfter?: number;
+  mayPierce?: boolean;
+};
 
-  if (dx < -1e-9) {
-    tryWall((BALL_RADIUS - ox) / dx, 1, 0);
-  } else if (dx > 1e-9) {
-    tryWall((BOARD_WIDTH - BALL_RADIUS - ox) / dx, -1, 0);
-  }
+type AimHit = RayHit & { kind: AimContactKind | 'floor'; tile?: Tile };
 
-  if (dy < -1e-9) {
-    tryWall((BALL_RADIUS - oy) / dy, 0, 1);
-  } else if (includeFloor && dy > 1e-9) {
-    tryWall((LAUNCH_Y - oy) / dy, 0, -1);
-  }
-
-  for (let i = 0; i < tiles.length; i++) {
-    const tile = tiles[i];
-    const kind = tile.kind;
-
-    if (kind === 'square' || kind === 'bomb' || kind === 'boss_core') {
-      const rect = tileRect(tile);
-      const verts: Point2D[] = [
-        { x: rect.x, y: rect.y },
-        { x: rect.x + rect.w, y: rect.y },
-        { x: rect.x + rect.w, y: rect.y + rect.h },
-        { x: rect.x, y: rect.y + rect.h },
-      ];
-      const hit = rayCastConvexPolygon(ox, oy, dx, dy, verts, BALL_RADIUS, bestT);
-      if (hit) {
-        bestT = hit.t;
-        best = hit;
-      }
-    } else if (kind === 'tri_tl' || kind === 'tri_tr' || kind === 'tri_bl' || kind === 'tri_br') {
-      const rect = tileRect(tile);
-      const verts = triangleVertices(rect.x, rect.y, rect.w, kind);
-      const hit = rayCastConvexPolygon(ox, oy, dx, dy, verts, BALL_RADIUS, bestT);
-      if (hit) {
-        bestT = hit.t;
-        best = hit;
-      }
-    } else if (kind === 'bumper') {
-      const rect = tileRect(tile);
-      const cx = rect.x + rect.w * 0.5;
-      const cy = rect.y + rect.h * 0.5;
-      const hit = rayCastCircle(ox, oy, dx, dy, cx, cy, CELL_SIZE * 0.34 + BALL_RADIUS, bestT);
-      if (hit) {
-        bestT = hit.t;
-        best = hit;
-      }
-    }
-  }
-
-  return best;
+export function launchBallCenterX(launchX: number, offset: number, radius: number, leadDistance = 0): number {
+  return Math.min(BOARD_WIDTH - radius, Math.max(radius, launchX + offset + leadDistance));
 }
 
-/** Cast an aim ray from launcher and compute a single-bounce trajectory preview. */
-export function castAimRay(
-  originX: number,
-  originY: number,
-  targetX: number,
-  targetY: number,
-  tiles: Tile[],
-  bounceLength = AIM_BOUNCE_LENGTH,
-): AimPreview {
-  if (
-    !Number.isFinite(originX) ||
-    !Number.isFinite(originY) ||
-    !Number.isFinite(targetX) ||
-    !Number.isFinite(targetY)
-  ) {
-    return { valid: false, angle: 0, points: [] };
-  }
-
+export function getAimAngle(originX: number, originY: number, targetX: number, targetY: number): number | null {
+  if (![originX, originY, targetX, targetY].every(Number.isFinite)) return null;
   const dx = targetX - originX;
   const dy = targetY - originY;
-  const dist = Math.hypot(dx, dy);
+  const distance = Math.hypot(dx, dy);
+  return distance < 6 || dy >= -MIN_AIM_SIN * distance ? null : Math.atan2(dy, dx);
+}
 
-  if (dist < 6 || dy >= -MIN_AIM_SIN * dist) {
-    return { valid: false, angle: 0, points: [] };
+function isBrick(tile: Tile): boolean {
+  const kind = tile.kind;
+  return kind === 'square' || kind === 'boss_core' || kind === 'bomb' ||
+    kind === 'tri_tl' || kind === 'tri_tr' || kind === 'tri_bl' || kind === 'tri_br';
+}
+
+function boardHit(
+  ox: number, oy: number, dx: number, dy: number, radius: number,
+  tiles: readonly Tile[], includeFloor: boolean, ignoreTile?: Tile,
+): { first: AimHit; second?: AimHit } | null {
+  const walls: AimHit[] = [];
+  function addWall(t: number, nx: number, ny: number, kind: AimHit['kind']): void {
+    if (t >= -RAY_EPS) walls.push({ t: Math.max(0, t), x: ox + Math.max(0, t) * dx, y: oy + Math.max(0, t) * dy, nx, ny, kind });
   }
+  if (dx < -1e-9) addWall((radius - ox) / dx, 1, 0, 'left_wall');
+  else if (dx > 1e-9) addWall((BOARD_WIDTH - radius - ox) / dx, -1, 0, 'right_wall');
+  if (dy < -1e-9) addWall((radius - oy) / dy, 0, 1, 'ceiling');
+  else if (includeFloor && dy > 1e-9) addWall((LAUNCH_Y - oy) / dy, 0, -1, 'floor');
 
-  const dirX = dx / dist;
-  const dirY = dy / dist;
-  const angle = Math.atan2(dy, dx);
-  const origin: Point2D = { x: originX, y: originY };
+  walls.sort((a, b) => a.t - b.t);
+  let first = walls[0];
+  let second = walls[1];
+  if (!first) return null;
+  // Only scan through the first boundary, plus a small seam-ambiguity window.
+  const limit = first.t + AIM_CONTACT_STEP + RAY_EPS;
+  const endX = ox + dx * limit;
+  const endY = oy + dy * limit;
 
-  const hit1 = rayCastFirstHit(originX, originY, dirX, dirY, tiles, Infinity, false);
-  if (!hit1) {
-    return {
-      valid: true,
-      angle,
-      points: [
-        origin,
-        { x: originX + dirX * bounceLength, y: originY + dirY * bounceLength },
-        { x: originX + dirX * bounceLength, y: originY + dirY * bounceLength },
-      ],
+  for (const tile of tiles) {
+    if (tile === ignoreTile) continue;
+    const brick = isBrick(tile);
+    const circleRadius = tile.kind === 'black_hole' ? BLACK_HOLE_RADIUS : tile.kind === 'bumper' ? BUMPER_RADIUS : 0;
+    if ((brick && tile.hp <= 0) || (!brick && !circleRadius)) continue;
+    const rect = tileRect(tile);
+    if (rect.x - radius > Math.max(ox, endX) || rect.x + rect.w + radius < Math.min(ox, endX) ||
+        rect.y - radius > Math.max(oy, endY) || rect.y + rect.h + radius < Math.min(oy, endY)) continue;
+
+    const maxT = Math.min(limit, first.t + AIM_CONTACT_STEP + RAY_EPS);
+    const kind = tile.kind;
+    let contact: RayHit | null;
+    if (circleRadius) {
+      contact = rayCastCircle(ox, oy, dx, dy, rect.x + rect.w / 2, rect.y + rect.h / 2, radius + circleRadius, maxT);
+    } else {
+      const vertices = kind === 'tri_tl' || kind === 'tri_tr' || kind === 'tri_bl' || kind === 'tri_br'
+        ? triangleVertices(rect.x, rect.y, rect.w, kind)
+        : [{ x: rect.x, y: rect.y }, { x: rect.x + rect.w, y: rect.y },
+           { x: rect.x + rect.w, y: rect.y + rect.h }, { x: rect.x, y: rect.y + rect.h }];
+      contact = rayCastConvexPolygon(ox, oy, dx, dy, vertices, radius, maxT);
+    }
+    if (!contact) continue;
+    const hit: AimHit = {
+      ...contact, tile,
+      kind: kind === 'black_hole' || kind === 'bumper' ? kind : 'brick',
     };
+    if (hit.t < first.t) {
+      second = first;
+      first = hit;
+    } else if (!second || hit.t < second.t) second = hit;
   }
+  return { first, second };
+}
 
-  const reflected = reflectVelocity(dirX, dirY, hit1.nx, hit1.ny);
-  const rLen = Math.hypot(reflected.vx, reflected.vy) || 1;
-  const rDirX = reflected.vx / rLen;
-  const rDirY = reflected.vy / rLen;
+function sampledContact(hit: AimHit, dx: number, dy: number, radius: number): CollisionHit | undefined {
+  const tile = hit.tile;
+  if (!tile) return undefined;
+  const x = hit.x + dx * AIM_CONTACT_STEP;
+  const y = hit.y + dy * AIM_CONTACT_STEP;
+  const rect = tileRect(tile);
+  const kind = tile.kind;
+  if (kind === 'black_hole' || kind === 'bumper') {
+    return collideCircleCircle(x, y, radius, rect.x + rect.w / 2, rect.y + rect.h / 2,
+      kind === 'black_hole' ? BLACK_HOLE_RADIUS : BUMPER_RADIUS);
+  }
+  if (kind === 'tri_tl' || kind === 'tri_tr' || kind === 'tri_bl' || kind === 'tri_br') {
+    return collideCircleTriangle(x, y, radius, rect.x, rect.y, rect.w, kind);
+  }
+  return collideCircleAABB(x, y, radius, rect.x, rect.y, rect.w, rect.h);
+}
 
-  const hit2 = rayCastFirstHit(hit1.x, hit1.y, rDirX, rDirY, tiles, bounceLength, true);
-  const end2: Point2D = hit2
-    ? { x: hit2.x, y: hit2.y }
-    : { x: hit1.x + rDirX * bounceLength, y: hit1.y + rDirY * bounceLength };
+type MotionBoundary = { t: number; reason: AimUncertainty };
 
-  return {
-    valid: true,
-    angle,
-    points: [origin, { x: hit1.x, y: hit1.y }, end2],
+function firstMotionChange(
+  ox: number, oy: number, dx: number, dy: number, radius: number, limit: number,
+  tiles: readonly Tile[], options: AimTraceOptions,
+): MotionBoundary | undefined {
+  let nearest: MotionBoundary | undefined;
+  const note = (t: number, reason: AimUncertainty): void => {
+    if (t >= 0 && t <= limit && (!nearest || t < nearest.t)) nearest = { t, reason };
   };
+  if (options.returnArc && dy < -1e-9) {
+    // Boomerang begins to bend the upward flight before it reaches the ceiling.
+    note(Math.max(0, (BOARD_HEIGHT * 0.45 - oy) / dy), 'return_arc');
+  }
+  if (options.hoverAfter !== undefined) note(options.hoverAfter, 'hover');
+
+  for (const tile of tiles) {
+    const gravity = options.gravity && tile.hp > 0 && (tile.isElite || tile.kind === 'boss_core');
+    const device = tile.kind === 'add_ball' || tile.kind === 'splitter' ||
+      tile.kind === 'laser_h' || tile.kind === 'laser_v' || tile.kind === 'laser_cross';
+    if (!gravity && !device) continue;
+    const rect = tileRect(tile);
+    const x = rect.x + rect.w / 2;
+    const y = rect.y + rect.h / 2;
+    const range = gravity ? 120 : BOARD_DEVICE_RADIUS + radius;
+    const reason = gravity ? 'gravity' : 'device';
+    if ((x - ox) ** 2 + (y - oy) ** 2 <= range ** 2) note(0, reason);
+    else {
+      const hit = rayCastCircle(ox, oy, dx, dy, x, y, range, Math.min(nearest?.t ?? Infinity, limit + RAY_EPS));
+      if (hit) note(hit.t, reason);
+    }
+  }
+  return nearest;
+}
+
+/** Trace the actual launch geometry against the current board, without rolling or mutating combat. */
+export function traceAimTrack(
+  ball: PrimaryAimBall, tiles: readonly Tile[], options: AimTraceOptions = {}, originY = LAUNCH_Y,
+): AimTrack {
+  const { originX: ox, angle, radius, barrel } = ball;
+  const oy = originY;
+  const dx = Math.cos(angle);
+  const dy = Math.sin(angle);
+  const track: AimTrack = { points: [{ x: ox, y: oy }], radius, barrel };
+  const contacts = boardHit(ox, oy, dx, dy, radius, tiles, false);
+  if (!contacts) return track;
+  const { first, second } = contacts;
+  const change = firstMotionChange(ox, oy, dx, dy, radius, first.t, tiles, options);
+  if (change) {
+    track.points.push({ x: ox + dx * change.t, y: oy + dy * change.t });
+    track.uncertainty = change.reason;
+    return track;
+  }
+  track.points.push({ x: first.x, y: first.y });
+
+  const sampled = sampledContact(first, dx, dy, radius);
+  if ((sampled && !sampled.collided) || (second && second.t - first.t <= AIM_CONTACT_STEP)) {
+    track.uncertainty = 'edge';
+    return track;
+  }
+  if (first.kind === 'floor') return track;
+  track.first = { kind: first.kind, tileId: first.tile?.id };
+
+  if (first.kind === 'black_hole') return track;
+  if (first.kind === 'brick' && options.mayPierce) {
+    track.uncertainty = 'pierce';
+    return track;
+  }
+  if (sampled && sampled.nx * first.nx + sampled.ny * first.ny < 0.99) {
+    // Contact is reliable but a quantized hit on the rounded corner can change its outgoing angle.
+    track.uncertainty = 'corner';
+    return track;
+  }
+  let reflected = reflectVelocity(dx, dy, first.nx, first.ny);
+  if (first.kind === 'bumper') reflected = enforceMinVerticalVelocity(reflected.vx, reflected.vy, 0.1);
+  const magnitude = Math.hypot(reflected.vx, reflected.vy);
+  if (magnitude <= EPS) return track;
+  const rx = reflected.vx / magnitude;
+  const ry = reflected.vy / magnitude;
+  const next = boardHit(first.x, first.y, rx, ry, radius, tiles, true, first.tile)?.first;
+  if (!next || next.t <= RAY_EPS) return track;
+  const reflectedOptions = options.hoverAfter === undefined
+    ? options : { ...options, hoverAfter: Math.max(0, options.hoverAfter - first.t) };
+  const after = firstMotionChange(first.x, first.y, rx, ry, radius, next.t, tiles, reflectedOptions);
+  track.points.push(after
+    ? { x: first.x + rx * after.t, y: first.y + ry * after.t }
+    : { x: next.x, y: next.y });
+  return track;
+}
+
+/** Single centered-ball entry point. The reflected segment is a guide, not a second target lock. */
+export function castAimRay(
+  originX: number, originY: number, targetX: number, targetY: number,
+  tiles: readonly Tile[], reflectionEmphasis = BASE_REFLECTION_EMPHASIS,
+): AimPreview {
+  const angle = getAimAngle(originX, originY, targetX, targetY);
+  if (angle === null) return { valid: false, angle: 0, points: [] };
+  const track = traceAimTrack({ originX, angle, radius: BALL_RADIUS, barrel: 0 }, tiles, {}, originY);
+  return { valid: true, angle, points: track.points, tracks: [track], reflectionEmphasis };
 }

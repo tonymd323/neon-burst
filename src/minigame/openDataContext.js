@@ -5,16 +5,17 @@ const ctx = sharedCanvas.getContext('2d');
 const avatarCache = Object.create(null);
 let requestId = 0;
 
-function parseRecord(kvList, key) {
+function parseRecord(kvList, key, ruleset, seasonId, mode) {
   if (!Array.isArray(kvList)) return { score: 0, wave: 0 };
   for (let i = 0; i < kvList.length; i++) {
     const item = kvList[i];
     if (!item || item.key !== key || !item.value) continue;
     try {
       const parsed = JSON.parse(item.value);
+      if (parsed.ruleset !== ruleset || parsed.seasonId !== seasonId) break;
       const score = Number(parsed && parsed.wxgame ? parsed.wxgame.score : parsed.score) || 0;
       const wave = Number(parsed && parsed.wave) || 0;
-      if (key === 'nb_best_protocol') {
+      if (mode === 'protocol') {
         if (parsed.cleared !== true || wave !== 15 || !Number.isSafeInteger(parsed.wxgame.score) || score < 0 ||
             !Number.isInteger(parsed.health) || parsed.health <= 0 || !Number.isInteger(parsed.turns) ||
             parsed.turns < 1 || !Number.isFinite(parsed.points)) break;
@@ -177,16 +178,25 @@ function renderList(entries, width, height, request) {
 }
 
 wx.onMessage((msg) => {
-  if (!msg || (msg.type !== 'render_status' && msg.type !== 'render_friends')) return;
+  if (!msg || !['render_status', 'render_friends', 'rank_stop'].includes(msg.type)) return;
   const request = ++requestId;
   const width = msg.width || sharedCanvas.width || 680;
   const height = msg.height || sharedCanvas.height || 780;
+  if (msg.type === 'rank_stop') {
+    for (const key of Object.keys(avatarCache)) delete avatarCache[key];
+    drawStatus('好友榜同步已关闭', width, height);
+    return;
+  }
   if (msg.type === 'render_status') {
     drawStatus(msg.text || '正在加载…', width, height);
     return;
   }
+  if (!['roguelite', 'zen', 'protocol'].includes(msg.mode) ||
+      typeof msg.ruleset !== 'string' || !/^[a-z][a-z0-9-]{1,49}$/.test(msg.ruleset) ||
+      typeof msg.seasonId !== 'string' || !/^s(0|[1-9][0-9]*)$/.test(msg.seasonId)) return;
   const heat = msg.mode === 'protocol';
-  const key = heat ? 'nb_best_protocol' : msg.mode === 'zen' ? 'nb_best_zen' : 'nb_best_roguelite';
+  const key = 'nb_best_v2_' + msg.ruleset + '_' + msg.seasonId + '_' + msg.mode;
+  if (msg.key !== key) return;
 
   drawStatus('正在读取微信好友战绩…', width, height);
   wx.getFriendCloudStorage({
@@ -196,7 +206,7 @@ wx.onMessage((msg) => {
       const list = Array.isArray(res && res.data) ? res.data : [];
       const entries = list
         .map((u) => {
-          const rec = parseRecord(u.KVDataList, key);
+          const rec = parseRecord(u.KVDataList, key, msg.ruleset, msg.seasonId, msg.mode);
           return {
             nickname: u.nickname || '微信好友',
             avatarUrl: u.avatarUrl || '',

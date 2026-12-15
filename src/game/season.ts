@@ -42,7 +42,7 @@ export interface SeasonStorageKeys {
   authUser: string;
 }
 
-const SEASON_MARKER_KEY = 'neon_burst_season_id';
+export const SEASON_MARKER_KEY = 'neon_burst_season_id';
 
 const LEGACY_KEYS_TO_CLEAR = [
   'neon_burst_best_score',

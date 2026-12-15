@@ -1,3 +1,5 @@
+import { COMBAT_RULESET } from '../game/ruleset';
+import { WX_BUILD_POLICY, type WxRecordScope } from './wxRunPolicy';
 import { EQUIP_DEFS, HERO_DEFS } from '../game/meta';
 import { getActiveRelicSynergies, RELIC_SYNERGIES } from '../game/mechanics';
 import { STARTER_CORES } from '../game/perks';
@@ -7,7 +9,9 @@ import { action, box, label, type AddHit } from './wxViews';
 
 type Ctx = CanvasRenderingContext2D;
 
-const CAREER_KEY = 'neon_burst_wx_career_v1';
+const LEGACY_CAREER_KEY = 'neon_burst_wx_career_v1';
+const CAREER_KEY = 'neon_burst_wx_career_v2:' + COMBAT_RULESET;
+type CareerScope = WxRecordScope | 'legacy';
 
 export interface AchievementDef {
   id: string;
@@ -40,6 +44,12 @@ export interface CareerState {
   protocolRuns: number;
   protocolClears: number;
   assistedRuns: number;
+  practiceRuns: number;
+  privateRuns: number;
+  legacyRuns: number;
+  zenRuns: number;
+  crisisRuns: number;
+  manualExits: number;
   bestHeat: number;
   maxCombo: number;
   totalPlaySec: number;
@@ -62,6 +72,12 @@ function defaultCareer(): CareerState {
     protocolRuns: 0,
     protocolClears: 0,
     assistedRuns: 0,
+    practiceRuns: 0,
+    privateRuns: 0,
+    legacyRuns: 0,
+    zenRuns: 0,
+    crisisRuns: 0,
+    manualExits: 0,
     bestHeat: 0,
     maxCombo: 0,
     totalPlaySec: 0,
@@ -79,9 +95,9 @@ function defaultCareer(): CareerState {
   };
 }
 
-function readCareer(): CareerState {
+function readCareer(key: string): CareerState {
   try {
-    const raw = JSON.parse(readWxText(CAREER_KEY) || 'null') as Partial<CareerState> | null;
+    const raw = JSON.parse(readWxText(key) || 'null') as Partial<CareerState> | null;
     if (!raw || typeof raw !== 'object') return defaultCareer();
     return {
       ...defaultCareer(),
@@ -103,8 +119,14 @@ function readCareer(): CareerState {
   }
 }
 
-function writeCareer(state: CareerState): boolean {
-  return writeWxText(CAREER_KEY, JSON.stringify(state));
+function mergeAchievementReceipts(state: CareerState, legacy: CareerState): CareerState {
+  // Only proven achievements/claims cross the version boundary. The old
+  // denominator mixed modes and cannot be reconstructed from aggregates.
+  return {
+    ...state,
+    unlockedAchievements: [...new Set([...legacy.unlockedAchievements, ...state.unlockedAchievements])],
+    claimedAchievements: [...new Set([...legacy.claimedAchievements, ...state.claimedAchievements])],
+  };
 }
 
 const HERO_ACH_MAP: Record<HeroId, string> = {
@@ -120,39 +142,59 @@ export class WxCareerManager {
   private tab: 'achievements' | 'stats' = 'achievements';
   private page = 0;
 
+  constructor(private readonly scope: WxRecordScope = WX_BUILD_POLICY.scope) {}
+
   getState(): CareerState {
-    return readCareer();
+    return mergeAchievementReceipts(readCareer(this.key), readCareer(LEGACY_CAREER_KEY));
+  }
+
+  getLegacyState(): CareerState {
+    return readCareer(LEGACY_CAREER_KEY);
+  }
+
+  private get key(): string { return CAREER_KEY + ':' + this.scope; }
+
+  private persist(state: CareerState): boolean {
+    return writeWxText(this.key, JSON.stringify(state));
   }
 
   /**
    * Record a finished run and unlock eligible achievements (idempotent by runId).
    * Returns newly unlocked achievement IDs.
    */
-  recordRun(snapshot: GameSnapshot, runId: string): string[] {
+  recordRun(snapshot: GameSnapshot, runId: string, source: CareerScope = this.scope): string[] {
     if (!runId || snapshot.phase !== 'GAME_OVER') return [];
     const p = snapshot.protocol;
-    if (p?.config.practice) return [];
-
-    const state = readCareer();
+    const state = this.getState();
     if (state.processedRunIds.includes(runId)) return [];
     state.processedRunIds.push(runId);
     if (state.processedRunIds.length > 40) state.processedRunIds = state.processedRunIds.slice(-40);
-
     state.totalRuns++;
-    state.totalPlaySec += Math.max(0, Math.round(snapshot.runDurationSec || 0));
-    state.maxCombo = Math.max(state.maxCombo, snapshot.maxCombo || 0);
-    if (snapshot.assisted) state.assistedRuns++;
+    if (Number.isFinite(snapshot.runDurationSec)) state.totalPlaySec += Math.max(0, Math.round(snapshot.runDurationSec));
+
+    // Categories are disjoint. Intentional settlement is not a loss, even
+    // if it happened in an assisted game. Zen remains a separate activity.
+    const eligible = source === 'ranked' && this.scope === 'ranked';
+    const counted = !snapshot.assisted && !p?.config.practice && snapshot.defeatReason !== 'manual_settle';
+    const formalProtocol = !!p && eligible && counted;
+    const formalCrisis = !p && snapshot.mode === 'roguelite' && eligible && counted;
+    if (snapshot.defeatReason === 'manual_settle') state.manualExits++;
+    else if (snapshot.assisted) state.assistedRuns++;
+    else if (p?.config.practice) state.practiceRuns++;
+    else if (source === 'legacy') state.legacyRuns++;
+    else if (snapshot.mode === 'zen') state.zenRuns++;
+    else if (formalProtocol) state.protocolRuns++;
+    else if (formalCrisis) state.crisisRuns++;
+    else state.privateRuns++;
 
     const hero = snapshot.heroId;
     const weapon = snapshot.equippedWeapon;
     const core = snapshot.starterCore;
-    state.heroRuns[hero] = (state.heroRuns[hero] ?? 0) + 1;
-    state.weaponRuns[weapon] = (state.weaponRuns[weapon] ?? 0) + 1;
-    if (core) state.coreRuns[core] = (state.coreRuns[core] ?? 0) + 1;
-
-    const formalWin = Boolean(snapshot.victoryAchieved && !snapshot.assisted && snapshot.coreHealth > 0);
-    if (p) {
-      state.protocolRuns++;
+    const formalWin = formalProtocol && snapshot.victoryAchieved && snapshot.wave === 15 && snapshot.coreHealth > 0;
+    if (formalProtocol) {
+      state.heroRuns[hero] = (state.heroRuns[hero] ?? 0) + 1;
+      state.weaponRuns[weapon] = (state.weaponRuns[weapon] ?? 0) + 1;
+      if (core) state.coreRuns[core] = (state.coreRuns[core] ?? 0) + 1;
       if (formalWin) {
         state.protocolClears++;
         state.bestHeat = Math.max(state.bestHeat, p.heat);
@@ -161,15 +203,15 @@ export class WxCareerManager {
         if (core) state.coreWins[core] = (state.coreWins[core] ?? 0) + 1;
       }
       for (const syn of getActiveRelicSynergies(p.relics)) {
-        if (!state.discoveredSynergies.includes(syn.id)) {
-          state.discoveredSynergies.push(syn.id);
-        }
+        if (!state.discoveredSynergies.includes(syn.id)) state.discoveredSynergies.push(syn.id);
       }
     }
-
-    if (!snapshot.victoryAchieved && snapshot.defeatReason) {
+    if ((formalProtocol || formalCrisis) && !snapshot.victoryAchieved && snapshot.defeatReason) {
       const key = snapshot.defeatReason;
       state.defeatCauses[key] = (state.defeatCauses[key] ?? 0) + 1;
+    }
+    if (eligible && counted && Number.isFinite(snapshot.maxCombo)) {
+      state.maxCombo = Math.max(state.maxCombo, snapshot.maxCombo);
     }
 
     const newlyUnlocked: string[] = [];
@@ -180,9 +222,9 @@ export class WxCareerManager {
       }
     };
 
-    if (!snapshot.assisted && snapshot.maxCombo >= 150) unlock('combo_150');
-    if (p && getActiveRelicSynergies(p.relics).length > 0) unlock('relic_resonance_first');
-    if (p && formalWin) {
+    if (eligible && counted && snapshot.maxCombo >= 150) unlock('combo_150');
+    if (formalProtocol && getActiveRelicSynergies(p.relics).length > 0) unlock('relic_resonance_first');
+    if (formalWin) {
       unlock('first_protocol_clear');
       if (p.heat >= 16) unlock('heat_16_clear');
       if (p.heat >= 32) unlock('heat_32_clear');
@@ -193,12 +235,12 @@ export class WxCareerManager {
       if (snapshot.coreHealth === 1 && snapshot.coreShield === 0) unlock('clutch_1hp');
     }
 
-    writeCareer(state);
-    return newlyUnlocked;
+    return this.persist(state) ? newlyUnlocked : [];
   }
 
   getUnclaimedCount(): number {
-    const state = readCareer();
+    if (this.scope !== 'ranked') return 0;
+    const state = this.getState();
     return state.unlockedAchievements.filter(id => !state.claimedAchievements.includes(id)).length;
   }
 
@@ -207,13 +249,14 @@ export class WxCareerManager {
    * Uses the provided grantCrystals callback so currency stays unified with wxCollection.
    */
   claimAchievement(id: string, grantCrystals: (amount: number) => boolean): number {
+    if (this.scope !== 'ranked') return 0;
     const def = CAREER_ACHIEVEMENTS.find(a => a.id === id);
     if (!def) return 0;
-    const state = readCareer();
+    const state = this.getState();
     if (!state.unlockedAchievements.includes(id) || state.claimedAchievements.includes(id)) return 0;
     if (!grantCrystals(def.crystals)) return 0;
     state.claimedAchievements.push(id);
-    writeCareer(state);
+    this.persist(state);
     return def.crystals;
   }
 
@@ -223,7 +266,7 @@ export class WxCareerManager {
     close: () => void,
     grantCrystals: (amount: number) => boolean,
   ): void {
-    const state = readCareer();
+    const state = this.getState();
     const bg = ctx.createLinearGradient(8, 10, 390, 620);
     bg.addColorStop(0, '#222848');
     bg.addColorStop(0.5, '#131932');
@@ -320,10 +363,10 @@ export class WxCareerManager {
   private drawStats(ctx: Ctx, state: CareerState): void {
     const winRate = state.protocolRuns > 0 ? Math.round((state.protocolClears / state.protocolRuns) * 100) : 0;
     const summaryCards = [
-      ['总对局', String(state.totalRuns), '#8ef6ff'],
-      ['逆火通关', `${state.protocolClears} (${winRate}%)`, '#c4ff28'],
-      ['最高热力', `${state.bestHeat} 热`, '#ff8362'],
-      ['最高连击', `${state.maxCombo}`, '#ffdf6b'],
+      ['已结束', String(state.totalRuns), '#8ef6ff'],
+      ['正式逆火通关', `${state.protocolClears} (${winRate}%)`, '#c4ff28'],
+      ['最高正式热力', `${state.bestHeat} 热`, '#ff8362'],
+      ['最高正式连击', `${state.maxCombo}`, '#ffdf6b'],
     ] as const;
 
     summaryCards.forEach(([k, v, color], idx) => {
@@ -350,7 +393,7 @@ export class WxCareerManager {
     const topCore = topEntry(state.coreRuns);
 
     box(ctx, 20, 260, 360, 126, '#182240', '#334472', 12);
-    label(ctx, '常用出战偏好', 32, 280, 13.5, '#ffffff', 'left', 200);
+    label(ctx, '常用正式逆火配装', 32, 280, 13.5, '#ffffff', 'left', 200);
     label(ctx, `最常使用英雄：${topHero ? `${HERO_DEFS[topHero[0]].name} (${topHero[1]} 局 / ${state.heroWins[topHero[0]] ?? 0} 胜)` : '暂无记录'}`, 32, 308, 12, '#d2e2ff', 'left', 336);
     label(ctx, `最常使用武器：${topWeapon ? `${EQUIP_DEFS[topWeapon[0]].name} (${topWeapon[1]} 局 / ${state.weaponWins[topWeapon[0]] ?? 0} 胜)` : '暂无记录'}`, 32, 334, 12, '#d2e2ff', 'left', 336);
     label(ctx, `最常使用核心：${topCore ? `${STARTER_CORES[topCore[0]].name} (${topCore[1]} 局 / ${state.coreWins[topCore[0]] ?? 0} 胜)` : '暂无记录'}`, 32, 360, 12, '#d2e2ff', 'left', 336);
@@ -362,14 +405,16 @@ export class WxCareerManager {
       boss_enrage: '首领狂暴',
       boss_breach: '首领撞击',
       health_depleted: '防线失守',
-      manual_settle: '主动结算',
+      manual_settle: '主动退出',
     };
     const topDefeat = topEntry(state.defeatCauses);
     label(ctx, `主要失败原因：${topDefeat ? `${reasonMap[topDefeat[0]] ?? topDefeat[0]} (${topDefeat[1]} 次)` : '暂无记录'}`, 32, 450, 12, '#ffb0a0', 'left', 336);
-    const mins = Math.floor(state.totalPlaySec / 60);
-    label(ctx, `累计战斗时长：${mins} 分钟  ·  辅助局：${state.assistedRuns} 局`, 32, 480, 11.5, '#a8bce6', 'left', 336);
-
-    label(ctx, '所有统计仅保存在本机，不上传任何隐私数据', BOARD_WIDTH / 2, 558, 11.5, '#8fa6d4', 'center', 340);
+    label(ctx, `禅意 ${state.zenRuns} · 私测 ${state.privateRuns} · 练习 ${state.practiceRuns} · 辅助 ${state.assistedRuns} · 主动退出 ${state.manualExits}`, 32, 480, 11.5, '#a8bce6', 'left', 336);
+    const legacy = this.getLegacyState();
+    if (legacy.totalRuns > 0) {
+      label(ctx, `1.1.9 历史（未混入） · ${legacy.totalRuns} 局 · 逆火通关 ${legacy.protocolClears}`, 32, 500, 11, '#a8bce6', 'left', 336);
+    }
+    label(ctx, '生涯记录仅保存在本机', BOARD_WIDTH / 2, 558, 11.5, '#8fa6d4', 'center', 340);
   }
 }
 

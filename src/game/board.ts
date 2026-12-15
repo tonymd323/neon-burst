@@ -12,6 +12,7 @@ import {
   type TileKind,
 } from './types';
 import { tileRect } from './physics';
+import type { SixWavePracticeTile } from './sixWavePractice';
 import { canPlaceBlackHole, chooseBossColumn, WaveLayout, type WaveSlot } from './waveLayout';
 import { getCrisisTierConfig, getStageInfo } from './perks';
 import {
@@ -146,15 +147,42 @@ export class BoardManager {
     };
   }
 
-  restoreCheckpoint(state: ReturnType<BoardManager['checkpoint']>): boolean {
+  restoreCheckpoint(
+    state: ReturnType<BoardManager['checkpoint']>,
+    policy: 'legacy' | 'migrate-v1' | 'fixed' = 'fixed',
+  ): boolean {
     if (!state || !Array.isArray(state.tiles) || state.tiles.length > GRID_COLS * GRID_ROWS ||
         !Number.isInteger(state.random) || !Number.isInteger(state.nextId) ||
         !state.history || !Object.keys(createWaveHistory()).every(k => Array.isArray(state.history[k as keyof WaveHistory])) ||
-        state.tiles.some(t => !t || !Number.isInteger(t.id) || t.id >= state.nextId ||
+        state.tiles.some(t => !t || !Number.isInteger(t.id) ||
           !Number.isInteger(t.col) || !Number.isInteger(t.row) || !Number.isFinite(t.hp) ||
           t.col < 0 || t.col >= GRID_COLS || t.row < 0 || t.row >= GRID_ROWS)) return false;
+
+    let nextId = state.nextId;
+    if (policy === 'legacy') {
+      if (state.tiles.some(t => t.id >= nextId)) return false;
+    } else {
+      if (!Number.isSafeInteger(nextId) || nextId < 1) return false;
+      const ids = new Set<number>();
+      let maxId = 0;
+      for (const t of state.tiles) {
+        if (!Number.isSafeInteger(t.id) || t.id < 1 || ids.has(t.id) ||
+            !Number.isInteger(t.widthCells) || t.widthCells < 1 || t.col + t.widthCells > GRID_COLS ||
+            !Number.isInteger(t.heightCells) || t.heightCells < 1 || t.row + t.heightCells > GRID_ROWS) {
+          return false;
+        }
+        ids.add(t.id);
+        maxId = Math.max(maxId, t.id);
+      }
+      if (maxId >= nextId) {
+        // Old protocol reinforcements could allocate IDs outside the board counter.
+        // A unique ID is safe to preserve; changing IDs could break the seal/armor references.
+        if (policy !== 'migrate-v1' || maxId === Number.MAX_SAFE_INTEGER) return false;
+        nextId = maxId + 1;
+      }
+    }
     this.tiles = state.tiles;
-    this.nextTileId = state.nextId;
+    this.nextTileId = nextId;
     this.waveHistory = state.history;
     this.lastSpawnWave = state.wave;
     this.lastWaveMeta = state.generation;
@@ -232,6 +260,15 @@ export class BoardManager {
     return false;
   }
 
+  /** The first ID that the next spawn can allocate, without reserving it. */
+  get nextTileIdMarker(): number {
+    return this.nextTileId;
+  }
+
+  allocateTileId(): number {
+    return this.nextTileId++;
+  }
+
   private placeTile(
     kind: TileKind,
     col: number,
@@ -246,7 +283,7 @@ export class BoardManager {
     }
     const clampedHp = isSolidTile(kind) ? Math.max(1, Math.round(hp)) : 1;
     const tile: Tile = {
-      id: this.nextTileId++,
+      id: this.allocateTileId(),
       kind,
       col,
       row,
@@ -263,6 +300,41 @@ export class BoardManager {
     };
     this.tiles.push(tile);
     return tile;
+  }
+
+  /** Author placements preserve survivors and use the board's canonical tile allocator. */
+  addSixWavePracticeTiles(wave: number, placements: readonly SixWavePracticeTile[]): Tile | null {
+    this.lastSpawnWave = wave;
+    const add = (spec: SixWavePracticeTile, col = spec.col, row = spec.row): Tile | null => {
+      if (spec.kind === 'boss_core' || !Number.isFinite(spec.hp) || spec.hp <= 0) return null;
+      const tile = this.placeTile(spec.kind, col, row, spec.hp, spec.value, spec.widthCells, spec.heightCells);
+      if (tile && spec.shieldHp) tile.shieldHp = tile.maxShieldHp = spec.shieldHp;
+      return tile;
+    };
+    const authoredTarget = placements.find(spec => spec.target);
+    let target: Tile | null = null;
+    if (authoredTarget) {
+      target = add(authoredTarget);
+      if (!target) {
+        const width = authoredTarget.widthCells ?? 1;
+        const height = authoredTarget.heightCells ?? 1;
+        const alternate: { col: number; row: number }[] = [];
+        // Keep enough headroom for all three volleys and test the entire footprint.
+        for (let row = 1; row <= GRID_ROWS - 4 - height; row++) {
+          for (let col = 0; col <= GRID_COLS - width; col++) alternate.push({ col, row });
+        }
+        alternate.sort((a, b) =>
+          Math.abs(a.row - authoredTarget.row) - Math.abs(b.row - authoredTarget.row) ||
+          Math.abs(a.col - authoredTarget.col) - Math.abs(b.col - authoredTarget.col) ||
+          a.row - b.row || a.col - b.col);
+        for (const { col, row } of alternate) {
+          target = add(authoredTarget, col, row);
+          if (target) break;
+        }
+      }
+    }
+    for (const spec of placements) if (!spec.target) add(spec);
+    return target;
   }
 
   private clearBossFootprint(bossCol = 3): void {

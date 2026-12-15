@@ -6,30 +6,41 @@ import {
   type WxTouchEvent,
 } from './wxShim';
 
-// Must install wx storage bridge before GameEngine reads persisted progress.
-installWxStorageShim();
-
 import { WX_TRIAL } from '../game/protocol';
 import { WxTrialStats } from './wxTrialStats';
 import { recordWeekly } from './wxWeekly';
-import { LAUNCH_Y, type GameEvent, type GameSnapshot } from '../game/types';
+import { BOARD_HEIGHT, BOARD_WIDTH, LAUNCH_Y, type GameEvent, type GameSnapshot } from '../game/types';
 import { GameEngine } from '../game/engine';
 import { computeMetaBonuses } from '../game/meta';
 import { NeonRenderer } from '../render/renderer';
 import { getArtLoadErrors } from '../render/artAssets';
 import { WxAudioPlayer } from './wxAudio';
-import { WxProfileManager } from './wxProfile';
+import { COMBAT_RULESET, LEGACY_COMBAT_RULESET } from '../game/ruleset';
+import { enablePrivateWxStorage } from './wxStorage';
+import { createRunOrigin, isRunOrigin, WX_BUILD_POLICY, type WxRunOrigin } from './wxRunPolicy';
 import { WxPassiveAds } from './wxPassiveAds';
 import { WxRewardedAdManager } from './wxAd';
 import { WxLeaderboardManager } from './wxRank';
-import { clearCheckpoint, loadCheckpoint, readWxText, saveCheckpoint, writeWxText } from './wxCheckpoint';
+import {
+  backupCurrentCheckpoint, checkpointHasData, clearCheckpoint, loadCheckpoint,
+  readWxText, saveCheckpoint, writeWxText,
+} from './wxCheckpoint';
 import { wxCollection } from './wxCollection';
 import { wxCareer } from './wxCareer';
 import { WxCanvasHud } from './wxHud';
+import { WxSixWaveHud } from './wxSixWaveHud';
+
+declare const __WX_P1_SHORT__: boolean;
+const P1_SHORT = typeof __WX_P1_SHORT__ !== 'undefined' && __WX_P1_SHORT__;
 
 function bootstrapWeChatMinigame(): void {
   const stats=WX_TRIAL ? new WxTrialStats() : undefined;
   const wx = getWx();
+  if (WX_BUILD_POLICY.scope === 'private') enablePrivateWxStorage();
+  if (!installWxStorageShim()) {
+    wx?.showToast?.({ title: '隔离存档不可用，未读取旧数据', icon: 'none' });
+    return;
+  }
   if (stats) wx?.onMemoryWarning?.(()=>stats.warn());
   const canvas = wx
     ? wx.createCanvas()
@@ -37,6 +48,9 @@ function bootstrapWeChatMinigame(): void {
 
   let win = getWindowMetrics();
   let insets = getSafeLayoutInsets(win);
+  // UI control is latched before engine events; it remains latched through exit.
+  let shortActive = false;
+  let legacyMenuVisible = false;
 
   const renderer = new NeonRenderer(canvas);
   const effectKey = 'neon_wx_reduced_fx';
@@ -52,7 +66,7 @@ function bootstrapWeChatMinigame(): void {
     const cssW = override?.width && override.width > 0 ? override.width : win.windowWidth;
     const cssH = override?.height && override.height > 0 ? override.height : win.windowHeight;
     const dpr = Math.min(2, Math.max(1, win.pixelRatio || 2));
-    const topReserve = Math.max(insets.safeTop + 6, insets.menuBottom + 6) + 38;
+    const topReserve = Math.max(insets.safeTop + 6, insets.menuBottom + 6) + (shortActive ? 61 : 38);
     const bottomReserve = insets.safeBottom + 46;
     renderer.setViewportPadding(topReserve, bottomReserve);
     renderer.resize(cssW, cssH, dpr);
@@ -61,18 +75,23 @@ function bootstrapWeChatMinigame(): void {
 
   const passiveAds = new WxPassiveAds();
   const adManager = new WxRewardedAdManager(undefined,()=>passiveAds.rewarded());
-  const rankManager = new WxLeaderboardManager();
-  const profileManager = new WxProfileManager((profile) => {
-    rankManager.backfillPlayerProfile(profile.nickName, profile.avatarUrl);
-  });
+  const rankManager = new WxLeaderboardManager(WX_BUILD_POLICY);
+  const localProfile = { nickName: '本机玩家', avatarUrl: '', authorized: false };
   const synth = new WxAudioPlayer(false);
   let runId = '';
+  let origin: WxRunOrigin | null = null;
+  let protectCheckpoint = false;
   let firstCast = true;
   let lastPhase = 'MENU';
   let pendingScore = false;
   let hud: WxCanvasHud;
 
   const engine = new GameEngine((ev: GameEvent) => {
+    if (shortActive) {
+      renderer.handleEvent(ev);
+      synth.handleEvent(ev);
+      return; // No legacy reward, ranking, ads or checkpoint from a practice event.
+    }
     hud?.hero.event(ev,firstCast);
     if (ev.type==='overdrive_cast') firstCast=false;
     if (ev.type==='tier_victory') rankManager.markVictory(engine.getSnapshot());
@@ -83,17 +102,30 @@ function bootstrapWeChatMinigame(): void {
       const eligible=result.score>0 && !result.protocol?.config.practice;
       if (eligible) adManager.finishRun();
       passiveAds.finishRun(eligible && result.defeatReason!=='manual_settle' && !result.assisted);
-      recordWeekly(result);
-      wxCollection.grantRun(result,runId);
-      wxCareer.recordRun(result,runId);
-      pendingScore=result.canRevive && adManager.canShow('revive_shield');
-      if (pendingScore && !saveCheckpoint({runId,pendingRank:result})) pendingScore=false;
+      recordWeekly(result, origin);
+      if (origin?.scope === 'ranked') wxCollection.grantRun(result,runId);
+      wxCareer.recordRun(result, runId, origin?.scope ?? 'legacy');
+      pendingScore = !protectCheckpoint && result.canRevive && adManager.canShow('revive_shield');
+      if (pendingScore && !saveCheckpoint({ runId, origin, pendingRank: result })) pendingScore = false;
       if (!pendingScore) {
-        rankManager.recordRun(result,profileManager.getProfile(),runId);
-        clearCheckpoint();
+        rankManager.recordRun(result, origin, runId);
+        clearActiveCheckpoint();
       }
     }
-  });
+  }, undefined, { read: readWxText, write: writeWxText },
+  WX_BUILD_POLICY.scope === 'private' ? () => origin?.seasonId ?? null : undefined);
+  // Only the explicitly enabled private entry point adopts the new combat
+  // rules. A standalone C build still handles storage, but cannot rank legacy
+  // physics as a new-rules run before P0-A has been integrated.
+  const p0Engine = engine as GameEngine & {
+    useCombatRuleset?: (ruleset: typeof COMBAT_RULESET) => boolean;
+    readonly checkpointRuleset?: string;
+    readonly checkpointIsLegacy?: boolean;
+  };
+  const usesCurrentRules = WX_BUILD_POLICY.scope === 'private' && p0Engine.useCombatRuleset?.(COMBAT_RULESET) === true;
+  const shortAvailable = P1_SHORT && usesCurrentRules;
+  const isShortHome = (snapshot: GameSnapshot) => shortAvailable && !legacyMenuVisible && snapshot.phase === 'MENU';
+  const usesShortSurface = (snapshot: GameSnapshot) => shortActive || isShortHome(snapshot);
   engine.enableHeroReactions();
   synth.setMuted(engine.getSnapshot().muted);
   synth.setBgmMuted(bgmMuted);
@@ -104,25 +136,39 @@ function bootstrapWeChatMinigame(): void {
     }, 180);
   }
 
-  if (rankManager.isProtocolUnlocked()) engine.unlockProtocol();
+  if (rankManager.isProtocolUnlocked() || engine.getSnapshot().protocolUnlocked) {
+    // Both old permanent flags came from verified Crisis V victories.
+    engine.setUnlockedTier(5);
+    engine.unlockProtocol();
+  }
+
+  function clearActiveCheckpoint(): void {
+    if (!shortActive && !protectCheckpoint) clearCheckpoint();
+  }
 
   function recordPendingScore() {
-    if (!pendingScore) return;
-    rankManager.recordRun(engine.getSnapshot(),profileManager.getProfile(),runId);
-    pendingScore=false;
-    clearCheckpoint();
+    if (shortActive || !pendingScore) return;
+    rankManager.recordRun(engine.getSnapshot(), origin, runId);
+    pendingScore = false;
+    clearActiveCheckpoint();
   }
   function checkpoint() {
-    if (!runId) return;
-    const payload=engine.saveCheckpoint();
-    if (payload && !saveCheckpoint({runId,payload})) {
-      clearCheckpoint();
-      wx?.showToast?.({title:'本局未能保存',icon:'none'});
+    if (shortActive || !runId || protectCheckpoint) return;
+    const payload = engine.saveCheckpoint();
+    if (payload && !saveCheckpoint({ runId, origin, payload })) {
+      wx?.showToast?.({ title: '本次未保存，上次存档仍保留', icon: 'none' });
     }
   }
-  function newRun() {
-    clearCheckpoint();
-    runId = Date.now().toString(36)+'-'+Math.random().toString(36).slice(2,10);
+
+  function newRun(startedAt = Date.now()) {
+    if (shortActive) return;
+    if (protectCheckpoint) {
+      if (backupCurrentCheckpoint()) protectCheckpoint = false;
+      else wx?.showToast?.({ title: '旧存档保留，新局暂不保存', icon: 'none' });
+    }
+    clearActiveCheckpoint();
+    origin = usesCurrentRules ? createRunOrigin(WX_BUILD_POLICY.scope, startedAt) : null;
+    runId = startedAt.toString(36) + '-' + Math.random().toString(36).slice(2,10);
     engine.bindRun(runId);
     adManager.resetRunCaps(runId);
     passiveAds.beginRun(runId);
@@ -130,6 +176,7 @@ function bootstrapWeChatMinigame(): void {
     hud.resetRun();
     checkpoint();
   }
+
   async function watch(placement:'extra_reroll'|'double_coins'|'revive_shield') {
     const id=runId;
     const ok=await adManager.show(placement,()=>{
@@ -151,12 +198,17 @@ function bootstrapWeChatMinigame(): void {
 
   hud = new WxCanvasHud({
     getTiles: () => engine.board.tiles,
+    ...(shortAvailable ? { onOpenSixWaveHome: () => {
+      legacyMenuVisible = false;
+      dirtyRender = true;
+    } } : {}),
     runId:()=>runId, adManager,
     trialStats:stats,
     onStartProtocol: config => {
+      const startedAt = Date.now();
       recordPendingScore();
       if(!engine.startProtocol(config)) return false;
-      synth.unlock(); synth.playUiClick(); newRun();
+      synth.unlock(); synth.playUiClick(); newRun(startedAt);
       return true;
     },
     onChooseProtocol:id=>{ if(engine.chooseProtocol(id)) synth.playUiClick(); },
@@ -182,11 +234,12 @@ function bootstrapWeChatMinigame(): void {
     canAdvertise:p=>adManager.canShow(p),
     onAdvertise:p=>{ void watch(p); },
     onStartMode: (mode, crisisTier) => {
+      const startedAt = Date.now();
       synth.unlock();
       synth.playUiClick();
       recordPendingScore();
       engine.startGame(mode, { crisisTier, promptStarter: mode === 'roguelite' });
-      newRun();
+      newRun(startedAt);
     },
     onSelectStarter: (id) => {
       synth.unlock();
@@ -231,10 +284,11 @@ function bootstrapWeChatMinigame(): void {
       synth.unlock();
       synth.playUiClick();
       recordPendingScore();
-      clearCheckpoint();
-      runId='';
+      clearActiveCheckpoint();
+      runId = '';
       const finished=engine.getSnapshot().phase==='GAME_OVER';
       engine.returnToMenu();
+      origin = null;
       hud.resetRun();
       passiveAds.update('other');
       if (finished) passiveAds.tryInterstitial();
@@ -294,71 +348,124 @@ function bootstrapWeChatMinigame(): void {
     },
     isRewardedAdAvailable: () => adManager.canShow('extra_reroll'),
     onWatchAdReroll: () => { void watch('extra_reroll'); },
-    getLocalRanks: (mode) => rankManager.getLocalEntries(mode),
+    getLocalRanks: (mode, source, season) => rankManager.getLocalEntries(mode, source, season),
     hasFriendRankSupport: () => rankManager.hasFriendRankSupport(),
+    isFriendSyncEnabled: () => rankManager.isFriendSyncEnabled(),
+    setFriendSyncEnabled: enabled => rankManager.setFriendSyncEnabled(enabled),
+    canConfirmFriendSync: () => typeof wx?.showModal === 'function',
+    confirmFriendSync: onConfirm => wx?.showModal?.({
+      title: '本次加入好友榜？',
+      content: '只在你打开好友榜时，同步当季本机正式最佳成绩并读取同榜好友成绩。可随时退出；重开游戏后默认仅本机。已同步的记录不会自动删除。',
+      confirmText: '加入',
+      cancelText: '仅本机',
+      success: result => { if (result?.confirm) onConfirm(); },
+    }),
     requestFriendRank: (mode, w, h) => rankManager.requestFriendRender(mode, w, h),
     getFriendRankCanvas: () => rankManager.getSharedCanvas(),
+    getRunOrigin: () => origin,
+    getCombatRulesetLabel: () => p0Engine.checkpointRuleset ?? LEGACY_COMBAT_RULESET,
     getMetaState: () => engine.getMetaState(),
     getAffinityPerks: () => computeMetaBonuses(engine.getMetaState()).affinityPerks,
-    getPlayerProfile: () => profileManager.getProfile(),
-    getPlayerAvatarImage: () => profileManager.getAvatarImage(),
-    syncAuthButtonRect: (rect) => profileManager.syncAuthButton(rect),
-    onShareScore: (snap) => {
-      synth.unlock();
-      synth.playUiClick();
-      const tierLabel =
-        ['I', 'II', 'III', 'IV', 'V'][Math.max(0, Math.min(4, snap.crisisTier - 1))] ?? 'I';
-      const modeLabel = (snap.assisted ? '辅助局 · ' : snap.protocol?.config.practice ? '复盘 · ' : '') +
-        (snap.protocol ? '逆火协议 '+snap.protocol.heat+' 热' : snap.mode === 'zen' ? '禅意解压' : `肉鸽危机${tierLabel}`);
-      const scoreNum = Math.max(0, Math.floor(snap.score));
-      const title = snap.victoryAchieved
-        ? `我在《霓虹爆裂》${modeLabel}通关拿到 ${scoreNum} 分！快来挑战`
-        : `我在《霓虹爆裂》${modeLabel}打到第 ${snap.wave} 波，得分 ${scoreNum}！来比比谁更强`;
-      if (wx && typeof wx.shareAppMessage === 'function') {
-        try {
-          wx.shareAppMessage({ title });
-        } catch {
-          wx.showToast?.({ title: '请点击右上角「···」转发给好友', icon: 'none' });
-        }
-      } else {
-        wx?.showToast?.({ title: '请在微信客户端内分享给好友', icon: 'none' });
-      }
-    },
+    getPlayerProfile: () => localProfile,
+    getPlayerAvatarImage: () => null,
+    syncAuthButtonRect: () => {},
   });
 
-  const saved=loadCheckpoint<{runId:string;payload?:string;pendingRank?:GameSnapshot}>();
-  if (saved) {
-    const validId=typeof saved.runId==='string' && !!saved.runId;
-    if (validId && saved.pendingRank?.phase==='GAME_OVER') {
-      const result=saved.pendingRank;
-      if ((result.mode==='zen' || result.mode==='roguelite') && (!result.protocol || result.protocol.config)) {
-        rankManager.recordRun(result,profileManager.getProfile(),saved.runId);
-      }
-      clearCheckpoint();
-    } else if(validId && typeof saved.payload==='string' &&
-       engine.restoreCheckpoint(saved.payload)) {
-      runId=saved.runId;
-      engine.bindRun(runId);
-      adManager.resetRunCaps(runId);
-      passiveAds.beginRun(runId);
-      firstCast=!engine.getSnapshot().overdriveArmed;
-      hud.pauseOnRecovery();
-    } else clearCheckpoint();
+  const shortHud = new WxSixWaveHud({
+    start: () => {
+      if (!shortAvailable || shortActive || engine.getSnapshot().phase !== 'MENU') return;
+      shortActive = true;
+      if (!engine.startSixWavePractice()) { shortActive = false; return; }
+      shortHud.reset();
+      legacyMenuVisible = false;
+      synth.unlock();
+      synth.setPaused(false);
+      synth.playUiClick();
+      applyViewport();
+    },
+    pick: id => {
+      if (shortActive && engine.chooseSixWavePractice(id)) synth.playUiClick();
+    },
+    retry: () => {
+      if (!shortActive || !engine.replaySixWavePractice()) return;
+      shortHud.reset();
+      synth.setPaused(false);
+      synth.playUiClick();
+    },
+    abandon: () => {
+      if (!shortActive || !engine.settleSixWavePractice()) return;
+      shortHud.reset();
+      synth.setPaused(false);
+    },
+    home: () => {
+      if (!shortActive) return;
+      engine.returnToMenu(); // The practice exit is not the legacy onReturnMenu handler.
+      shortActive = false;
+      legacyMenuVisible = false;
+      lastPhase = 'MENU'; // Do not persist an unrelated old checkpoint on this transition.
+      shortHud.reset();
+      synth.setPaused(false);
+      applyViewport();
+    },
+    legacy: () => { if (!shortActive) legacyMenuVisible = true; },
+    pause: paused => { synth.setPaused(paused); },
+    finishShot: () => { if (shortActive) engine.quickFinishVolley(); },
+  });
+
+  const saved = loadCheckpoint<{ runId?: unknown; origin?: unknown; payload?: unknown; pendingRank?: GameSnapshot }>();
+  const savedOrigin = isRunOrigin(saved?.origin) && saved.origin.scope === WX_BUILD_POLICY.scope &&
+    saved.origin.startedAt <= Date.now() ? saved.origin : null;
+  const validId = typeof saved?.runId === 'string' && !!saved.runId;
+  const settled = saved?.pendingRank;
+  if (usesCurrentRules && saved && validId && savedOrigin && settled?.phase === 'GAME_OVER' &&
+      (settled.mode === 'zen' || settled.mode === 'roguelite') &&
+      Number.isSafeInteger(settled.score) && settled.score >= 0 &&
+      Number.isSafeInteger(settled.wave) && settled.wave >= 1 &&
+      (!settled.protocol || (settled.protocol.config && typeof settled.protocol.config.levels === 'object' &&
+        Array.isArray(settled.protocol.config.buffs)))) {
+    rankManager.recordRun(settled, savedOrigin, saved.runId as string);
+    clearActiveCheckpoint();
+  } else if (saved && validId && typeof saved.payload === 'string' && engine.restoreCheckpoint(saved.payload)) {
+    runId = saved.runId as string;
+    origin = usesCurrentRules && p0Engine.checkpointRuleset === COMBAT_RULESET &&
+      !p0Engine.checkpointIsLegacy ? savedOrigin : null;
+    if (!origin) protectCheckpoint = !backupCurrentCheckpoint();
+    engine.bindRun(runId);
+    adManager.resetRunCaps(runId);
+    passiveAds.beginRun(runId);
+    firstCast = !engine.getSnapshot().overdriveArmed;
+    hud.pauseOnRecovery();
+  } else if (checkpointHasData()) {
+    protectCheckpoint = true;
+    wx?.showToast?.({ title: '旧存档暂不能恢复，原件已保留', icon: 'none' });
   }
 
   let activeTouchId: number | null = null;
   let hidden = false;
   let dirtyRender = true;
 
+  const shortPlayablePoint = (p: { x: number; y: number }) =>
+    p.x >= 0 && p.x <= BOARD_WIDTH && p.y >= 0 && p.y <= BOARD_HEIGHT;
   const onTouchStart = (ev: WxTouchEvent): void => {
     dirtyRender = true;
     const touch = ev.changedTouches?.[0] ?? ev.touches?.[0];
-    if (!touch || activeTouchId!==null || hud.hero.pressed || hidden || adManager.isShowing() || passiveAds.isShowing()) return;
+    if (!touch || activeTouchId !== null || hidden) return;
+    const initial = engine.getSnapshot();
+    if (usesShortSurface(initial)) {
+      if (shortHud.tap(touch.clientX, touch.clientY)) return;
+      if (!shortActive || initial.phase !== 'AIMING' || shortHud.blocks(initial)) return;
+      const p = renderer.clientToLogical(touch.clientX, touch.clientY);
+      if (!shortPlayablePoint(p)) return;
+      activeTouchId = touch.identifier;
+      if (p.y < LAUNCH_Y - 12) engine.updateAim(p.x, p.y);
+      return; // Never send a short-run touch through the legacy inspector.
+    }
+    if (hud.hero.pressed || adManager.isShowing() || passiveAds.isShowing()) return;
     synth.unlock();
     if (hud.hero.begin(touch.clientX,touch.clientY,touch.identifier)) return;
     if (hud.handleTapScreen(touch.clientX, touch.clientY)) {
       activeTouchId = null;
-      checkpoint();
+      if (!usesShortSurface(engine.getSnapshot())) checkpoint();
       return;
     }
     const snap = engine.getSnapshot();
@@ -389,6 +496,14 @@ function bootstrapWeChatMinigame(): void {
     dirtyRender = true;
     const touch = ev.touches?.find((t) => t.identifier === activeTouchId) ?? ev.changedTouches?.find((t)=>t.identifier===activeTouchId);
     if (!touch) return;
+    if (shortActive) {
+      const snapshot = engine.getSnapshot();
+      if (snapshot.phase !== 'AIMING' || shortHud.blocks(snapshot)) return;
+      const p = renderer.clientToLogical(touch.clientX, touch.clientY);
+      if (shortPlayablePoint(p) && p.y < LAUNCH_Y - 10) engine.updateAim(p.x, p.y);
+      else engine.cancelAim();
+      return;
+    }
     if (hud.inspector.onMove(activeTouchId, touch.clientX, touch.clientY)) {
       engine.cancelAim();
       return;
@@ -405,12 +520,21 @@ function bootstrapWeChatMinigame(): void {
 
   const onTouchEnd = (ev: WxTouchEvent): void => {
     dirtyRender = true;
-    for (const t of ev.changedTouches ?? []) hud.hero.end(t.identifier);
+    if (!shortActive) for (const t of ev.changedTouches ?? []) hud.hero.end(t.identifier);
     if (activeTouchId === null) return;
     const ended = ev.changedTouches?.find((t) => t.identifier === activeTouchId);
     if (!ended) return;
     const endedId = activeTouchId;
     activeTouchId = null;
+    if (shortActive) {
+      const snapshot = engine.getSnapshot();
+      const p = renderer.clientToLogical(ended.clientX, ended.clientY);
+      if (snapshot.phase === 'AIMING' && !shortHud.blocks(snapshot) && shortPlayablePoint(p) && p.y < LAUNCH_Y - 10) {
+        engine.updateAim(p.x, p.y);
+        engine.launchAim();
+      } else engine.cancelAim();
+      return;
+    }
     if (hud.inspector.endPress(endedId)) {
       engine.cancelAim();
       return;
@@ -432,8 +556,10 @@ function bootstrapWeChatMinigame(): void {
 
   const onTouchCancel = (): void => {
     activeTouchId = null;
-    hud.hero.end();
-    hud.inspector.cancel();
+    if (!shortActive) {
+      hud.hero.end();
+      hud.inspector.cancel();
+    }
     engine.cancelAim();
   };
 
@@ -445,18 +571,21 @@ function bootstrapWeChatMinigame(): void {
     wx.onHide?.(() => {
       hidden = true;
       stats?.pause();
-      passiveAds.setHidden(true);
+      const snapshot = engine.getSnapshot();
+      if (!usesShortSurface(snapshot)) passiveAds.setHidden(true);
       onTouchCancel();
-      checkpoint();
+      if (shortActive) {
+        if (snapshot.phase === 'AIMING' || snapshot.phase === 'FIRING') shortHud.setPaused(true);
+      } else if (!isShortHome(snapshot)) checkpoint();
       synth.setPaused(true);
-      profileManager.syncAuthButton(null);
     });
     wx.onShow?.(() => {
       hidden = false;
       dirtyRender = true;
-      passiveAds.setHidden(false);
+      const snapshot = engine.getSnapshot();
+      if (!usesShortSurface(snapshot)) passiveAds.setHidden(false);
       applyViewport();
-      synth.setPaused(false);
+      synth.setPaused(shortActive && shortHud.isPaused);
     });
     wx.onAudioInterruptionBegin?.(() => {
       synth.setPaused(true);
@@ -475,20 +604,7 @@ function bootstrapWeChatMinigame(): void {
         applyViewport();
       }, 120);
     });
-    try {
-      wx.showShareMenu?.({
-        withShareTicket: true,
-        menus: ['shareAppMessage', 'shareTimeline'],
-      });
-      wx.onShareAppMessage?.(() => ({
-        title: '霓虹爆裂 · 弹珠肉鸽，一发清屏超解压！',
-      }));
-      wx.onShareTimeline?.(() => ({
-        title: '霓虹爆裂 · 弹珠肉鸽解压小游戏',
-      }));
-    } catch {
-      // Ignore outside WeChat share runtime
-    }
+
   }
 
   const ctx = canvas.getContext('2d');
@@ -506,7 +622,9 @@ function bootstrapWeChatMinigame(): void {
     }
 
     const snapBefore = engine.getSnapshot();
-    const playing = !adManager.isShowing() && !hud.isBlockingPlayfield(snapBefore);
+    const playing = usesShortSurface(snapBefore)
+      ? shortActive && !shortHud.blocks(snapBefore)
+      : !adManager.isShowing() && !hud.isBlockingPlayfield(snapBefore);
     // Throttle static menus/modals to ~24fps to cut idle CPU while keeping touch instant.
     const isActiveGameplay = playing && (snapBefore.phase === 'FIRING' || snapBefore.phase === 'AIMING');
     if (!isActiveGameplay && !dirtyRender && now - lastRenderTs < 42) {
@@ -532,7 +650,7 @@ function bootstrapWeChatMinigame(): void {
       }
     }
 
-    if (hud.inspector.tick(now)) {
+    if (!usesShortSurface(snapBefore) && hud.inspector.tick(now)) {
       engine.cancelAim();
     }
     if (stats) {
@@ -555,9 +673,9 @@ function bootstrapWeChatMinigame(): void {
       if (lastPhase==='FIRING') firstCast=true;
       lastPhase=snap.phase;
       dirtyRender = true;
-      checkpoint();
+      if (!usesShortSurface(snap)) checkpoint();
     }
-    hud.hero.setAim(engine.aimPreview.valid ? engine.aimPreview.angle : null);
+    if (!usesShortSurface(snap)) hud.hero.setAim(engine.aimPreview.valid ? engine.aimPreview.angle : null);
     try {
       renderer.render(engine, dt, snap);
     } catch (err) {
@@ -570,16 +688,20 @@ function bootstrapWeChatMinigame(): void {
     if (ctx) {
       try {
         const m = renderer.getLayoutMetrics();
-        hud.render(ctx, snap, { ...m, ...insets });
+        if (usesShortSurface(snap)) {
+          shortHud.render(ctx, { ...m, ...insets }, snap, engine.board.tiles);
+        } else {
+          hud.render(ctx, snap, { ...m, ...insets });
+          if (hud.collectionVisible && !adManager.isShowing()) {
+            // Only use the spare space below the sheet, never shrink the controls.
+            const top=Math.ceil(m.offsetY + 640*m.scale + 8);
+            const height=Math.floor(m.cssHeight - insets.safeBottom - top - 8);
+            const width=Math.min(360, Math.floor(m.cssWidth)-32);
+            passiveAds.update('collection', height>=64 && width>=280
+              ? {left:Math.floor((m.cssWidth-width)/2),top,width,height} : undefined);
+          } else passiveAds.update(snap.phase==='GAME_OVER' ? 'results' : 'other');
+        }
         if (stats) stats.painted(Date.now());
-        if (hud.collectionVisible && !adManager.isShowing()) {
-          // Only use the spare space below the sheet, never shrink the controls.
-          const top=Math.ceil(m.offsetY + 640*m.scale + 8);
-          const height=Math.floor(m.cssHeight - insets.safeBottom - top - 8);
-          const width=Math.min(360, Math.floor(m.cssWidth)-32);
-          passiveAds.update('collection', height>=64 && width>=280
-            ? {left:Math.floor((m.cssWidth-width)/2),top,width,height} : undefined);
-        } else passiveAds.update(snap.phase==='GAME_OVER' ? 'results' : 'other');
       } catch (err) {
         if (!hudErrorMsg) {
           const e = err instanceof Error ? `${eName(err)}: ${err.message}\n${(err.stack || '').slice(0, 260)}` : String(err);

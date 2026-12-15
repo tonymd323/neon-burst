@@ -1,4 +1,4 @@
-import { getWeeklyConfig, weeklyBest, weeklyTitle } from './wxWeekly';
+import { getWeeklyConfig, legacyWeeklyBest, weeklyBest, weeklyTitle } from './wxWeekly';
 import { BALL_SKIN_LIST, EQUIP_LIST, HERO_LIST, HERO_DEFS, EQUIP_DEFS } from '../game/meta';
 import { analyzeDefeat, getActiveRelicSynergies, getRelicSynergyHint, TRAP_DETAILS } from '../game/mechanics';
 import { OATHS, BUFFS, CONTRACTS, PRESETS, TRAPS, RELICS, protocolError, protocolHeat, type ProtocolConfig } from '../game/protocol';
@@ -57,12 +57,14 @@ export class ProtocolSetup {
   private tab = 0;
   private page = 0;
   private weeklyRecord: number | null = null;
+  private olderWeeklyRecord: number | null = null;
   private note = '';
   private until = 0;
 
   open(meta: MetaState, from?: ProtocolConfig) {
     this.tab = this.page = this.until = 0;
     this.weeklyRecord = weeklyBest();
+    this.olderWeeklyRecord = legacyWeeklyBest();
     let last = from;
     try { last ??= JSON.parse(readLocal(lastKey) ?? 'null'); } catch { /* discard obsolete preset */ }
     this.config = {
@@ -148,7 +150,8 @@ export class ProtocolSetup {
       box(c,20,y,360,54,'#143b48','#28888a');
       label(c,weeklyTitle(),34,y+16,14,aqua);
       label(c,HERO_DEFS[week.hero!].name+' · '+EQUIP_DEFS[week.weapon!].name,34,y+37,11,'#c0edea','left',216);
-      label(c,this.weeklyRecord ? '最佳 '+this.weeklyRecord+' 发  ›' : '同局挑战  ›',366,y+27,14,aqua,'right');
+      label(c,this.weeklyRecord ? '本机 '+this.weeklyRecord+' 发  ›'
+        : this.olderWeeklyRecord ? '旧版 '+this.olderWeeklyRecord+' 发  ›' : '同局挑战  ›',366,y+27,13,aqua,'right');
       add(20,y,360,54,()=>start(getWeeklyConfig()));
     }
     action(c,add,20,510,86,35,'清空',()=>{config.levels={};config.buffs=[];this.until=0;});

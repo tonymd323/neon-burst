@@ -1,3 +1,6 @@
+import { WX_BUILD_POLICY, type WxRunOrigin } from './wxRunPolicy';
+import { isWeeklyRun, weeklyBest } from './wxWeekly';
+import { getActiveStorageSeasonId, getSeasonWindow } from '../game/season';
 import { coreLight } from '../render/overdriveArt';
 const impactText: Record<string,string> = {
   thunder_core:'从主球击中处放电，最多连跳 3 次',
@@ -97,6 +100,7 @@ export interface WxHudCallbacks {
   canAdvertise: (placement: 'revive_shield' | 'double_coins') => boolean;
   onAdvertise: (placement: 'revive_shield' | 'double_coins') => void;
   onStartMode: (mode: GameMode, crisisTier: number) => void;
+  onOpenSixWaveHome?: () => void;
   onSelectStarter: (id: StarterCoreId) => void;
   onSelectPerk: (id: PerkId) => void;
   onRerollPerks: () => void;
@@ -118,7 +122,13 @@ export interface WxHudCallbacks {
   onUpgradeEquip: (id: EquipId) => boolean;
   onWatchAdReroll?: () => void;
   isRewardedAdAvailable?: () => boolean;
-  getLocalRanks: (mode: RankedMode | 'assisted') => LocalRankEntry[];
+  getLocalRanks: (mode: RankedMode | 'assisted', source?: 'current' | 'legacy', seasonId?: string) => LocalRankEntry[];
+  isFriendSyncEnabled?: () => boolean;
+  setFriendSyncEnabled?: (enabled: boolean) => boolean;
+  canConfirmFriendSync?: () => boolean;
+  confirmFriendSync?: (onConfirm: () => void) => void;
+  getRunOrigin?: () => WxRunOrigin | null;
+  getCombatRulesetLabel?: () => string;
   hasFriendRankSupport: () => boolean;
   requestFriendRank: (mode: RankedMode, width: number, height: number) => HTMLCanvasElement | null;
   getFriendRankCanvas: () => HTMLCanvasElement | null;
@@ -290,7 +300,8 @@ export class WxCanvasHud {
   private workshopTab: 'heroes' | 'weapons' | 'charms' = 'heroes';
   private buildTab: 'build' | 'monsters' | 'synergies' = 'build';
   private codexPage = 0;
-  private rankSource: 'local' | 'friends' = 'local';
+  private rankSource: 'local' | 'archive' | 'legacy' | 'friends' = 'local';
+  private archivedSeason = 0;
   private rankMode: RankedMode = 'roguelite';
 
   constructor(callbacks: WxHudCallbacks) {
@@ -660,8 +671,12 @@ export class WxCanvasHud {
       ctx.textBaseline = 'middle';
       ctx.fillStyle = '#7dffb3';
       ctx.font = `800 12px ${FONT_UI}`;
-      ctx.fillText('微信登录', 89, topBarMid + 0.5);
-      setLogicalAuthRect(16, topBarY, 146, topBarH);
+      if (this.callbacks.onOpenSixWaveHome) {
+        ctx.fillText('回六波短局', 89, topBarMid + 0.5);
+        addHit(16, topBarY, 146, topBarH, this.callbacks.onOpenSixWaveHome);
+      } else {
+        ctx.fillText('本机玩家', 89, topBarMid + 0.5);
+      }
     }
 
     traceRoundedRect(ctx, 168, topBarY, 80, topBarH, 15);
@@ -687,7 +702,7 @@ export class WxCanvasHud {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#8ef6ff';
     ctx.font = `800 11.5px ${FONT_UI}`;
-    ctx.fillText('排行榜', drewTrophy ? 285 : 298, topBarMid + 0.5);
+    ctx.fillText('本机记录', drewTrophy ? 285 : 298, topBarMid + 0.5);
     addHit(254, topBarY, 88, topBarH, () => {
       this.openRank('roguelite');
     });
@@ -2201,8 +2216,10 @@ export class WxCanvasHud {
     const tint=win?'#ffdf74':'#ff8290', runId=cb.runId();
     const why=s.defeatReason==='boss_enrage'?'首领狂暴':s.defeatReason==='boss_breach'?'首领突破':
       s.defeatReason==='manual_settle'?'主动结算':s.defeatReason==='health_depleted'?'核心耗尽':'凯旋结算';
-    const weekly=p && isWeeklyConfig(p.config);
-    const status=p?.config.practice?(s.protocolUnlocked?'复盘':'试玩'):s.assisted?'辅助局':p?'正式挑战':'';
+    const weekly = p && isWeeklyRun(p.config, cb.getRunOrigin?.());
+    const currentWeek = weekly && isWeeklyConfig(p.config);
+    const status=p?.config.practice?(s.protocolUnlocked?'复盘':'试玩'):s.assisted?'辅助局':
+      WX_BUILD_POLICY.scope === 'private' ? '私测不入榜' : p?'正式挑战':'';
     const mode=p?(weekly?'本周逆火 · ':'逆火协议 · ')+p.heat+' 热':s.mode==='zen'?'禅意泼墨':'危机 '+romanTier(s.crisisTier);
     box(c,23,20,354,598,'#161d39',tint,20);
     label(c,[mode,status].filter(Boolean).join('  /  '),200,48,14,tint,'center');
@@ -2224,25 +2241,32 @@ export class WxCanvasHud {
     } else {
       label(c,p ? '种子 '+p.seed : s.topPerksSummary,200,347,12,'#9aaedc','center',310);
     }
-    action(c,add,40,382,320,49,weekly?'再战本周同局':'再来一局',()=>{
-      if (p) cb.onStartProtocol({...p.config,seed:weekly?p.seed:undefined,practice:WX_TRIAL && !s.protocolUnlocked});
+    action(c,add,40,382,320,49,currentWeek?'再战本周同局':weekly?'重打旧周（练习）':'再来一局',()=>{
+      if (p) cb.onStartProtocol({
+        ...p.config, seed: weekly ? p.seed : undefined,
+        practice: p.config.practice || (weekly && !currentWeek) || (WX_TRIAL && !s.protocolUnlocked),
+      });
       else cb.onStartMode(s.mode,s.crisisTier);
     },'#c4ff17',INK_BORDER,16);
     if (p) {
       action(c,add,40,442,156,42,'战斗复盘',()=>{this.overlay='review';});
       action(c,add,204,442,156,42,'调整协议',()=>this.showSetup(p.config));
     }
-    action(c,add,40,496,156,42,'排行榜',()=>this.openRank(p?'protocol':s.mode));
-    action(c,add,204,496,156,42,'分享战绩',()=>cb.onShareScore?.(s),'#134436','#8efec5');
+    action(c,add,40,496,cb.onShareScore?156:320,42,'本机记录',()=>this.openRank(p?'protocol':s.mode, cb.getRunOrigin?.()));
+    if (cb.onShareScore) action(c,add,204,496,156,42,'分享战绩',()=>cb.onShareScore?.(s),'#134436','#8efec5');
     action(c,add,40,550,320,42,'返回大厅',cb.onReturnMenu);
   }
 
-  private openRank(mode: RankedMode): void {
+  private openRank(mode: RankedMode, run?: WxRunOrigin | null): void {
     this.showAssisted = false;
     this.rankMode = mode;
+    this.rankSource = 'local';
     this.overlay = 'rank';
-    if (this.rankSource === 'friends') {
-      this.callbacks.requestFriendRank(this.rankMode, 680, 780);
+    const start = Number(run?.seasonId.slice(1));
+    const current = Number(getActiveStorageSeasonId().slice(1));
+    if (Number.isSafeInteger(start) && start >= 0 && start < current) {
+      this.rankSource = 'archive';
+      this.archivedSeason = start;
     }
   }
 
@@ -2263,60 +2287,48 @@ export class WxCanvasHud {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#ffea28';
     ctx.font = `900 18px ${FONT_UI}`;
-    ctx.fillText('霓虹排行榜', 30, 50);
+    ctx.fillText('霓虹战绩', 30, 50);
 
-    if (!profile.authorized) {
-      traceRoundedRect(ctx, 214, 36, 114, 28, 10);
-      ctx.fillStyle = '#0e3b28';
-      ctx.fill();
-      ctx.strokeStyle = '#07c160';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-      ctx.textAlign = 'center';
-      ctx.fillStyle = '#7dffb3';
-      ctx.font = `800 11.5px ${FONT_UI}`;
-      ctx.fillText('微信登录', 271, 50);
-      setLogicalAuthRect(214, 36, 114, 28);
-    } else {
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#7dffb3';
-      ctx.font = `800 11px ${FONT_UI}`;
-      ctx.fillText(fitSingleLineText(ctx, `已登录 · ${profile.nickName}`, 186), 328, 50);
-    }
+    ctx.textAlign = 'right';
+    ctx.fillStyle = '#9ecbd8';
+    ctx.font = `700 10.5px ${FONT_UI}`;
+    const rule = this.callbacks.getCombatRulesetLabel?.() ?? '本地规则';
+    ctx.fillText(fitSingleLineText(ctx, rule + (WX_BUILD_POLICY.scope === 'private' ? ' · 私测不入榜' : ''), 193), 328, 50);
 
     drawButton(ctx, 338, 36, 32, 28, '✕', '#263052', '#ffffff', INK_BORDER, 14, 9);
     addHit(334, 32, 40, 36, () => {
       this.overlay = 'none';
     });
 
-    // Source tabs: Local vs WeChat Friends
-    const srcW = 166;
-    const sources: Array<{ id: 'local' | 'friends'; label: string }> = [
-      { id: 'local', label: '本地战绩榜' },
-      { id: 'friends', label: '微信好友榜' },
+    // New local records and old history never share a list. Private
+    // builds don't render a friend or account permission entry point.
+    if (this.rankSource === 'friends' && !this.callbacks.hasFriendRankSupport()) this.rankSource = 'local';
+    const lastEnded = Math.max(0, Number(getActiveStorageSeasonId().slice(1)) - 1);
+    const sources: Array<{ id: 'local' | 'archive' | 'legacy' | 'friends'; label: string }> = [
+      { id: 'local', label: WX_BUILD_POLICY.scope === 'private' ? '本机私测记录' : '当季本机战绩' },
+      { id: 'archive', label: '旧周归档' },
+      { id: 'legacy', label: '1.1.9 原版历史' },
     ];
+    if (this.callbacks.hasFriendRankSupport()) sources.push({ id: 'friends', label: '微信好友榜' });
+    const srcW = (344 - (sources.length - 1) * 8) / sources.length;
     for (let i = 0; i < sources.length; i++) {
       const s = sources[i]!;
-      const sx = 28 + i * (srcW + 12);
+      const sx = 28 + i * (srcW + 8);
       const active = this.rankSource === s.id;
-      drawButton(
-        ctx,
-        sx,
-        74,
-        srcW,
-        30,
-        s.label,
-        active ? '#00c9b7' : '#202848',
-        active ? INK_BORDER : '#c5d4f5',
-        INK_BORDER,
-        12.5,
-        9,
-      );
+      drawButton(ctx, sx, 74, srcW, 30, s.label, active ? '#00c9b7' : '#202848',
+        active ? INK_BORDER : '#c5d4f5', INK_BORDER, 12.5, 9);
       addHit(sx, 74, srcW, 30, () => {
-        this.rankSource = s.id;
-        this.showAssisted=false;
-        if (s.id === 'friends') {
-          this.callbacks.requestFriendRank(this.rankMode, 680, 780);
+        const select = () => {
+          this.rankSource = s.id;
+          if (s.id === 'archive') this.archivedSeason = lastEnded;
+          this.showAssisted = false;
+          if (s.id === 'friends') this.callbacks.requestFriendRank(this.rankMode, 680, 780);
+        };
+        if (s.id !== 'friends' || this.callbacks.isFriendSyncEnabled?.()) select();
+        else if (this.callbacks.canConfirmFriendSync?.()) {
+          this.callbacks.confirmFriendSync?.(() => {
+            if (this.overlay === 'rank' && this.callbacks.setFriendSyncEnabled?.(true)) select();
+          });
         }
       });
     }
@@ -2324,7 +2336,7 @@ export class WxCanvasHud {
     const modes: Array<{id:RankedMode|'assisted';label:string}> = [
       {id:'roguelite',label:'危机'},{id:'zen',label:'禅意'},{id:'protocol',label:'逆火'},
     ];
-    if (this.rankSource==='local') modes.push({id:'assisted',label:'辅助'});
+    if (this.rankSource!=='friends') modes.push({id:'assisted',label:'辅助'});
     const width=(348+6)/modes.length-6;
     modes.forEach((m,i)=>{
       const active=this.showAssisted ? m.id==='assisted' : m.id===this.rankMode;
@@ -2337,21 +2349,34 @@ export class WxCanvasHud {
     });
 
     const listX = 26;
-    const listY = 150;
+    const listY = this.rankSource === 'archive' ? 184 : 150;
     const listW = BOARD_WIDTH - 52;
-    const listH = 432;
+    const listH = 582 - listY;
+    if (this.rankSource === 'archive') {
+      this.archivedSeason = Math.max(0, Math.min(lastEnded, this.archivedSeason));
+      const season = getSeasonWindow(this.archivedSeason);
+      const personalBest = this.archivedSeason > 0 && Number.isFinite(season.startsAtMs)
+        ? weeklyBest(season.startsAtMs) : null;
+      label(ctx, season.shortLabel + ' 本机归档' + (personalBest ? ' · 逆火 ' + personalBest + ' 发' : ''),
+        BOARD_WIDTH / 2, 161, 12, '#a7cfe1', 'center', 240);
+      action(ctx, addHit, 26, 147, 48, 29, '‹', this.archivedSeason > 0 ? () => { this.archivedSeason--; } : null);
+      action(ctx, addHit, 326, 147, 48, 29, '›', this.archivedSeason < lastEnded ? () => { this.archivedSeason++; } : null);
+    }
 
-    if (this.rankSource === 'local') {
-      const entries = this.callbacks.getLocalRanks(this.showAssisted?'assisted':this.rankMode);
+    if (this.rankSource !== 'friends') {
+      const entries = this.callbacks.getLocalRanks(
+        this.showAssisted?'assisted':this.rankMode, this.rankSource === 'legacy' ? 'legacy' : 'current',
+        this.rankSource === 'archive' ? 's' + this.archivedSeason : undefined,
+      );
       if (entries.length === 0) {
         ctx.textAlign = 'center';
         ctx.fillStyle = '#9cb0d8';
         ctx.font = `700 13px ${FONT_UI}`;
-        ctx.fillText('暂无本地战绩，完成一局即可上榜！', BOARD_WIDTH * 0.5, listY + 140);
+        ctx.fillText(this.rankSource === 'legacy' ? '无原版历史；旧数据只读' : '暂无本机记录', BOARD_WIDTH * 0.5, listY + 140);
       } else {
         const rowH = 44;
         const gap = 7;
-        const maxRows = Math.min(entries.length, 8);
+        const maxRows = Math.min(entries.length, Math.floor((listH + gap) / (rowH + gap)));
         for (let i = 0; i < maxRows; i++) {
           const e = entries[i]!;
           const ry = listY + i * (rowH + gap);
@@ -2365,7 +2390,7 @@ export class WxCanvasHud {
           ctx.textAlign = 'center';
           ctx.fillStyle = i === 0 ? '#ffea28' : i === 1 ? '#dce8ff' : i === 2 ? '#ffb870' : '#8ea3cc';
           ctx.font = `900 13px ${FONT_UI}`;
-          ctx.fillText(`#${i + 1}`, listX + 20, ry + rowH * 0.5);
+          ctx.fillText(String(i + 1), listX + 20, ry + rowH * 0.5);
 
           const scoreStr = e.heat!==undefined ? e.heat+' 热' : formatNum(e.score);
           ctx.textAlign = 'right';
@@ -2409,8 +2434,14 @@ export class WxCanvasHud {
         ctx.fillText('查看微信好友排行榜', BOARD_WIDTH * 0.5, listY + 148);
         ctx.fillStyle = '#7bf5ff';
         ctx.font = `700 11.5px ${FONT_UI}`;
-        ctx.fillText('（当前可切换至「本地战绩榜」）', BOARD_WIDTH * 0.5, listY + 180);
+        ctx.fillText('本机战绩仍可正常查看', BOARD_WIDTH * 0.5, listY + 180);
       }
+    }
+    if (this.callbacks.isFriendSyncEnabled?.()) {
+      action(ctx, addHit, 48, 586, BOARD_WIDTH - 96, 29, '退出好友同步', () => {
+        this.callbacks.setFriendSyncEnabled?.(false);
+        this.rankSource = 'local';
+      }, '#243052', '#b7d4f5', 12);
     }
   }
 
@@ -2432,7 +2463,10 @@ export class WxCanvasHud {
     ctx.fillStyle = '#ffffff';
     ctx.font = `900 20px ${FONT_UI}`;
     ctx.fillText('游戏暂停', BOARD_WIDTH * 0.5, 186);
-    label(ctx,'v1.1.9',344,184,11,'#a7b5d0','right');
+    label(ctx, 'v1.1.9',344,184,11,'#a7b5d0','right');
+    if (WX_BUILD_POLICY.scope === 'private') {
+      label(ctx, (this.callbacks.getCombatRulesetLabel?.() ?? '私测') + ' · 不入榜', 200, 208, 10.5, '#a7b5d0', 'center', 284);
+    }
     stats?.lines().forEach((line,i)=>label(ctx,line,200,508+i*22,12,'#b3c1df','center',288));
     const simple=this.callbacks.reduced();
     const bgmOff = this.callbacks.bgmMuted?.() ?? false;

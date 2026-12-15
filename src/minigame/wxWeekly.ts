@@ -1,11 +1,13 @@
 import type { GameSnapshot } from '../game/types';
 import { protocolHeat, type ProtocolConfig } from '../game/protocol';
 import { readWxText, writeWxText } from './wxCheckpoint';
+import { COMBAT_RULESET } from '../game/ruleset';
+import { isRunOrigin, WX_BUILD_POLICY, type WxRecordScope, type WxRunOrigin } from './wxRunPolicy';
 
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000;
 // 2026-12-13 00:00 Shanghai, a Sunday boundary shared with the season clock.
 const WEEK_EPOCH = Date.UTC(2026, 11, 12, 16);
-const STORAGE_PREFIX = 'neon_burst_wx_weekly_v1_';
+const LEGACY_WEEKLY_PREFIX = 'neon_burst_wx_weekly_v1_';
 // Opening rotation verified with all three cores, followed by generated weeks.
 const OPENING_SEEDS = [
   1459, 3300, 3263, 3339,
@@ -55,31 +57,42 @@ export function isWeeklyConfig(config: ProtocolConfig, now: number = Date.now())
   return sameConfig(config, configFor(weekIndex(now)));
 }
 
-function storageKey(index: number): string {
-  return `${STORAGE_PREFIX}${index}`;
+export function weeklyRecordKey(index: number, scope: WxRecordScope): string {
+  return 'neon_burst_wx_weekly_v2:' + COMBAT_RULESET + ':' + scope + ':' + index;
 }
 
-export function recordWeekly(snapshot: GameSnapshot, now: number = Date.now()): boolean {
-  const index = weekIndex(now);
+function readTurns(key: string): number | null {
+  const raw = readWxText(key);
+  const value = raw === null ? NaN : Number(raw);
+  return Number.isSafeInteger(value) && value > 0 ? value : null;
+}
+
+/** Match the exact weekly seed and its settings to the recorded start time. */
+export function isWeeklyRun(config: ProtocolConfig, origin: unknown): origin is WxRunOrigin {
+  return isRunOrigin(origin) && !config.practice && isWeeklyConfig(config, origin.startedAt);
+}
+
+/** Finish time never chooses the course. Neither the old archive nor new-week
+ * scores are touched by a late finish. Weekly records here are local only. */
+export function recordWeekly(snapshot: GameSnapshot, origin: unknown, finishedAt = Date.now()): boolean {
   const protocol = snapshot.protocol;
   if (snapshot.mode !== 'roguelite' || snapshot.phase !== 'GAME_OVER' || snapshot.assisted ||
-      !snapshot.victoryAchieved || snapshot.wave !== 15 || snapshot.coreHealth <= 0 || !protocol ||
-      protocol.config.practice === true || !Number.isInteger(protocol.turns) || protocol.turns < 1 ||
-      !sameConfig(protocol.config, configFor(index))) {
-    return false;
-  }
+      !snapshot.victoryAchieved || snapshot.defeatReason === 'manual_settle' ||
+      snapshot.wave !== 15 || snapshot.coreHealth <= 0 || !protocol ||
+      !Number.isSafeInteger(protocol.turns) || protocol.turns < 1 ||
+      !isWeeklyRun(protocol.config, origin) || origin.startedAt > finishedAt) return false;
 
-  const key = storageKey(index);
-  const current = readWxText(key);
-  const best = current === null ? null : Number(current);
-  if (best !== null && (!Number.isInteger(best) || best < 1)) return false;
+  const key = weeklyRecordKey(weekIndex(origin.startedAt), origin.scope);
+  const best = readTurns(key);
   if (best !== null && best <= protocol.turns) return false;
   return writeWxText(key, String(protocol.turns));
 }
 
-export function weeklyBest(now: number = Date.now()): number | null {
-  const raw = readWxText(storageKey(weekIndex(now)));
-  if (raw === null) return null;
-  const best = Number(raw);
-  return Number.isInteger(best) && best > 0 ? best : null;
+/** Prior weeks remain inspectable by date; formats and scopes never fall back. */
+export function weeklyBest(now = Date.now(), scope: WxRecordScope = WX_BUILD_POLICY.scope): number | null {
+  return readTurns(weeklyRecordKey(weekIndex(now), scope));
+}
+
+export function legacyWeeklyBest(when = Date.now()): number | null {
+  return readTurns(LEGACY_WEEKLY_PREFIX + weekIndex(when));
 }

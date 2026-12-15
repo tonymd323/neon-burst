@@ -39,15 +39,24 @@ import {
   PerkId,
   StarterCoreId,
   SynergyId,
+  type SixWavePracticeFailure,
+  type SixWavePracticeOutcome,
   TacticalDrinkId,
   Tile,
   WeaponRemodelDef,
   WeaponRemodelId,
 } from './types';
 import { ObjectPool } from './pool';
+import { COMBAT_RULESET, LEGACY_COMBAT_RULESET, type CombatRuleset } from './ruleset';
 import {
   CollisionHit,
-  castAimRay,
+  BASE_REFLECTION_EMPHASIS,
+  BLACK_HOLE_RADIUS,
+  BOARD_DEVICE_RADIUS,
+  BUMPER_RADIUS,
+  getAimAngle,
+  launchBallCenterX,
+  traceAimTrack,
   collideCircleAABB,
   collideCircleCircle,
   collideCircleTriangle,
@@ -78,7 +87,10 @@ import {
   summarizeTopPerks,
 } from './perks';
 import { BoardManager, isSolidTile, pendingBreach } from './board';
-import { migrateLocalSave, progressKeys } from './progress';
+import {
+  migrateLocalSave, progressKeys, migratePermanentCrisisTier, writePermanentCrisisTier,
+  type DurableProgressStore,
+} from './progress';
 import {
   AFFIX_REFORGE_COST,
   BALL_SKIN_DEFS,
@@ -98,6 +110,7 @@ import {
   calculateRunParagonXp,
   computeMetaBonuses,
   createEmptyJourney,
+  createDefaultMetaState,
   getEquipActionCost,
   getHeroActionCost,
   getUnspentParagonPoints,
@@ -121,9 +134,41 @@ import {
   setupProtocolNodes, routeChoices, TRAPS, RELICS, OATHS,
 } from './protocol';
 
+import {
+  SIX_WAVE_PRACTICE_RULES, SIX_WAVE_PRACTICE_SEED, SIX_WAVE_PRACTICE_WAVES,
+  type SixWavePracticeRule, type SixWavePracticeRuleId,
+} from './sixWavePractice';
+import { createMulberry32 } from './waveGenerator';
+
 const MUTED_STORAGE_KEY = 'neon_burst_muted';
+const SIX_WAVE_TOTAL = 6;
+const SIX_WAVE_BOSS_TURNS = 3;
+const SIX_WAVE_START_BALLS = 9;
+
+interface SixWaveRun {
+  readonly seed: number;
+  readonly random: () => number;
+  readonly loadout: MetaState;
+  readonly bonuses: MetaBonuses;
+  turns: number;
+  bossTurnsUsed: number;
+  target: Tile | null;
+  choices: readonly SixWavePracticeRule[];
+  selectedRuleIds: SixWavePracticeRuleId[];
+  outcome: SixWavePracticeOutcome | null;
+  failureReason: SixWavePracticeFailure | null;
+  breaches: number;
+}
 
 const LAUNCH_INTERVAL_SEC = 0.026;
+export const COMBAT_TICK_HZ = 60;
+export const COMBAT_TICK_SEC = 1 / COMBAT_TICK_HZ;
+const MAX_QUICK_TICKS_PER_UPDATE = 120;
+const MAX_QUICK_CPU_MS = 6;
+const MAX_VOLLEY_TICKS = 60 * COMBAT_TICK_HZ;
+// At 60 Hz, the v1.1.9 laser gate opened on tick seven: after six floating-point
+// decrements from 1 the visual flash was still slightly above the 0.4 threshold.
+const LASER_COOLDOWN_TICKS = 7;
 const MAX_SPLITTER_CLONES_PER_TURN = 18;
 const MAX_PRISM_CLONES_PER_TURN = 24;
 const OVERDRIVE_POWER = [100, 50, 25] as const;
@@ -201,6 +246,8 @@ export class GameEngine {
   private bestScore = 0;
   private bestRogueliteScore = 0;
   private bestZenScore = 0;
+  private privateBestSeason: string | null = null;
+  private privateBestCheckedSecond = NaN;
   private crisisTier = 1;
   private unlockedTier = 1;
   private scoreMultiplier = 1;
@@ -283,16 +330,62 @@ export class GameEngine {
   private overdrivePhantomSplitThisTurn = false;
   private fastForward = false;
   private firingElapsed = 0;
+  private simulationRuleset: CombatRuleset = LEGACY_COMBAT_RULESET;
+  private runOriginRuleset: CombatRuleset = LEGACY_COMBAT_RULESET;
   private quickFinishSteps = 0;
+  private quickFinishingVolley = false;
+  private combatTickBudget = 0;
+  private volleyTick = 0;
+  private readonly laserReadyAtTick = new Map<number, number>();
+
+  /** Keep the legacy rules by default. The private Mini Game entry opts in before opening a run. */
+  useCombatRuleset(ruleset: CombatRuleset): boolean {
+    if (this.phase !== 'MENU' || (ruleset !== COMBAT_RULESET && ruleset !== LEGACY_COMBAT_RULESET)) {
+      return false;
+    }
+    this.simulationRuleset = this.runOriginRuleset = ruleset;
+    return true;
+  }
+
+  /** The rules provenance of this run, which does not change when a legacy run is resumed. */
+  get checkpointRuleset(): CombatRuleset {
+    return this.runOriginRuleset;
+  }
+
+  get checkpointIsLegacy(): boolean {
+    return this.runOriginRuleset === LEGACY_COMBAT_RULESET;
+  }
+
+  /** Number of authoritative fixed ticks advanced this volley. */
+  get combatTick(): number {
+    return this.volleyTick;
+  }
 
   get finishingVolley(): boolean {
-    return this.quickFinishSteps > 0 && this.phase === 'FIRING';
+    return this.phase === 'FIRING' && (this.simulationRuleset === COMBAT_RULESET
+      ? this.quickFinishingVolley : this.quickFinishSteps > 0);
   }
 
   quickFinishVolley(): void {
     if (this.phase !== 'FIRING' || this.finishingVolley) return;
-    // Bound a trapped trajectory even if it keeps producing hits on a boss.
-    this.quickFinishSteps = this.fastForward ? 720 : 1800;
+    if (this.simulationRuleset === COMBAT_RULESET) {
+      // In v2, drain the same fixed ticks sooner without doing a manual recall.
+      this.quickFinishingVolley = true;
+    } else {
+      this.quickFinishSteps = this.fastForward ? 720 : 1800;
+    }
+  }
+
+  private endVolleyClock(): void {
+    this.quickFinishSteps = 0;
+    this.quickFinishingVolley = false;
+    this.combatTickBudget = 0;
+    this.laserReadyAtTick.clear();
+  }
+
+  private resetVolleyClock(): void {
+    this.endVolleyClock();
+    this.volleyTick = this.firingElapsed = 0;
   }
   private launchX = BOARD_WIDTH / 2;
   private nextLaunchX: number | null = null;
@@ -311,7 +404,7 @@ export class GameEngine {
   private heroReactions = false;
   enableHeroReactions(): void { this.heroReactions = true; }
   private showHeroAction(hero: HeroId, action: 'wall_chain' | 'pierce' | 'elite_hit', ball: Ball): void {
-    if (this.heroReactions && (this.protocol?.config.hero ?? this.meta.selectedHero)===hero) {
+    if (this.heroReactions && (this.protocol?.config.hero ?? this.combatLoadout.selectedHero)===hero) {
       this.emit({type:'hero_action', action, x:ball.x, y:ball.y});
     }
   }
@@ -327,6 +420,7 @@ export class GameEngine {
   private runReceipt = '';
 
   bindRun(id: string): void {
+    if (this.sixWaveRun) return;
     this.runReceipt = id;
   }
   private runKills = 0;
@@ -335,7 +429,14 @@ export class GameEngine {
   private cubeEchoUsedThisTurn = false;
   private damageRemainder = 0.5;
 
-  constructor(onEvent?: (ev: GameEvent) => void, owner?: string | null) {
+  constructor(
+    onEvent?: (ev: GameEvent) => void,
+    owner?: string | null,
+    private readonly permanentProgress?: DurableProgressStore,
+    // Only the private WeChat entry supplies a verified opening-season reader.
+    // null means an unproven/restored old run, never today's season by default.
+    private readonly privateRunSeason?: () => string | null,
+  ) {
     this.onEvent = onEvent;
 
     this.ballPool = new ObjectPool<Ball>(420, (index) => ({
@@ -392,39 +493,70 @@ export class GameEngine {
       maxLife: 0.65,
     }));
 
-    ensureSeasonStorage();
-    this.useAccount(owner);
+    const permanent = permanentProgress ? migratePermanentCrisisTier(permanentProgress, owner) : null;
+    // A failed write must not erase the old seasonal evidence on rollover.
+    if (!permanent || permanent.persisted) ensureSeasonStorage();
+    this.useAccount(owner, permanent?.tier);
     const storedMuted = readStorage(MUTED_STORAGE_KEY);
     if (storedMuted === 'true') {
       this.muted = true;
     }
   }
 
-  useAccount(owner?: string | null): void {
+  useAccount(owner?: string | null, provenTierAtStartup?: number): void {
+    if (this.sixWaveRun) return;
     if (owner !== undefined) migrateLocalSave(owner);
     this.owner = owner;
     this.protocolUnlocked = readStorage(progressKeys(owner).meta + ':protocol') === '1';
     this.meta = loadMetaState(progressKeys(owner).meta);
     const keys = this.getStorageKeys();
-    this.bestScore = this.readStoredInt(keys.bestScore, 0);
-    this.bestRogueliteScore = this.readStoredInt(keys.bestRoguelite, this.bestScore);
-    this.bestZenScore = this.readStoredInt(keys.bestZen, 0);
-    this.bestScore = Math.max(this.bestScore, this.bestRogueliteScore, this.bestZenScore);
+    this.loadBestScores(keys);
+    this.privateBestSeason = null;
 
-    const storedTier = this.readStoredInt(keys.unlockedTier, 1);
+    const storedTier = this.permanentProgress
+      ? provenTierAtStartup ?? migratePermanentCrisisTier(this.permanentProgress, owner).tier
+      : this.readStoredInt(keys.unlockedTier, 1);
     this.unlockedTier = Math.max(1, Math.min(5, storedTier));
   }
 
-  private getStorageKeys(): SeasonStorageKeys {
-    return progressKeys(this.owner);
+  private getStorageKeys(seasonId?: string): SeasonStorageKeys {
+    return progressKeys(this.owner, seasonId);
+  }
+
+  private loadBestScores(keys: SeasonStorageKeys): void {
+    this.bestScore = this.readStoredInt(keys.bestScore, 0);
+    this.bestRogueliteScore = this.readStoredInt(keys.bestRoguelite, this.privateRunSeason ? 0 : this.bestScore);
+    this.bestZenScore = this.readStoredInt(keys.bestZen, 0);
+    this.bestScore = Math.max(this.bestScore, this.bestRogueliteScore, this.bestZenScore);
+  }
+
+  private refreshPrivateBestSeason(): string {
+    // Season boundaries are exact seconds. Avoid computing calendar
+    // labels or reading storage for each frame/hit in the same second.
+    const second = Math.floor(Date.now() / 1000);
+    if (this.privateBestSeason !== null && this.privateBestCheckedSecond === second) return this.privateBestSeason;
+    this.privateBestCheckedSecond = second;
+    const season = getActiveStorageSeasonId(second * 1000);
+    if (season !== this.privateBestSeason) {
+      this.privateBestSeason = season;
+      this.loadBestScores(this.getStorageKeys(season));
+    }
+    return season;
+  }
+
+  private privateWritableRunSeason(): string | null {
+    const active = this.refreshPrivateBestSeason();
+    return this.privateRunSeason?.() === active ? active : null;
   }
 
   private persistMeta(): void {
+    if (this.sixWaveRun) return;
     saveMetaState(this.meta, progressKeys(this.owner).meta);
     this.onProgressChange?.();
   }
 
   restoreProgress(meta: MetaState): void {
+    if (this.sixWaveRun) return;
     this.meta = meta;
     saveMetaState(meta, progressKeys(this.owner).meta);
   }
@@ -448,38 +580,49 @@ export class GameEngine {
     return this.textPool.items;
   }
 
+  private get combatLoadout(): MetaState {
+    return this.sixWaveRun?.loadout ?? this.meta;
+  }
+
   private getMetaBonuses(): MetaBonuses {
-    return this.protocol?.bonuses ?? computeMetaBonuses(this.meta);
+    return this.sixWaveRun?.bonuses ?? this.protocol?.bonuses ?? computeMetaBonuses(this.meta);
   }
 
   getMetaState(): MetaState {
-    const activeSeasonId = getActiveStorageSeasonId();
-    if (this.meta.journey.seasonId !== activeSeasonId) {
-      this.meta.journey = createEmptyJourney(activeSeasonId);
-      this.persistMeta();
+    const activeSeasonId = this.sixWaveRun ? null :
+      this.privateRunSeason ? this.refreshPrivateBestSeason() : getActiveStorageSeasonId();
+    const meta = this.combatLoadout;
+    let journey = meta.journey;
+    if (activeSeasonId !== null && journey.seasonId !== activeSeasonId) {
+      journey = createEmptyJourney(activeSeasonId);
+      if (!this.privateRunSeason) {
+        this.meta.journey = journey;
+        this.persistMeta();
+      }
     }
     return {
-      ...this.meta,
-      heroLevels: { ...this.meta.heroLevels },
-      equipLevels: { ...this.meta.equipLevels },
-      equipAffixes: { ...this.meta.equipAffixes },
-      cubeUnlocked: [...this.meta.cubeUnlocked],
+      ...meta,
+      heroLevels: { ...meta.heroLevels },
+      equipLevels: { ...meta.equipLevels },
+      equipAffixes: { ...meta.equipAffixes },
+      cubeUnlocked: [...meta.cubeUnlocked],
       paragon: {
-        level: this.meta.paragon.level,
-        xp: this.meta.paragon.xp,
-        points: { ...this.meta.paragon.points },
+        level: meta.paragon.level,
+        xp: meta.paragon.xp,
+        points: { ...meta.paragon.points },
       },
       journey: {
-        ...this.meta.journey,
-        claimed: [...this.meta.journey.claimed],
+        ...journey,
+        claimed: [...journey.claimed],
       },
-      unlockedSkins: [...this.meta.unlockedSkins],
-      drinkInventory: { ...this.meta.drinkInventory },
-      armedDrinks: [...this.meta.armedDrinks],
+      unlockedSkins: [...meta.unlockedSkins],
+      drinkInventory: { ...meta.drinkInventory },
+      armedDrinks: [...meta.armedDrinks],
     };
   }
 
   selectHero(id: HeroId): boolean {
+    if (this.sixWaveRun) return false;
     if (!(id in HERO_DEFS)) {
       return false;
     }
@@ -492,6 +635,7 @@ export class GameEngine {
   }
 
   unlockOrUpgradeHero(id: HeroId): boolean {
+    if (this.sixWaveRun) return false;
     if (!(id in HERO_DEFS)) {
       return false;
     }
@@ -507,6 +651,7 @@ export class GameEngine {
   }
 
   equipItem(id: EquipId): boolean {
+    if (this.sixWaveRun) return false;
     const def = EQUIP_DEFS[id];
     if (!def) {
       return false;
@@ -524,6 +669,7 @@ export class GameEngine {
   }
 
   unlockOrUpgradeEquip(id: EquipId): boolean {
+    if (this.sixWaveRun) return false;
     const def = EQUIP_DEFS[id];
     if (!def) {
       return false;
@@ -544,6 +690,7 @@ export class GameEngine {
   }
 
   reforgeEquipAffix(id: EquipId): EquipAffixId | null {
+    if (this.sixWaveRun) return null;
     if (!(id in EQUIP_DEFS)) return null;
     if ((this.meta.equipLevels[id] ?? 0) <= 0) return null;
     if (this.meta.inkCoins < AFFIX_REFORGE_COST) return null;
@@ -555,6 +702,7 @@ export class GameEngine {
   }
 
   unlockOrEquipCubePower(id: CubePowerId): boolean {
+    if (this.sixWaveRun) return false;
     const def = CUBE_POWER_DEFS[id];
     if (!def) return false;
     const unlocked = this.meta.cubeUnlocked.includes(id);
@@ -573,6 +721,7 @@ export class GameEngine {
   }
 
   allocateParagonPoint(branch: ParagonBranchId): boolean {
+    if (this.sixWaveRun) return false;
     if (getUnspentParagonPoints(this.meta) <= 0) return false;
     const cur = this.meta.paragon.points[branch] ?? 0;
     if (cur >= PARAGON_BRANCH_MAX) return false;
@@ -582,6 +731,7 @@ export class GameEngine {
   }
 
   resetParagonPoints(): boolean {
+    if (this.sixWaveRun) return false;
     const p = this.meta.paragon.points;
     if (p.offense + p.precision + p.arcane + p.fortune <= 0) return false;
     p.offense = 0;
@@ -593,6 +743,8 @@ export class GameEngine {
   }
 
   claimJourneyMilestone(id: JourneyMilestoneId): boolean {
+    if (this.sixWaveRun) return false;
+    if (this.privateRunSeason && this.meta.journey.seasonId !== this.refreshPrivateBestSeason()) return false;
     const def = JOURNEY_MILESTONES.find((m) => m.id === id);
     if (!def || !isMilestoneClaimable(this.meta, id)) {
       return false;
@@ -630,6 +782,7 @@ export class GameEngine {
   }
 
   buyOverclockBoost(): boolean {
+    if (this.sixWaveRun) return false;
     if (this.meta.paragon.level >= PARAGON_MAX_LEVEL) return false;
     if (this.meta.inkCoins < OVERCLOCK_BOOST_COST) return false;
     this.meta.inkCoins -= OVERCLOCK_BOOST_COST;
@@ -639,6 +792,7 @@ export class GameEngine {
   }
 
   openMysteryCapsules(count: 1 | 5): CapsuleReward[] {
+    if (this.sixWaveRun) return [];
     const cost = count === 5 ? CAPSULE_FIVE_COST : CAPSULE_SINGLE_COST;
     if (this.meta.inkCoins < cost) return [];
     this.meta.inkCoins -= cost;
@@ -651,6 +805,7 @@ export class GameEngine {
   }
 
   buyOrSelectBallSkin(id: BallSkinId): boolean {
+    if (this.sixWaveRun) return false;
     const def = BALL_SKIN_DEFS[id];
     if (!def) return false;
     if (!this.meta.unlockedSkins.includes(id)) {
@@ -664,6 +819,7 @@ export class GameEngine {
   }
 
   buyTacticalDrink(id: TacticalDrinkId, qty = 1): boolean {
+    if (this.sixWaveRun) return false;
     const def = TACTICAL_DRINK_DEFS[id];
     if (!def) return false;
     const count = Math.max(1, Math.min(10, Math.floor(qty)));
@@ -682,6 +838,7 @@ export class GameEngine {
   }
 
   toggleArmDrink(id: TacticalDrinkId): boolean {
+    if (this.sixWaveRun) return false;
     if (!(id in TACTICAL_DRINK_DEFS)) return false;
     const idx = this.meta.armedDrinks.indexOf(id);
     if (idx >= 0) {
@@ -699,14 +856,20 @@ export class GameEngine {
   }
 
   setUnlockedTier(tier: number): void {
+    if (this.sixWaveRun) return;
     const clamped = Math.max(1, Math.min(5, Math.floor(tier || 1)));
-    if (clamped > this.unlockedTier) {
+    if (this.permanentProgress) {
+      this.unlockedTier = Math.max(clamped, this.unlockedTier);
+      writePermanentCrisisTier(this.permanentProgress, this.unlockedTier, this.owner);
+    } else if (clamped > this.unlockedTier) {
       this.unlockedTier = clamped;
       writeStorage(this.getStorageKeys().unlockedTier, String(this.unlockedTier));
     }
   }
 
   syncCloudBestScores(bestRoguelite?: number, bestZen?: number): void {
+    if (this.sixWaveRun) return;
+    if (this.privateRunSeason) return; // Private builds have no cloud score source.
     const keys = this.getStorageKeys();
     if (typeof bestRoguelite === 'number' && Number.isFinite(bestRoguelite)) {
       this.bestRogueliteScore = Math.max(this.bestRogueliteScore, Math.floor(bestRoguelite));
@@ -721,6 +884,7 @@ export class GameEngine {
   }
 
   private protocol: ProtocolState | null = null;
+  private sixWaveRun: SixWaveRun | null = null;
   private protocolUnlocked = false;
   private assisted = false;
   private adRerolled = false;
@@ -731,15 +895,18 @@ export class GameEngine {
   private reviveXp = 0;
   private reviveKills = 0;
 
-  private readonly runRoll = (): number => this.protocol ? protocolRoll(this.protocol) : Math.random();
+  private readonly runRoll = (): number => this.sixWaveRun?.random() ??
+    (this.protocol ? protocolRoll(this.protocol) : Math.random());
 
   unlockProtocol(): void {
+    if (this.sixWaveRun) return;
     if (this.protocolUnlocked) return;
     this.protocolUnlocked = true;
     writeStorage(progressKeys(this.owner).meta + ':protocol', '1');
   }
 
   startProtocol(config: ProtocolConfig): boolean {
+    if (this.sixWaveRun) return false;
     if ((!this.protocolUnlocked && !(WX_TRIAL && config.practice)) || protocolError(config)) return false;
     const run = createProtocol(config, this.meta.selectedHero, this.meta.equippedWeapon);
     this.beginRun('roguelite', {crisisTier:5, promptStarter:true}, run);
@@ -747,7 +914,7 @@ export class GameEngine {
   }
 
   private get canAdReroll(): boolean {
-    return this.phase === 'PERK_SELECT' && !this.adRerolled && this.rerollsLeft === 0 &&
+    return !this.sixWaveRun && this.phase === 'PERK_SELECT' && !this.adRerolled && this.rerollsLeft === 0 &&
       !this.protocol?.config.practice && this.canReroll();
   }
 
@@ -759,7 +926,7 @@ export class GameEngine {
   }
 
   private get canRevive(): boolean {
-    return this.phase === 'GAME_OVER' && !!this.revivePoint && !this.adRevived && !this.coinsDoubled &&
+    return !this.sixWaveRun && this.phase === 'GAME_OVER' && !!this.revivePoint && !this.adRevived && !this.coinsDoubled &&
       this.coreHealth === 0 && !this.victoryAchieved && !this.protocol?.config.practice;
   }
 
@@ -778,7 +945,7 @@ export class GameEngine {
   }
 
   private get canDoubleCoins(): boolean {
-    return this.phase === 'GAME_OVER' && this.runCoinsAwarded && this.lastRunCoinsEarned > 0 &&
+    return !this.sixWaveRun && this.phase === 'GAME_OVER' && this.runCoinsAwarded && this.lastRunCoinsEarned > 0 &&
       !this.coinsDoubled && !this.protocol?.config.practice;
   }
 
@@ -913,9 +1080,14 @@ export class GameEngine {
     this.phase = this.remodelChoices.length ? 'REMODEL_SELECT' : 'AIMING';
   }
 
+  private protocolTileAllocator(): (() => number) | undefined {
+    return this.simulationRuleset === COMBAT_RULESET ? () => this.board.allocateTileId() : undefined;
+  }
+
   private advanceProtocolWave():void {
     const p = this.protocol!;
-    const firstId = this.board.tiles.reduce((max,t)=>Math.max(max,t.id+1),1);
+    const firstId = this.simulationRuleset === COMBAT_RULESET
+      ? this.board.nextTileIdMarker : this.board.tiles.reduce((max,t)=>Math.max(max,t.id+1),1);
     this.wave++;
     const ration = p.config.levels.ration || 0;
     const rationSuppress = (ration === 1 && this.wave % 3 === 0) || (ration >= 2 && this.wave % 2 === 0);
@@ -923,7 +1095,7 @@ export class GameEngine {
       crisisTier:5,
       suppressFreeAddBall:computePerkStats(this.perks,this.weaponRemodels).suppressFreeAddBall || rationSuppress,
     });
-    setupProtocolWave(p,this.wave,this.board.tiles,firstId);
+    setupProtocolWave(p,this.wave,this.board.tiles,firstId,this.protocolTileAllocator());
     this.phase = 'AIMING';
     if (this.board.hasBoss()) {
       const turns = this.wave === 5 ? 5 : this.wave === 10 ? 6 : 7;
@@ -968,11 +1140,78 @@ export class GameEngine {
   }
 
   startGame(mode: GameMode, options?: StartGameOptions): void {
+    if (this.sixWaveRun) return;
     this.beginRun(mode,options,null);
   }
 
-  private beginRun(mode:GameMode, options:StartGameOptions|undefined, protocol:ProtocolState|null):void {
+  startSixWavePractice(seed = SIX_WAVE_PRACTICE_SEED): boolean {
+    if (this.simulationRuleset !== COMBAT_RULESET || this.phase !== 'MENU' ||
+        !Number.isSafeInteger(seed) || seed < 0 || seed > 0xffffffff) return false;
+    return this.beginSixWavePractice(seed);
+  }
+
+  replaySixWavePractice(): boolean {
+    if (!this.sixWaveRun?.outcome || this.phase !== 'GAME_OVER') return false;
+    return this.beginSixWavePractice(this.sixWaveRun.seed);
+  }
+
+  private beginSixWavePractice(seed: number): boolean {
+    const loadout = createDefaultMetaState();
+    loadout.inkCoins = 0;
+    const practice: SixWaveRun = {
+      seed,
+      random: createMulberry32(seed ^ 0x51ba9c),
+      loadout,
+      bonuses: computeMetaBonuses(loadout),
+      turns: 0,
+      bossTurnsUsed: 0,
+      target: null,
+      choices: [],
+      selectedRuleIds: [],
+      outcome: null,
+      failureReason: null,
+      breaches: 0,
+    };
+    this.beginRun('roguelite', { crisisTier: 1, promptStarter: false }, null, practice);
+    return true;
+  }
+
+  chooseSixWavePractice(id: string): boolean {
+    const practice = this.sixWaveRun;
+    if (!practice || practice.outcome || this.phase !== 'PRACTICE_SELECT') return false;
+    const choice = practice.choices.find(item => item.id === id);
+    if (!choice) return false;
+    const perk = PERK_DEFS[choice.perkId];
+    if (!perk || this.perks[perk.id] >= perk.maxStacks) return false;
+    practice.choices = [];
+    practice.selectedRuleIds.push(choice.id);
+    this.grantPerk(perk);
+    // Only the first gate pairs its perk with an immediate, run-local resource.
+    if (this.wave === 2) {
+      if (choice.reward === 'shield') {
+        this.baseMaxShield++;
+        this.restoreShield(1);
+      } else if (choice.reward === 'ball') {
+        this.totalBalls++;
+      }
+    }
+    this.advanceSixWavePractice();
+    return true;
+  }
+
+  settleSixWavePractice(): boolean {
+    if (!this.sixWaveRun || this.sixWaveRun.outcome) return false;
+    this.finishSixWavePractice('abandoned');
+    return true;
+  }
+
+  private beginRun(
+    mode: GameMode, options: StartGameOptions | undefined, protocol: ProtocolState | null,
+    practice: SixWaveRun | null = null,
+  ): void {
+    this.sixWaveRun = practice;
     this.protocol = protocol;
+    this.runOriginRuleset = this.simulationRuleset;
     this.assisted = this.adRerolled = this.adRevived = this.coinsDoubled = false;
     this.revivePoint = null;
     this.reviveCoins = this.reviveXp = this.reviveKills = 0;
@@ -1004,7 +1243,7 @@ export class GameEngine {
     let drinkStartCharge = 0;
     let drinkBonusShield = 0;
     let drinkBonusRerolls = 0;
-    if (!protocol && mode === 'roguelite' && this.meta.armedDrinks.length > 0) {
+    if (!practice && !protocol && mode === 'roguelite' && this.meta.armedDrinks.length > 0) {
       const remainingArmed: TacticalDrinkId[] = [];
       let changed = false;
       for (const drinkId of this.meta.armedDrinks) {
@@ -1031,19 +1270,18 @@ export class GameEngine {
     }
 
     this.rescueReady = this.runDrinks.has('drink_nano_shield') || !!protocol?.config.buffs.includes('rescue');
-    this.totalBalls = (mode === 'zen' ? 30 : 6) + metaBonuses.bonusBalls;
+    this.totalBalls = practice ? SIX_WAVE_START_BALLS : (mode === 'zen' ? 30 : 6) + metaBonuses.bonusBalls;
     this.pendingBallsGained = 0;
     this.lastMainHit = null;
     this.combo = 0;
     this.maxCombo = 0;
     this.lastComboLaserMark = 0;
-    this.overdriveCharge = Math.min(75, metaBonuses.startOverdriveCharge + drinkStartCharge);
+    this.overdriveCharge = practice ? 0 : Math.min(75, metaBonuses.startOverdriveCharge + drinkStartCharge);
     this.overdriveArmed = false;
     this.overdriveCritBonusThisTurn = 0;
     this.overdrivePhantomSplitThisTurn = false;
     this.fastForward = false;
-    this.firingElapsed = 0;
-    this.quickFinishSteps = 0;
+    this.resetVolleyClock();
     this.launchX = BOARD_WIDTH / 2;
     this.nextLaunchX = null;
     this.perks = createEmptyPerks();
@@ -1070,7 +1308,7 @@ export class GameEngine {
     this.runDurationSec = 0;
     const choiceLv = protocol?.config.levels.choice || 0;
     const baseRerolls = choiceLv >= 2 ? 0 : choiceLv === 1 ? 1 : 3;
-    this.rerollsLeft = baseRerolls + metaBonuses.bonusRerolls + drinkBonusRerolls;
+    this.rerollsLeft = practice ? 0 : baseRerolls + metaBonuses.bonusRerolls + drinkBonusRerolls;
     this.knownSynergies.clear();
     this.bossTurnsLeft = null;
     this.launchQueue = [];
@@ -1107,8 +1345,16 @@ export class GameEngine {
       t.active = false;
     });
 
-    this.board.reset(this.protocol?.seed);
-    this.board.spawnWave(1, mode, this.totalBalls, { crisisTier: this.crisisTier });
+    this.board.reset(practice?.seed ?? this.protocol?.seed);
+    if (practice) {
+      this.lastLaunchAngle = -Math.PI / 2;
+      this.hitTextsThisFrame = 0;
+      this.frameBonuses = this.activePerkStats = null;
+      this.spatialGrid.fill(null);
+      this.board.addSixWavePracticeTiles(1, SIX_WAVE_PRACTICE_WAVES[0]!.tiles);
+    } else {
+      this.board.spawnWave(1, mode, this.totalBalls, { crisisTier: this.crisisTier });
+    }
   }
 
   selectStarterCore(coreId: StarterCoreId): void {
@@ -1144,7 +1390,7 @@ export class GameEngine {
     this.board.spawnWave(1, this.mode, this.totalBalls, { crisisTier: this.crisisTier });
     this.phase = 'AIMING';
     if (this.protocol) {
-      setupProtocolWave(this.protocol,1,this.board.tiles,1);
+      setupProtocolWave(this.protocol,1,this.board.tiles,1,this.protocolTileAllocator());
       if (this.protocol.config.buffs.includes('forge')) this.offerProtocolRemodel();
     }
     this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
@@ -1168,6 +1414,7 @@ export class GameEngine {
   }
 
   setCircuitSlot(slotIndex: CircuitSlotIndex, perkId: PerkId | null): boolean {
+    if (this.sixWaveRun) return false;
     const roleMap: Record<CircuitSlotIndex, CircuitRole> = {
       0: 'modifier',
       1: 'trigger',
@@ -1313,6 +1560,7 @@ export class GameEngine {
   }
 
   settleCurrentRun(): boolean {
+    if (this.sixWaveRun) return this.settleSixWavePractice();
     if (this.phase === 'MENU' || this.phase === 'GAME_OVER') {
       return false;
     }
@@ -1324,7 +1572,7 @@ export class GameEngine {
       this.totalBalls += this.pendingBallsGained;
       this.pendingBallsGained = 0;
     }
-    this.quickFinishSteps = 0;
+    this.endVolleyClock();
     this.launchQueue = [];
     this.launchQueueIndex = 0;
     this.perkChoices = [];
@@ -1344,10 +1592,24 @@ export class GameEngine {
   }
 
   returnToMenu(): void {
-    this.saveBestScore();
+    if (this.sixWaveRun) {
+      // Leaving the practice surface drops only its transient simulation.
+      this.sixWaveRun = null;
+      this.board.tiles = [];
+      this.score = this.combo = this.maxCombo = this.pendingBallsGained = 0;
+      this.launchX = BOARD_WIDTH / 2;
+      this.nextLaunchX = null;
+      this.wave = 1;
+      this.perks = createEmptyPerks();
+      this.perkChoices = [];
+      this.circuitSlots = [null, null, null];
+      this.resetVolleyClock();
+    } else {
+      this.saveBestScore();
+    }
     this.protocol = null;
     this.assisted = false;
-    this.quickFinishSteps = 0;
+    this.endVolleyClock();
     this.phase = 'MENU';
     this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
     this.launchQueue = [];
@@ -1364,26 +1626,85 @@ export class GameEngine {
   }
 
   updateAim(x: number, y: number): void {
-    if (this.phase !== 'AIMING') {
+    if (this.phase !== 'AIMING') return;
+    const angle = getAimAngle(this.launchX, LAUNCH_Y, x, y);
+    if (angle === null) {
+      this.aimPreview = { valid: false, angle: 0, points: [] };
       return;
     }
-    this.aimPreview = castAimRay(
-      this.launchX,
-      LAUNCH_Y,
-      x,
-      y,
-      this.board.tiles,
-      this.protocol?.config.buffs.includes('aim') ? 440 : undefined,
-    );
+    const stats = computePerkStats(this.perks, this.weaponRemodels);
+    const { mainCount } = this.volleyPlan(stats, angle);
+    const shape = this.mainVolleyShape();
+    const meta = this.getMetaBonuses();
+    const p = this.protocol;
+    const desperateLance = p && this.coreHealth === 1 && p.relics.includes('精准主义') && p.relics.includes('孤注一掷');
+    const mayPierce = stats.pierceCount + meta.bonusPierce + (p?.extraPierce ?? 0) +
+      (this.overdriveArmed ? this.overdrivePierce(stats) : 0) + Number(Boolean(desperateLance)) > 0;
+    const options = {
+      mayPierce,
+      gravity: stats.gravityBossBonus > 0,
+      returnArc: this.weaponRemodels.includes('remodel_boomerang_arc'),
+      hoverAfter: stats.hoverNovaRatio > 0 ? BASE_BALL_SPEED * stats.speedMultiplier * 0.45 : undefined,
+    };
+    const tracks: NonNullable<AimPreview['tracks']> = [];
+    const seen = new Set<string>();
+    // Two alternating barrels × three deterministic spread lanes is at most six real paths.
+    const cycle = (shape.dual ? 2 : 1) * (shape.spread ? 3 : 1);
+    for (let i = 0; i < Math.min(cycle, mainCount); i++) {
+      const spec = this.primaryBallShape(shape, angle, i);
+      const center = launchBallCenterX(this.launchX, spec.spawnOffsetX, spec.radius);
+      const key = center + ':' + spec.angle;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      tracks.push(traceAimTrack({
+        originX: center, angle: spec.angle, radius: spec.radius,
+        barrel: spec.spawnOffsetX === 0 ? 0 : spec.spawnOffsetX < 0 ? -1 : 1,
+      }, this.board.tiles, options));
+    }
+    this.aimPreview = {
+      valid: true,
+      angle,
+      points: tracks[0]?.points ?? [],
+      tracks,
+      reflectionEmphasis: p?.config.buffs.includes('aim') ? 440 : BASE_REFLECTION_EMPHASIS,
+      hasUnshownShots: this.volleySideBalls(stats, mainCount) > 0 || this.weaponRemodels.includes('remodel_orbit_turret'),
+    };
   }
 
   cancelAim(): void {
     this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
   }
 
+  private mainVolleyShape() {
+    const weapon = this.mode === 'roguelite' ? (this.protocol?.config.weapon ?? this.combatLoadout.equippedWeapon) : 'splat_nozzle';
+    const heavySlug = this.weaponRemodels.includes('remodel_heavy_slug');
+    const spread = this.weaponRemodels.includes('remodel_scatter_fan') ? 8.5
+      : (this.perks.chaotic_split ?? 0) > 0 ? 3.5 : 0;
+    return {
+      weapon, dual: weapon === 'dual_squelcher', spread: spread * Math.PI / 180,
+      radius: BALL_RADIUS * (weapon === 'heavy_roller' ? 1.16 : 1) * (heavySlug ? 1.25 : 1),
+    };
+  }
+
+  private primaryBallShape(shape: ReturnType<GameEngine['mainVolleyShape']>, baseAngle: number, i: number) {
+    const lane = i % 3;
+    // For a centered lane preserve the original exact angle (no arithmetic drift).
+    const angle = lane === 1 ? baseAngle - shape.spread : lane === 2 ? baseAngle + shape.spread : baseAngle;
+    return {
+      angle: clampLaunchAngle(angle),
+      radius: shape.radius,
+      spawnOffsetX: shape.dual ? (i % 2 === 0 ? -7 : 7) : 0,
+    };
+  }
+
+  private volleySideBalls(stats: ReturnType<typeof computePerkStats>, mainCount: number): number {
+    return (this.protocol?.extraSides ?? 0) + stats.twinSideBalls +
+      (stats.twinRatio > 0 ? Math.floor(mainCount * stats.twinRatio) : 0);
+  }
+
   private volleyPlan(stats: ReturnType<typeof computePerkStats>, baseAngle: number) {
     const p = this.protocol;
-    const weapon = this.mode === 'roguelite' ? (p?.config.weapon ?? this.meta.equippedWeapon) : 'splat_nozzle';
+    const weapon = this.mode === 'roguelite' ? (p?.config.weapon ?? this.combatLoadout.equippedWeapon) : 'splat_nozzle';
     const weaponBallMult = weapon === 'heavy_roller' ? 0.85 : weapon === 'dual_squelcher' ? 1.2 : 1;
     const hasHeavySlug = this.weaponRemodels.includes('remodel_heavy_slug');
     const curse = this.curseTurns ? this.lastCurse : null;
@@ -1414,7 +1735,9 @@ export class GameEngine {
     const stats = computePerkStats(this.perks, this.weaponRemodels);
     const metaBonuses = this.getMetaBonuses();
     const p = this.protocol;
-    if (!this.adRevived && this.mode === 'roguelite' && !this.victoryAchieved && !p?.config.practice) this.revivePoint = this.saveCheckpoint();
+    if (!this.sixWaveRun && !this.adRevived && this.mode === 'roguelite' && !this.victoryAchieved && !p?.config.practice) {
+      this.revivePoint = this.saveCheckpoint();
+    }
     if (p) p.turns++;
     const isOd = this.overdriveArmed;
     this.volleyBoost = p && isOd ? this.overdriveMultiplier(stats) : 0;
@@ -1423,14 +1746,12 @@ export class GameEngine {
     this.overdriveCritBonusThisTurn = isOd && this.starterCore === 'thunder_core' ? 0.3 : 0;
     this.overdrivePhantomSplitThisTurn = isOd && this.starterCore === 'phantom_core';
 
-    const weapon = this.mode === 'roguelite' ? (p?.config.weapon ?? this.meta.equippedWeapon) : 'splat_nozzle';
+    const shape = this.mainVolleyShape();
+    const { weapon, radius: ballRadius, dual: isDualSquelcher } = shape;
     const isHeavyRoller = weapon === 'heavy_roller';
-    const isDualSquelcher = weapon === 'dual_squelcher';
     const hasHeavySlug = this.weaponRemodels.includes('remodel_heavy_slug');
-    const hasScatterFan = this.weaponRemodels.includes('remodel_scatter_fan');
     const hasOrbitTurret = this.weaponRemodels.includes('remodel_orbit_turret');
     const hasGatling = this.weaponRemodels.includes('remodel_gatling_pulse');
-    const hasChaoticSplit = (this.perks.chaotic_split ?? 0) > 0;
 
     // Restrained volley density in Protocol & Endless Abyss: cap physical main balls in flight
     // for readable gap-drilling, converting any surplus ammo 1:1 into per-ball impact.
@@ -1442,7 +1763,6 @@ export class GameEngine {
         : rawVolley;
     const ammoImpactMult = rawVolley / Math.max(1, volleySize);
     const weaponDmgMult = isHeavyRoller ? 1.28 : isDualSquelcher ? 0.88 : 1;
-    const ballRadius = BALL_RADIUS * (isHeavyRoller ? 1.16 : 1) * (hasHeavySlug ? 1.25 : 1);
 
     const curse = this.curseTurns ? this.lastCurse : null;
     const curseMult = curse ? 1 - cursePenalty(curse, this.wave) / 100 : 1;
@@ -1479,24 +1799,7 @@ export class GameEngine {
       p.strike = wideBankShot ? (p.strike | 4) : (p.strike & ~4);
     }
     const impact = primaryDamage * requested / mainCount;
-    const totalSideBalls =
-      (p?.extraSides ?? 0) + stats.twinSideBalls + (stats.twinRatio > 0 ? Math.floor(mainCount * stats.twinRatio) : 0);
-
-    const fanSpread = (8.5 * Math.PI) / 180;
-    const chaoticSpread = (3.5 * Math.PI) / 180;
-    const fanAngleFor = (idx: number): number => {
-      let ang = baseAngle;
-      if (hasScatterFan) {
-        const lane = idx % 3;
-        if (lane === 1) ang -= fanSpread;
-        else if (lane === 2) ang += fanSpread;
-      } else if (hasChaoticSplit) {
-        const lane = idx % 3;
-        if (lane === 1) ang -= chaoticSpread;
-        else if (lane === 2) ang += chaoticSpread;
-      }
-      return clampLaunchAngle(ang);
-    };
+    const totalSideBalls = this.volleySideBalls(stats, mainCount);
 
     this.activeLaunchInterval =
       LAUNCH_INTERVAL_SEC *
@@ -1509,20 +1812,17 @@ export class GameEngine {
       const isSplatEmpower = this.mode === 'roguelite' && weapon === 'splat_nozzle' && i % 4 === 3;
       const isVoltOrb = weapon === 'thunderfury_nozzle' && i % 5 === 4;
       const isMagmaShell = weapon === 'hellfire_cannon' && i % 5 === 4;
-      const spawnOffsetX = isDualSquelcher ? (i % 2 === 0 ? -7 : 7) : 0;
       const dmg = isSplatEmpower ? Math.max(impact + 1, impact * 1.25) : impact;
       const hue = isOd ? 45 : isSplatEmpower ? (primaryHue + 35) % 360 : primaryHue;
 
       this.launchQueue.push({
-        angle: fanAngleFor(i),
+        ...this.primaryBallShape(shape, baseAngle, i),
         isPhantom: false,
         isOverdrive: isOd,
         damage: dmg,
         speed: ballSpeed,
         hue,
         pierceLeft: i < 3 ? vanguardPierce : bodyPierce,
-        radius: ballRadius,
-        spawnOffsetX,
         circuitBoosted: false,
         isHeavySlug: hasHeavySlug || (isHeavyRoller && i === 0),
         isVoltOrb,
@@ -1557,8 +1857,7 @@ export class GameEngine {
 
     this.launchQueueIndex = 0;
     this.spawnAccumulator = this.activeLaunchInterval;
-    this.firingElapsed = 0;
-    this.quickFinishSteps = 0;
+    this.resetVolleyClock();
     this.lastMainHit = null;
     this.combo = 0;
     this.lastComboLaserMark = 0;
@@ -1579,13 +1878,19 @@ export class GameEngine {
       tile.triggeredThisTurn = false;
     }
 
+    const practice = this.sixWaveRun;
+    if (practice) {
+      practice.turns++;
+      if (this.wave === SIX_WAVE_TOTAL) practice.bossTurnsUsed++;
+    }
     this.phase = 'FIRING';
     this.aimPreview = { valid: false, angle: baseAngle, points: [] };
     return true;
   }
 
   update(dtSeconds: number): void {
-    const dt = Math.min(Math.max(dtSeconds, 0), 0.05);
+    const fixed = this.simulationRuleset === COMBAT_RULESET;
+    const dt = fixed && !Number.isFinite(dtSeconds) ? 0 : Math.min(Math.max(dtSeconds, 0), 0.05);
 
     if (
       this.phase === 'PROTOCOL_SELECT' ||
@@ -1636,6 +1941,30 @@ export class GameEngine {
       return;
     }
 
+    if (!fixed) {
+      this.updateLegacyVolley(dt);
+      return;
+    }
+
+    if (this.finishingVolley) {
+      // Wall time only determines when to yield to the renderer. It cannot truncate a volley.
+      const deadline = Date.now() + MAX_QUICK_CPU_MS;
+      for (let i = 0; i < MAX_QUICK_TICKS_PER_UPDATE && this.phase === 'FIRING'; i++) {
+        this.advanceFixedCombatTick();
+        if (Date.now() >= deadline) break;
+      }
+      return;
+    }
+
+    // Fractional budget is in ticks, and only the budget runs faster in fast-forward.
+    this.combatTickBudget += dt * COMBAT_TICK_HZ * (this.fastForward ? 2.5 : 1);
+    const ticks = Math.floor(this.combatTickBudget + 1e-9);
+    this.combatTickBudget = Math.max(0, this.combatTickBudget - ticks);
+    for (let i = 0; i < ticks && this.phase === 'FIRING'; i++) this.advanceFixedCombatTick();
+  }
+
+  private updateLegacyVolley(dt: number): void {
+    // Preserve the 1.1.9 timeline for published rules and their replay fixtures.
     const stats = computePerkStats(this.perks, this.weaponRemodels);
     const metaBonuses = this.getMetaBonuses();
     const speed = this.fastForward ? 2.5 : 1;
@@ -1643,10 +1972,8 @@ export class GameEngine {
       this.advanceVolley(dt * speed, stats, metaBonuses);
       return;
     }
-
-    // Replay normal 60 Hz physics without advancing the run clock or blocking input.
-    const deadline = Date.now() + 6;
-    for (let i = 0; i < 120; i++) {
+    const deadline = Date.now() + MAX_QUICK_CPU_MS;
+    for (let i = 0; i < MAX_QUICK_TICKS_PER_UPDATE; i++) {
       this.advanceVolley(speed / 60, stats, metaBonuses);
       if (this.phase !== 'FIRING') return;
       if (--this.quickFinishSteps === 0) {
@@ -1654,6 +1981,19 @@ export class GameEngine {
         return;
       }
       if (Date.now() >= deadline) return;
+    }
+  }
+
+  private advanceFixedCombatTick(): void {
+    this.volleyTick++;
+    this.advanceVolley(
+      COMBAT_TICK_SEC,
+      computePerkStats(this.perks, this.weaponRemodels),
+      this.getMetaBonuses(),
+    );
+    if (this.phase === 'FIRING' && this.volleyTick >= MAX_VOLLEY_TICKS) {
+      // Shared game-time watchdog for a trapped trajectory, not a Quick Finish side effect.
+      this.recallBalls();
     }
   }
 
@@ -1702,7 +2042,7 @@ export class GameEngine {
     }
 
     const maxTravel = effectiveDt * BASE_BALL_SPEED * Math.max(1.45, stats.speedMultiplier * 1.25);
-    // Keep the same integration distance and hit timing at both playback speeds.
+    // In fixed mode, this always receives the same tick regardless of playback speed.
     const substeps = Math.max(4, Math.ceil(maxTravel / 8));
     const subDt = effectiveDt / substeps;
 
@@ -1798,6 +2138,7 @@ export class GameEngine {
   }
 
   activateOverdrive(): boolean {
+    if (this.sixWaveRun) return false;
     if (
       (this.phase !== 'AIMING' && this.phase !== 'FIRING') ||
       this.overdriveCharge < 100 ||
@@ -2034,6 +2375,7 @@ export class GameEngine {
   }
 
   setMuted(muted: boolean): void {
+    if (this.sixWaveRun) return;
     this.muted = muted;
     writeStorage(MUTED_STORAGE_KEY, muted ? 'true' : 'false');
   }
@@ -2044,6 +2386,9 @@ export class GameEngine {
   }
 
   getSnapshot(): GameSnapshot {
+    const practice = this.sixWaveRun;
+    const includeRunInBest = !practice && (!this.privateRunSeason ||
+      (this.privateWritableRunSeason() !== null && this.phase !== 'MENU'));
     const stage = getStageInfo(this.wave);
     const boss = this.bossTurnsLeft === null ? null : this.board.getBossTile();
     const charging = this.endlessAbyss && !boss
@@ -2056,6 +2401,21 @@ export class GameEngine {
       mode: this.mode,
       phase: this.phase,
       protocol: this.protocol,
+      ...(practice ? { sixWavePractice: {
+        seed: practice.seed,
+        totalWaves: SIX_WAVE_TOTAL,
+        turns: practice.turns,
+        bossTurnsUsed: practice.bossTurnsUsed,
+        bossTurnsLimit: SIX_WAVE_BOSS_TURNS,
+        goal: SIX_WAVE_PRACTICE_WAVES[this.wave - 1]!.goal,
+        targetTileId: practice.target?.id ?? null,
+        choices: practice.choices.map(({ id, title, description }) => ({ id, title, description })),
+        selectedRuleIds: [...practice.selectedRuleIds],
+        outcome: practice.outcome,
+        failureReason: practice.failureReason,
+        bricksDestroyed: this.runKills,
+        breaches: practice.breaches,
+      } } : {}),
       protocolUnlocked: this.protocolUnlocked,
       assisted: this.assisted,
       canRevive: this.canRevive,
@@ -2063,9 +2423,9 @@ export class GameEngine {
       canAdReroll: this.canAdReroll,
       wave: this.wave,
       score: this.score,
-      bestScore: Math.max(activeModeBest, this.score),
-      bestRogueliteScore: this.bestRogueliteScore,
-      bestZenScore: this.bestZenScore,
+      bestScore: practice ? 0 : includeRunInBest ? Math.max(activeModeBest, this.score) : activeModeBest,
+      bestRogueliteScore: practice ? 0 : this.bestRogueliteScore,
+      bestZenScore: practice ? 0 : this.bestZenScore,
       totalBalls: this.totalBalls,
       mainVolley: this.protocol && this.phase === 'AIMING'
         ? this.volleyPlan(computePerkStats(this.perks,this.weaponRemodels),this.aimPreview.angle).mainCount
@@ -2082,7 +2442,7 @@ export class GameEngine {
       overdriveBoost: this.protocol && this.overdriveArmed
         ? this.overdriveMultiplier(computePerkStats(this.perks,this.weaponRemodels))
         : this.phase === 'FIRING' && this.volleyBoost ? this.volleyBoost : undefined,
-      overdriveReady: this.overdriveCharge >= 100 && !this.overdriveArmed && !this.pendingImpact,
+      overdriveReady: !practice && this.overdriveCharge >= 100 && !this.overdriveArmed && !this.pendingImpact,
       overdrivePower: this.nextOverdrivePower,
       overdriveArmed: this.overdriveArmed,
       fastForward: this.fastForward,
@@ -2126,14 +2486,14 @@ export class GameEngine {
       endlessAbyss: this.endlessAbyss,
       runDurationSec: Math.round(this.runDurationSec),
       topPerksSummary: summarizeTopPerks(this.perks, 3),
-      heroId: this.protocol?.config.hero ?? this.meta.selectedHero,
-      heroInkHue: this.protocol?.bonuses.heroHue ?? HERO_DEFS[this.meta.selectedHero].inkHue,
-      equippedWeapon: this.protocol?.config.weapon ?? this.meta.equippedWeapon,
-      ballSkin: this.meta.selectedBallSkin,
-      inkCoins: this.meta.inkCoins,
+      heroId: this.protocol?.config.hero ?? this.combatLoadout.selectedHero,
+      heroInkHue: this.protocol?.bonuses.heroHue ?? HERO_DEFS[this.combatLoadout.selectedHero].inkHue,
+      equippedWeapon: this.protocol?.config.weapon ?? this.combatLoadout.equippedWeapon,
+      ballSkin: this.combatLoadout.selectedBallSkin,
+      inkCoins: this.combatLoadout.inkCoins,
       lastRunCoinsEarned: this.lastRunCoinsEarned,
       lastRunParagonXp: this.lastRunParagonXp,
-      paragonLevel: this.meta.paragon.level,
+      paragonLevel: this.combatLoadout.paragon.level,
       weaponRemodels: [...this.weaponRemodels],
       remodelChoices: [...this.remodelChoices],
       circuitSlots: [...this.circuitSlots] as [PerkId | null, PerkId | null, PerkId | null],
@@ -2190,10 +2550,7 @@ export class GameEngine {
         const vx = Math.cos(spec.angle) * spec.speed;
         const vy = Math.sin(spec.angle) * spec.speed;
         b.active = true;
-        b.x = Math.min(
-          BOARD_WIDTH - spec.radius,
-          Math.max(spec.radius, this.launchX + spec.spawnOffsetX + vx * leadSeconds),
-        );
+        b.x = launchBallCenterX(this.launchX, spec.spawnOffsetX, spec.radius, vx * leadSeconds);
         b.y = LAUNCH_Y + vy * leadSeconds;
         b.vx = vx;
         b.vy = vy;
@@ -2500,7 +2857,7 @@ export class GameEngine {
         } else if (tile.kind === 'bumper') {
           hit = collideCircleCircle(ball.x, ball.y, r,
             GRID_OFFSET_X + (tile.col + 0.5) * CELL_SIZE,
-            GRID_OFFSET_Y + (tile.row + 0.5) * CELL_SIZE, CELL_SIZE * 0.34);
+            GRID_OFFSET_Y + (tile.row + 0.5) * CELL_SIZE, BUMPER_RADIUS);
         }
         if (hit) {
           // At an exact seam, preserve the old insertion-order tie break.
@@ -2518,7 +2875,7 @@ export class GameEngine {
         const cx = GRID_OFFSET_X + (tile.col + tile.widthCells * 0.5) * CELL_SIZE;
         const cy = GRID_OFFSET_Y + (tile.row + tile.heightCells * 0.5) * CELL_SIZE;
         if (tile.kind === 'black_hole') {
-          const holeHit = collideCircleCircle(ball.x, ball.y, r, cx, cy, CELL_SIZE * 0.28);
+          const holeHit = collideCircleCircle(ball.x, ball.y, r, cx, cy, BLACK_HOLE_RADIUS);
           if (!holeHit.collided) continue;
 
           const maxPrimarySwallows = Math.max(1, Math.floor(this.totalBalls * 0.3));
@@ -2539,7 +2896,7 @@ export class GameEngine {
           continue;
         }
 
-        const gizmoHit = collideCircleCircle(ball.x, ball.y, r, cx, cy, CELL_SIZE * 0.35);
+        const gizmoHit = collideCircleCircle(ball.x, ball.y, r, cx, cy, BOARD_DEVICE_RADIUS);
         if (!gizmoHit.collided) continue;
 
         if (tile.kind === 'add_ball') {
@@ -2610,7 +2967,10 @@ export class GameEngine {
           tile.kind === 'laser_v' ||
           tile.kind === 'laser_cross'
         ) {
-          if (tile.hitFlash <= 0.4) {
+          const fixed = this.simulationRuleset === COMBAT_RULESET;
+          const ready = fixed ? this.volleyTick >= (this.laserReadyAtTick.get(tile.id) ?? 0) : tile.hitFlash <= 0.4;
+          if (ready) {
+            if (fixed) this.laserReadyAtTick.set(tile.id, this.volleyTick + LASER_COOLDOWN_TICKS);
             tile.hitFlash = 1;
             tile.squash = 0.25;
             tile.triggeredThisTurn = true;
@@ -2854,7 +3214,7 @@ export class GameEngine {
     const hadFullShieldBefore = (tile.shieldHp ?? 0) > 0;
     const applySoulstoneCorrosion =
       this.mode === 'roguelite' &&
-      !this.protocol && this.meta.equippedCharm === 'soulstone_relic' &&
+      !this.protocol && this.combatLoadout.equippedCharm === 'soulstone_relic' &&
       hadFullShieldBefore &&
       !this.soulstoneBrokenThisTurn;
     const effectiveCorrosion = applySoulstoneCorrosion
@@ -2911,7 +3271,7 @@ export class GameEngine {
 
     // Heavy Roller first-ball / heavy-slug local neighbor concussion (strictly bounded radius)
     const localArcRange = CELL_SIZE * 2.85;
-    if (this.mode === 'roguelite' && (this.protocol?.config.weapon ?? this.meta.equippedWeapon) === 'heavy_roller' && ball.isHeavySlug && !ball.isPhantom) {
+    if (this.mode === 'roguelite' && (this.protocol?.config.weapon ?? this.combatLoadout.equippedWeapon) === 'heavy_roller' && ball.isHeavySlug && !ball.isPhantom) {
       const side = this.findNearestSolidTile(center.x, center.y, new Set([tile.id]), localArcRange);
       if (side) {
         this.board.damageTile(side, Math.max(1, Math.round(ball.damage * 0.45)), this.handleBoardEvent, false, {
@@ -3029,7 +3389,7 @@ export class GameEngine {
       let fromY = center.y;
       const hitIds = new Set<number>([tile.id]);
       const arcDamage = Math.max(1, Math.round(damage * 0.55));
-      const activeHero = this.protocol?.config.hero ?? this.meta.selectedHero;
+      const activeHero = this.protocol?.config.hero ?? this.combatLoadout.selectedHero;
 
       for (let h = 0; h < hops; h++) {
         const next = this.findNearestSolidTile(fromX, fromY, hitIds, localArcRange);
@@ -3353,7 +3713,7 @@ export class GameEngine {
     stats?: ReturnType<typeof computePerkStats>,
     origin?: {x:number;y:number;damage:number},
   ): void {
-    if (this.suppressingOverdriveCharge || this.overdriveCharge >= 100 || baseAmount <= 0) {
+    if (this.sixWaveRun || this.suppressingOverdriveCharge || this.overdriveCharge >= 100 || baseAmount <= 0) {
       return;
     }
     const metaBonuses = this.frameBonuses ?? this.getMetaBonuses();
@@ -3495,7 +3855,7 @@ export class GameEngine {
     let potency = 1;
     if (ball?.circuitBoosted && this.circuitSlots[0] !== null) potency *= 1.25;
     if (metaBonuses.affinityPerks.includes(payloadId)) potency *= 1.12;
-    if ((this.protocol?.config.hero ?? this.meta.selectedHero) === 'reef_tech') potency *= 1.2;
+    if ((this.protocol?.config.hero ?? this.combatLoadout.selectedHero) === 'reef_tech') potency *= 1.2;
 
     const center = tileCenter(tile);
     const dmg = (mult: number) => Math.max(1, Math.round(baseDamage * mult * potency));
@@ -3550,7 +3910,7 @@ export class GameEngine {
   }
 
   private awardRunInkCoins(): void {
-    if (this.runCoinsAwarded || this.protocol?.config.practice) {
+    if (this.sixWaveRun || this.runCoinsAwarded || this.protocol?.config.practice) {
       return;
     }
     if (this.defeatReason === 'manual_settle' && this.wave <= 1 && this.score <= 0 && this.runKills <= 0) {
@@ -3587,16 +3947,18 @@ export class GameEngine {
     this.meta.inkCoins += earned;
     grantParagonXp(this.meta, xpEarned);
 
-    const activeSeasonId = getActiveStorageSeasonId();
-    if (this.meta.journey.seasonId !== activeSeasonId) {
-      this.meta.journey = createEmptyJourney(activeSeasonId);
-    }
-    if (!this.adRevived) this.meta.journey.runsPlayed += 1;
-    this.meta.journey.maxWave = Math.max(this.meta.journey.maxWave, this.wave);
-    this.meta.journey.maxCombo = Math.max(this.meta.journey.maxCombo, this.maxCombo);
-    this.meta.journey.totalKills += Math.max(0,this.runKills - this.reviveKills);
-    if (this.victoryAchieved && !this.assisted && !this.protocol) {
-      this.meta.journey.victories += 1;
+    const activeSeasonId = this.privateRunSeason ? this.privateWritableRunSeason() : getActiveStorageSeasonId();
+    if (activeSeasonId !== null) {
+      if (this.meta.journey.seasonId !== activeSeasonId) {
+        this.meta.journey = createEmptyJourney(activeSeasonId);
+      }
+      if (!this.adRevived) this.meta.journey.runsPlayed += 1;
+      this.meta.journey.maxWave = Math.max(this.meta.journey.maxWave, this.wave);
+      this.meta.journey.maxCombo = Math.max(this.meta.journey.maxCombo, this.maxCombo);
+      this.meta.journey.totalKills += Math.max(0,this.runKills - this.reviveKills);
+      if (this.victoryAchieved && !this.assisted && !this.protocol) {
+        this.meta.journey.victories += 1;
+      }
     }
 
     this.runCoinsAwarded = true;
@@ -3605,6 +3967,10 @@ export class GameEngine {
   }
 
   private triggerGameOver(): void {
+    if (this.sixWaveRun) {
+      this.finishSixWavePractice('failed', 'defense-depleted');
+      return;
+    }
     this.phase = 'GAME_OVER';
     this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };
     this.saveBestScore();
@@ -3655,7 +4021,7 @@ export class GameEngine {
     let text = [blocked && '护盾 −' + blocked, lost && '生命 −' + lost].filter(Boolean).join('  ');
     if (blocked > 0 && this.abyssPower === 'nano_repair') {
       this.overdriveCharge = Math.min(100, this.overdriveCharge + 35);
-    } else if (blocked > 0 && this.coreShield === 0) {
+    } else if (!this.sixWaveRun && blocked > 0 && this.coreShield === 0) {
       this.overdriveCharge = this.protocol?.relics.includes('破晓核心') ? 100 : Math.min(100, this.overdriveCharge + 50);
     }
     if (this.coreHealth === 0 && this.rescueReady) {
@@ -3800,6 +4166,70 @@ export class GameEngine {
     return 0;
   }
 
+  private advanceSixWavePractice(): void {
+    const practice = this.sixWaveRun!;
+    this.wave++;
+    const authored = SIX_WAVE_PRACTICE_WAVES[this.wave - 1]!;
+    const target = this.board.addSixWavePracticeTiles(this.wave, authored.tiles);
+    if (authored.boss && !target) {
+      this.finishSixWavePractice('failed', 'target-unavailable');
+      return;
+    }
+    if (target) practice.target = target;
+    this.phase = 'AIMING';
+    this.cancelAim();
+  }
+
+  private finishSixWavePractice(
+    outcome: SixWavePracticeOutcome, reason: SixWavePracticeFailure | null = null,
+  ): void {
+    const practice = this.sixWaveRun!;
+    if (practice.outcome) return;
+    practice.outcome = outcome;
+    practice.failureReason = reason;
+    practice.choices = [];
+    this.phase = 'GAME_OVER';
+    this.cancelAim();
+    this.endVolleyClock();
+    this.launchQueue = [];
+    this.launchQueueIndex = this.spawnAccumulator = 0;
+    this.nextLaunchX = null;
+    this.pendingBallsGained = 0;
+    this.ballPool.resetAll(b => { b.active = false; });
+    this.laserPool.resetAll(l => { l.active = false; });
+  }
+
+  private finishSixWavePracticeTurn(): void {
+    const practice = this.sixWaveRun!;
+    const outcome = this.board.advanceRoguelikeTurn(this.handleBoardEvent);
+    practice.breaches += outcome.breachedCount;
+    const incoming = outcome.shieldDamage + outcome.chargedDamage;
+    if (this.takeCoreDamage(incoming, '突破 −' + incoming, 'health_depleted')) return;
+    this.resetReactions();
+
+    if (this.wave === SIX_WAVE_TOTAL) {
+      if (practice.target && practice.target.hp <= 0) {
+        this.finishSixWavePractice('cleared');
+        this.emit({ type: 'wave_clear', wave: this.wave });
+      } else if (practice.bossTurnsUsed >= SIX_WAVE_BOSS_TURNS ||
+          !practice.target || !this.board.tiles.includes(practice.target)) {
+        this.finishSixWavePractice('failed', 'boss-remaining');
+      } else {
+        this.phase = 'AIMING';
+      }
+      return;
+    }
+
+    const completed = this.wave;
+    if (completed === 2 || completed === 4) {
+      practice.choices = SIX_WAVE_PRACTICE_RULES[completed];
+      this.phase = 'PRACTICE_SELECT';
+    } else {
+      this.advanceSixWavePractice();
+    }
+    this.emit({ type: 'wave_clear', wave: completed });
+  }
+
   private finishTurn(): void {
     // A late tap without another physical contact must not consume a full meter.
     if (this.protocol && this.pendingImpact > 0) {
@@ -3811,7 +4241,7 @@ export class GameEngine {
     }
     this.lastMainHit = null;
     const casts=this.volleyCasts;
-    this.quickFinishSteps = 0;
+    this.endVolleyClock();
     this.pendingImpact = 0;
     this.volleyBoost = 0;
     this.volleyCasts = 0;
@@ -3841,6 +4271,10 @@ export class GameEngine {
       return true;
     });
 
+    if (this.sixWaveRun) {
+      this.finishSixWavePracticeTurn();
+      return;
+    }
     if (this.mode === 'zen') {
       this.board.advanceRows('zen', this.handleBoardEvent);
       const clearedWave = this.wave;
@@ -3943,7 +4377,7 @@ export class GameEngine {
     if (wasBossTurn && bossStillAlive) {
       if (this.protocol) {
         this.protocol.bossTurn++;
-        setupProtocolNodes(this.protocol,this.wave,this.board.tiles);
+        setupProtocolNodes(this.protocol,this.wave,this.board.tiles,this.protocolTileAllocator());
       }
       this.saveBestScore();
       this.phase = 'AIMING';
@@ -3998,8 +4432,7 @@ export class GameEngine {
       if (this.crisisTier === 5 && !this.assisted) this.unlockProtocol();
       const nextTier = this.assisted ? this.crisisTier : Math.min(5, this.crisisTier + 1);
       if (nextTier > this.unlockedTier) {
-        this.unlockedTier = nextTier;
-        writeStorage(this.getStorageKeys().unlockedTier, String(this.unlockedTier));
+        this.setUnlockedTier(nextTier);
         this.onProgressChange?.();
       }
       this.phase = 'VICTORY_PROMPT';
@@ -4175,7 +4608,7 @@ export class GameEngine {
     if (points <= 0) return;
     const scaled = Math.max(1, Math.round(points * this.scoreMultiplier));
     this.score += scaled;
-    if (this.assisted || this.protocol) return;
+    if (this.sixWaveRun || this.assisted || this.protocol || (this.privateRunSeason && this.privateWritableRunSeason() === null)) return;
     if (this.mode === 'roguelite' && this.score > this.bestRogueliteScore) {
       this.bestRogueliteScore = this.score;
     } else if (this.mode === 'zen' && this.score > this.bestZenScore) {
@@ -4187,14 +4620,18 @@ export class GameEngine {
   }
 
   private saveBestScore(): void {
-    if (this.assisted || this.protocol) return;
+    if (this.sixWaveRun || this.assisted || this.protocol) return;
+    const season = this.privateRunSeason ? this.privateWritableRunSeason() : undefined;
+    if (season === null) return;
     if (this.mode === 'roguelite' && this.score > this.bestRogueliteScore) {
       this.bestRogueliteScore = this.score;
     } else if (this.mode === 'zen' && this.score > this.bestZenScore) {
       this.bestZenScore = this.score;
     }
     this.bestScore = Math.max(this.bestScore, this.bestRogueliteScore, this.bestZenScore);
-    const keys = this.getStorageKeys();
+    // Pin the exact key after the guard; a clock tick between checking and
+    // writing must not redirect this score to a different season.
+    const keys = this.getStorageKeys(season);
     writeStorage(keys.bestScore, String(this.bestScore));
     writeStorage(keys.bestRoguelite, String(this.bestRogueliteScore));
     writeStorage(keys.bestZen, String(this.bestZenScore));
@@ -4218,11 +4655,15 @@ export class GameEngine {
   ] as const;
 
   saveCheckpoint(): string | null {
+    if (this.sixWaveRun) return null;
     if (this.phase === 'MENU' || this.phase === 'FIRING' || this.phase === 'GAME_OVER') return null;
     const state: Record<string, unknown> = {};
     for (const key of GameEngine.savedFields) state[key] = this[key];
+    const schema = this.simulationRuleset === COMBAT_RULESET
+      ? { version: 2, ruleset: COMBAT_RULESET, originRuleset: this.runOriginRuleset }
+      : { version: 1 };
     return JSON.stringify({
-      version: 1, state, board: this.board.checkpoint(), receipt: this.runReceipt,
+      ...schema, state, board: this.board.checkpoint(), receipt: this.runReceipt,
       // An armed overdrive can already have destroyed targets before launch.
       turnKills:this.turnKills, eliteKills:this.eliteKills,
       drinks: [...this.runDrinks], synergies: [...this.knownSynergies],
@@ -4234,15 +4675,23 @@ export class GameEngine {
   }
 
   private restoreRun(payload: string, reviving: boolean): boolean {
+    if (this.sixWaveRun) return false;
     try {
       const data = JSON.parse(payload);
       const s = data?.state;
+      const isV1 = data?.version === 1;
+      const fixed = this.simulationRuleset === COMBAT_RULESET;
+      if (!isV1 && (!fixed || data?.version !== 2 || data.ruleset !== COMBAT_RULESET ||
+          (data.originRuleset !== COMBAT_RULESET && data.originRuleset !== LEGACY_COMBAT_RULESET))) {
+        return false;
+      }
+      const originRuleset: CombatRuleset = isV1 ? LEGACY_COMBAT_RULESET : data.originRuleset;
       const receipt = typeof data?.receipt === 'string' ? data.receipt : '';
       // A process exit between paying out and removing the old checkpoint must
       // not make that checkpoint payable again. Only a live revive may rewind.
       if (receipt && (this.meta.wxSettlement === receipt + ':final' ||
           (this.meta.wxSettlement === receipt + ':base' && !s?.adRevived && !reviving))) return false;
-      if (data?.version !== 1 || !s || !['roguelite', 'zen'].includes(s.mode) ||
+      if (!s || !['roguelite', 'zen'].includes(s.mode) ||
           !['STARTER_SELECT', 'AIMING', 'PERK_SELECT', 'REMODEL_SELECT', 'EVENT_SELECT',
             'VICTORY_PROMPT', 'PROTOCOL_SELECT'].includes(s.phase) ||
           !Number.isInteger(s.wave) || s.wave < 1 || !Number.isFinite(s.score) ||
@@ -4254,9 +4703,12 @@ export class GameEngine {
             !Array.isArray(s.protocol.nodes) || !Array.isArray(s.protocol.choices))) ||
           (s.phase === 'PROTOCOL_SELECT' && !s.protocol?.choices.length) ||
           GameEngine.savedFields.some(k => !Object.prototype.hasOwnProperty.call(s, k)) ||
-          !this.board.restoreCheckpoint(data.board)) return false;
+          !this.board.restoreCheckpoint(data.board, fixed ? (isV1 ? 'migrate-v1' : 'fixed') : 'legacy')) {
+        return false;
+      }
 
       const target = this as unknown as Record<string, unknown>;
+      this.runOriginRuleset = originRuleset;
       this.runReceipt = receipt;
       for (const key of GameEngine.savedFields) target[key] = s[key];
       this.runDrinks = new Set(data.drinks);
@@ -4265,7 +4717,8 @@ export class GameEngine {
       this.laserPool.resetAll(b => { b.active = false; });
       this.textPool.resetAll(b => { b.active = false; });
       this.launchQueue = [];
-      this.launchQueueIndex = this.spawnAccumulator = this.firingElapsed = this.quickFinishSteps = 0;
+      this.launchQueueIndex = this.spawnAccumulator = 0;
+      this.resetVolleyClock();
       this.nextLaunchX = null;
       this.frameBonuses = this.activePerkStats = null;
       this.aimPreview = { valid: false, angle: -Math.PI / 2, points: [] };

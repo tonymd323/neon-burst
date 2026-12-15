@@ -215,7 +215,9 @@ export function protocolEnemies(tiles:Tile[]): Tile[] {
 }
 
 const BOSS_NAMES = ['裂轨守卫','万象主脑','零界·噬星者'];
-export function setupProtocolWave(p:ProtocolState, wave:number, tiles:Tile[], firstId:number):void {
+export function setupProtocolWave(
+  p: ProtocolState, wave: number, tiles: Tile[], firstId: number, allocateTileId?: () => number,
+): void {
   const levels = p.config.levels;
   const enemies = protocolEnemies(tiles).filter(t => t.id >= firstId);
   const boss = tiles.find(t => t.kind === 'boss_core');
@@ -282,12 +284,14 @@ export function setupProtocolWave(p:ProtocolState, wave:number, tiles:Tile[], fi
     boss.regenRate = 0;
     boss.bossPhaseTriggered = true; // protocol has its own phase transitions
   }
-  setupProtocolNodes(p,wave,tiles);
+  setupProtocolNodes(p,wave,tiles,allocateTileId);
 }
 
 // A trap is a visible seal on an existing target. Seals never occupy free cells,
 // bounce a shot or introduce a second collider. Their position follows the host.
-export function setupProtocolNodes(p:ProtocolState, wave:number, tiles:Tile[]):void {
+export function setupProtocolNodes(
+  p: ProtocolState, wave: number, tiles: Tile[], allocateTileId?: () => number,
+): void {
   const levels = p.config.levels;
   const enemies = protocolEnemies(tiles);
   const boss = tiles.find(t => t.kind === 'boss_core');
@@ -311,7 +315,7 @@ export function setupProtocolNodes(p:ProtocolState, wave:number, tiles:Tile[]):v
       for (const c of [boss.col - 1, boss.col + 2]) {
         if (!isOccupied(c, coverRow)) {
           const cover: Tile = {
-            id: nextId++, kind: 'square', col: c, row: coverRow, widthCells: 1, heightCells: 1,
+            id: allocateTileId ? allocateTileId() : nextId++, kind: 'square', col: c, row: coverRow, widthCells: 1, heightCells: 1,
             hp: coverHp, maxHp: coverHp, value: 0, hue: 320, hitFlash: 0, squash: 0,
             triggeredThisTurn: false, buff: 'shell', armorHits: 0,
           };
@@ -365,7 +369,7 @@ export function setupProtocolNodes(p:ProtocolState, wave:number, tiles:Tile[]):v
           if (added >= needed) break;
           if (isOccupied(c, r)) continue;
           const guard: Tile = {
-            id: nextId++,
+            id: allocateTileId ? allocateTileId() : nextId++,
             kind: 'square',
             col: c,
             row: r,

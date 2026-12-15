@@ -392,6 +392,7 @@ await build({
   sourcemap: false,
   define: {
     __WX_TRIAL__: JSON.stringify(process.argv.includes('--trial')),
+    __WX_P1_SHORT__: JSON.stringify(process.argv.includes('--p1-short') && !process.argv.includes('--trial')),
     'process.env.NODE_ENV': '"production"',
   },
 });

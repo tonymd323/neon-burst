@@ -18,6 +18,7 @@ export type GamePhase =
   | 'AIMING'
   | 'FIRING'
   | 'PERK_SELECT'
+  | 'PRACTICE_SELECT'
   | 'REMODEL_SELECT'
   | 'EVENT_SELECT'
   | 'VICTORY_PROMPT'
@@ -482,10 +483,26 @@ export interface FloatingText {
   maxLife: number;
 }
 
+export type AimContactKind = 'left_wall' | 'right_wall' | 'ceiling' | 'brick' | 'bumper' | 'black_hole';
+export type AimUncertainty = 'edge' | 'gravity' | 'return_arc' | 'device' | 'hover' | 'pierce' | 'corner';
+
+export interface AimTrack {
+  /** Ball-center path: launch point, first contact or uncertainty boundary, and optional reflection guide. */
+  points: Array<{ x: number; y: number }>;
+  radius: number;
+  first?: { kind: AimContactKind; tileId?: number };
+  uncertainty?: AimUncertainty;
+  /** True for the pair of actual alternating main-ball origins, not decorative side effects. */
+  barrel: -1 | 0 | 1;
+}
+
 export interface AimPreview {
   valid: boolean;
   angle: number;
   points: Array<{ x: number; y: number }>;
+  tracks?: AimTrack[];
+  reflectionEmphasis?: number;
+  hasUnshownShots?: boolean;
 }
 
 export type GameEvent =
@@ -512,7 +529,27 @@ export type GameEvent =
   | { type: 'perk_prompt'; choices: PerkDef[] }
   | { type: 'game_over'; score: number; bestScore: number; wave: number };
 
+export type SixWavePracticeOutcome = 'cleared' | 'failed' | 'abandoned';
+export type SixWavePracticeFailure = 'defense-depleted' | 'boss-remaining' | 'target-unavailable';
+
+export interface SixWavePracticeSnapshot {
+  readonly seed: number;
+  readonly totalWaves: 6;
+  readonly turns: number;
+  readonly bossTurnsUsed: number;
+  readonly bossTurnsLimit: 3;
+  readonly goal: string;
+  readonly targetTileId: number | null;
+  readonly choices: readonly { readonly id: string; readonly title: string; readonly description: string }[];
+  readonly selectedRuleIds: readonly string[];
+  readonly outcome: SixWavePracticeOutcome | null;
+  readonly failureReason: SixWavePracticeFailure | null;
+  readonly bricksDestroyed: number;
+  readonly breaches: number;
+}
+
 export interface GameSnapshot {
+  sixWavePractice?: SixWavePracticeSnapshot;
   protocolUnlocked: boolean;
   protocol: import('./protocol').ProtocolState | null;
   assisted: boolean;

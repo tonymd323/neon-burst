@@ -4,7 +4,8 @@ import { drawLauncherArt, shotHue } from './launcher';
 import { drawHitMark, drawShotGlyph, drawShotTail } from './shotArt';
 import { drawEmblem } from './emblems';
 import {
-  BALL_RADIUS,
+  type AimTrack,
+  type AimUncertainty,
   BOARD_HEIGHT,
   BOARD_WIDTH,
   CELL_SIZE,
@@ -34,6 +35,16 @@ const MAX_SWEEP_BARS = 10;
 const MAX_FLARES = 40;
 const MAX_LIGHT_FLASHES = 20;
 const STAR_MOTE_COUNT = IS_WX_RUNTIME ? 18 : 36;
+
+const AIM_UNCERTAINTY_LABEL: Record<AimUncertainty, string> = {
+  edge: '擦边，首碰未定',
+  gravity: '前方引力变轨',
+  return_arc: '前方回旋变轨',
+  device: '机关之后未定',
+  hover: '脉冲之后未定',
+  pierce: '可能穿透，不预判反射',
+  corner: '接触圆角，反射未定',
+};
 
 const GRID_PIXEL_W = GRID_COLS * CELL_SIZE;
 const GRID_PIXEL_H = GRID_ROWS * CELL_SIZE;
@@ -1415,100 +1426,134 @@ export class NeonRenderer {
     engine: GameEngine,
     snapshot: GameSnapshot,
   ): void {
-    if (snapshot.phase !== 'AIMING' || !engine.aimPreview.valid) return;
-    const pts = engine.aimPreview.points;
-    if (pts.length < 2) return;
-
+    const preview = engine.aimPreview;
+    if (snapshot.phase !== 'AIMING' || !preview.valid || !preview.tracks?.length) return;
+    const tracks = preview.tracks;
     const wallLock = snapshot.protocol?.wall ?? 0;
-    const hitsLockedWall =
-      (wallLock < 0 && pts[1]!.x <= BALL_RADIUS + 1.5) ||
-      (wallLock > 0 && pts[1]!.x >= BOARD_WIDTH - BALL_RADIUS - 1.5);
-    const aimHue = hitsLockedWall ? 352 : snapshot.overdriveBoost ? coreLight(snapshot.starterCore).hue : snapshot.overdriveArmed ? 45 : this.currentHeroHue;
+    const hitsLock = (track: AimTrack): boolean =>
+      (wallLock < 0 && track.first?.kind === 'left_wall') ||
+      (wallLock > 0 && track.first?.kind === 'right_wall');
+    const anyWallLock = tracks.some(hitsLock);
+    const varies = tracks.length > 1 || preview.hasUnshownShots === true;
+    const hue = snapshot.overdriveBoost ? coreLight(snapshot.starterCore).hue
+      : snapshot.overdriveArmed ? 45 : this.currentHeroHue;
 
     ctx.save();
     ctx.lineCap = 'round';
     ctx.lineJoin = 'round';
-
     if (wallLock !== 0) {
       const wx = wallLock < 0 ? 3 : BOARD_WIDTH - 3;
       ctx.beginPath();
       ctx.moveTo(wx, GRID_OFFSET_Y);
       ctx.lineTo(wx, LAUNCH_Y - 12);
-      ctx.strokeStyle = hsla(352, 95, 60, hitsLockedWall ? 0.85 : 0.42);
-      ctx.lineWidth = hitsLockedWall ? 5 : 3;
+      ctx.strokeStyle = hsla(352, 95, 60, anyWallLock ? 0.85 : 0.42);
+      ctx.lineWidth = anyWallLock ? 5 : 3;
       ctx.stroke();
     }
 
-    // Luminous optical laser sheath
-    ctx.beginPath();
-    ctx.moveTo(pts[0]!.x, pts[0]!.y);
-    for (let i = 1; i < pts.length; i++) {
-      ctx.lineTo(pts[i]!.x, pts[i]!.y);
-    }
-    ctx.strokeStyle = hsla(aimHue, 100, 62, 0.3);
-    ctx.lineWidth = 7.5;
-    ctx.stroke();
+    for (let i = tracks.length - 1; i >= 0; i--) {
+      const track = tracks[i]!;
+      const [origin, contact, reflected] = track.points;
+      if (!origin || !contact) continue;
+      const heroTrack = i === 0;
+      const lock = hitsLock(track);
+      const hole = track.first?.kind === 'black_hole';
+      const trackHue = lock ? 352 : hole ? 276 : heroTrack ? hue : track.barrel > 0 ? 198 : 166;
+      const opacity = heroTrack ? 1 : tracks.length > 2 ? 0.43 : 0.73;
+      const faintIncoming = track.uncertainty === 'edge';
+      ctx.setLineDash(faintIncoming ? [3, 5] : []);
+      ctx.beginPath();
+      ctx.moveTo(origin.x, origin.y);
+      ctx.lineTo(contact.x, contact.y);
+      ctx.lineWidth = heroTrack ? 7 : 4;
+      ctx.strokeStyle = hsla(trackHue, 90, 60, 0.23 * opacity);
+      ctx.stroke();
+      ctx.lineWidth = heroTrack ? 2.5 : 1.65;
+      ctx.strokeStyle = hsla(trackHue, 100, 83, (faintIncoming ? 0.59 : 0.98) * opacity);
+      ctx.stroke();
+      ctx.setLineDash([]);
 
-    ctx.setLineDash([7, 8]);
-    ctx.lineDashOffset = -this.time * 62;
-    ctx.strokeStyle = hsla(aimHue, 100, 84, 0.94);
-    ctx.lineWidth = 2.2;
-    ctx.stroke();
-    ctx.setLineDash([]);
+      // Only the entry contact is marked. The next visible boundary merely bounds the
+      // pale reflection guide; simultaneous shots or a changed board can move it.
+      if (reflected) {
+        const dx = reflected.x - contact.x;
+        const dy = reflected.y - contact.y;
+        const length = Math.hypot(dx, dy);
+        if (length > 0.5) {
+          const high = Math.min(1, (preview.reflectionEmphasis ?? 160) / length);
+          const mx = contact.x + dx * high;
+          const my = contact.y + dy * high;
+          ctx.setLineDash([4, 6]);
+          ctx.beginPath();
+          ctx.moveTo(contact.x, contact.y);
+          ctx.lineTo(mx, my);
+          ctx.strokeStyle = hsla(trackHue, 75, 74, 0.59 * opacity);
+          ctx.lineWidth = 1.5;
+          ctx.stroke();
+          if (high < 1) {
+            ctx.beginPath();
+            ctx.moveTo(mx, my);
+            ctx.lineTo(reflected.x, reflected.y);
+            ctx.strokeStyle = hsla(trackHue, 75, 74, 0.28 * opacity);
+            ctx.stroke();
+          }
+          ctx.setLineDash([]);
+        }
+      }
 
-    // Marching luminous energy orbs along trajectory
-    const step = 22;
-    const phase = (this.time * 62) % step;
-    for (let seg = 0; seg < pts.length - 1; seg++) {
-      const ax = pts[seg]!.x;
-      const ay = pts[seg]!.y;
-      const bx = pts[seg + 1]!.x;
-      const by = pts[seg + 1]!.y;
-      const dx = bx - ax;
-      const dy = by - ay;
-      const len = Math.hypot(dx, dy);
-      if (len < 4) continue;
-      const ux = dx / len;
-      const uy = dy / len;
-      for (let d = phase; d < len - 6; d += step) {
-        const px = ax + ux * d;
-        const py = ay + uy * d;
+      if (track.first) {
+        const r = track.radius + (heroTrack ? 3 : 2);
         ctx.beginPath();
-        ctx.arc(px, py, 2.5, 0, Math.PI * 2);
-        ctx.fillStyle = '#ffffff';
-        ctx.fill();
+        ctx.arc(contact.x, contact.y, r, 0, Math.PI * 2);
+        ctx.strokeStyle = hsla(trackHue, 100, 83, 0.91 * opacity);
+        ctx.lineWidth = heroTrack ? 1.8 : 1.2;
+        ctx.stroke();
+        if (hole) {
+          ctx.beginPath();
+          ctx.moveTo(contact.x - 3, contact.y - 3);
+          ctx.lineTo(contact.x + 3, contact.y + 3);
+          ctx.moveTo(contact.x + 3, contact.y - 3);
+          ctx.lineTo(contact.x - 3, contact.y + 3);
+          ctx.stroke();
+        } else if (heroTrack && !varies) {
+          ctx.beginPath();
+          ctx.arc(contact.x, contact.y, 2.15, 0, Math.PI * 2);
+          ctx.fillStyle = hsla(trackHue, 100, 91, 0.96);
+          ctx.fill();
+        }
+      } else if (track.uncertainty && heroTrack) {
+        ctx.beginPath();
+        ctx.arc(contact.x, contact.y, 6.5, 0, Math.PI * 2);
+        ctx.strokeStyle = '#ffcf86';
+        ctx.setLineDash([2, 3]);
+        ctx.lineWidth = 1.35;
+        ctx.stroke();
+        ctx.setLineDash([]);
       }
     }
 
-    // Rotating electric target lock reticle
-    const hit = pts[1]!;
-    const reticleR = BALL_RADIUS + 6 + Math.sin(this.time * 8) * 1.1;
-    ctx.save();
-    ctx.translate(hit.x, hit.y);
-    ctx.rotate(this.time * 2.6);
-
-    ctx.beginPath();
-    ctx.arc(0, 0, BALL_RADIUS, 0, Math.PI * 2);
-    ctx.fillStyle = hsla(aimHue, 100, 72, 0.45);
-    ctx.fill();
-
-    ctx.beginPath();
-    ctx.arc(0, 0, reticleR, 0, Math.PI * 2);
-    ctx.strokeStyle = hsla(aimHue, 100, 76, 0.96);
-    ctx.lineWidth = 1.8;
-    ctx.stroke();
-
-    ctx.beginPath();
-    ctx.moveTo(-reticleR - 3.5, 0);
-    ctx.lineTo(-reticleR + 2, 0);
-    ctx.moveTo(reticleR - 2, 0);
-    ctx.lineTo(reticleR + 3.5, 0);
-    ctx.moveTo(0, -reticleR - 3.5);
-    ctx.lineTo(0, -reticleR + 2);
-    ctx.moveTo(0, reticleR - 2);
-    ctx.lineTo(0, reticleR + 3.5);
-    ctx.stroke();
-    ctx.restore();
+    const lead = tracks[0]!;
+    let caption = lead.uncertainty ? AIM_UNCERTAINTY_LABEL[lead.uncertainty] : '';
+    if (!caption && lead.first?.kind === 'black_hole') caption = '本轨进黑洞 · 不反弹';
+    if (!caption && anyWallLock) caption = '红轨：首段碰封墙';
+    if (!caption && varies) {
+      const twoBarrels = tracks.some(t => t.barrel < 0) && tracks.some(t => t.barrel > 0);
+      caption = twoBarrels ? '双枪主轨 · 后发仅参考' : '主弹轨迹 · 侧弹与后续仅参考';
+    }
+    if (!caption && lead.points.length === 3) caption = '实线首段 · 虚线是反射参考';
+    if (caption) {
+      const x = BOARD_WIDTH / 2;
+      const y = LAUNCH_Y + 24;
+      ctx.font = '700 12px sans-serif';
+      const width = Math.min(BOARD_WIDTH - 20, ctx.measureText(caption).width + 22);
+      traceRoundedRect(ctx, x - width / 2, y - 8, width, 17, 7);
+      ctx.fillStyle = 'rgba(8, 13, 29, 0.86)';
+      ctx.fill();
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillStyle = lead.uncertainty || anyWallLock ? '#ffcf9d' : '#d5f4ff';
+      ctx.fillText(caption, x, y + 0.4, BOARD_WIDTH - 32);
+    }
     ctx.restore();
   }
 

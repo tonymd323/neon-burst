@@ -41,7 +41,7 @@ describe('生涯统计与挑战成就系统', () => {
   afterEach(() => vi.unstubAllGlobals());
 
   it('records formal protocol clears, unlocks achievements idempotently and prevents double claims', () => {
-    const career = new WxCareerManager();
+    const career = new WxCareerManager('ranked');
     const snap = makeSnap();
 
     const unlocked = career.recordRun(snap, 'run-1');
@@ -69,13 +69,13 @@ describe('生涯统计与挑战成就系统', () => {
     expect(crystals).toBe(8);
   });
 
-  it('excludes practice runs and blocks formal honor achievements on assisted runs', () => {
-    const career = new WxCareerManager();
+  it('counts practice and assisted in independent categories and blocks formal honors', () => {
+    const career = new WxCareerManager('ranked');
 
     const practiceSnap = makeSnap();
     practiceSnap.protocol!.config.practice = true;
     expect(career.recordRun(practiceSnap, 'run-practice')).toEqual([]);
-    expect(career.getState().totalRuns).toBe(0);
+    expect(career.getState()).toMatchObject({ totalRuns: 1, practiceRuns: 1, protocolRuns: 0 });
 
     const assistedSnap = makeSnap({ assisted: true });
     const unlocked = career.recordRun(assistedSnap, 'run-assisted');
@@ -85,5 +85,33 @@ describe('生涯统计与挑战成就系统', () => {
     expect(unlocked).not.toContain('clutch_1hp');
     expect(career.getState().assistedRuns).toBe(1);
     expect(career.getState().protocolClears).toBe(0);
+    expect(unlocked).not.toContain('relic_resonance_first');
+    expect(career.getState().discoveredSynergies).toEqual([]);
+  });
+  it('does not mix two Zen runs or a manual exit into a formal win rate', () => {
+    const career = new WxCareerManager('ranked');
+    const zen = makeSnap({ mode: 'zen', protocol: null, victoryAchieved: false });
+    career.recordRun(zen, 'zen-a');
+    career.recordRun(zen, 'zen-b');
+    career.recordRun(makeSnap({ victoryAchieved: false, defeatReason: 'manual_settle' }), 'leave');
+    career.recordRun(makeSnap(), 'win');
+    const state = career.getState();
+    expect(state).toMatchObject({ totalRuns: 4, zenRuns: 2, manualExits: 1, protocolRuns: 1, protocolClears: 1 });
+    expect(state.heroRuns.abyss_valkyrie).toBe(1);
+    expect(state.heroWins.abyss_valkyrie).toBe(1);
+    expect(state.defeatCauses).not.toHaveProperty('manual_settle');
+  });
+
+  it('reads old receipts, does not invent migrated stats or grant private achievements', () => {
+    const raw = JSON.stringify({ totalRuns: 8, protocolRuns: 5, protocolClears: 3, heroRuns: { abyss_valkyrie: 8 },
+      unlockedAchievements: ['clutch_1hp'], claimedAchievements: ['clutch_1hp'] });
+    memory.set('neon_burst_wx_career_v1', raw);
+    const career = new WxCareerManager();
+    expect(career.recordRun(makeSnap(), 'private-clear')).toEqual([]);
+    expect(career.getState()).toMatchObject({ totalRuns: 1, protocolRuns: 0, privateRuns: 1,
+      heroRuns: {}, claimedAchievements: ['clutch_1hp'] });
+    expect(career.getLegacyState().totalRuns).toBe(8);
+    expect(memory.get('neon_burst_wx_career_v1')).toBe(raw);
+    expect(career.claimAchievement('clutch_1hp', () => true)).toBe(0);
   });
 });

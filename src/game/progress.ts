@@ -1,5 +1,11 @@
 import { createDefaultMetaState, META_STORAGE_KEY, normalizeMetaState } from './meta';
-import { getCurrentSeasonStorageKeys, type SeasonStorageKeys } from './season';
+import {
+  getActiveStorageSeasonId,
+  getCurrentSeasonStorageKeys,
+  getSeasonStorageKeys,
+  SEASON_MARKER_KEY,
+  type SeasonStorageKeys,
+} from './season';
 import type { MetaState } from './types';
 
 export function readLocal(key: string): string | null {
@@ -12,8 +18,8 @@ export function removeLocal(key: string): void {
   try { localStorage.removeItem(key); } catch { /* Restricted storage. */ }
 }
 
-export function progressKeys(owner: string | null | undefined) {
-  const keys = getCurrentSeasonStorageKeys();
+export function progressKeys(owner: string | null | undefined, seasonId?: string) {
+  const keys = seasonId === undefined ? getCurrentSeasonStorageKeys() : getSeasonStorageKeys(seasonId);
   const suffix = owner === undefined ? '' : ':' + (owner || 'guest');
   const scoped: SeasonStorageKeys = {
     authUser: keys.authUser,
@@ -21,6 +27,54 @@ export function progressKeys(owner: string | null | undefined) {
     bestScore: keys.bestScore + suffix, unlockedTier: keys.unlockedTier + suffix,
   };
   return { ...scoped, meta: META_STORAGE_KEY + suffix };
+}
+
+export interface DurableProgressStore {
+  read(key: string): string | null;
+  write(key: string, value: string): boolean;
+}
+
+const permanentTierPrefix = 'neon_burst_permanent_crisis_tier_v1';
+const scopeSuffix = (owner: string | null | undefined): string =>
+  owner === undefined ? '' : ':' + (owner || 'guest');
+
+export function permanentCrisisTierKey(owner?: string | null): string {
+  return permanentTierPrefix + scopeSuffix(owner);
+}
+
+function provenTier(raw: string | null): number {
+  return raw !== null && /^[1-5]$/.test(raw) ? Number(raw) : 1;
+}
+
+export function writePermanentCrisisTier(store: DurableProgressStore, tier: number, owner?: string | null): boolean {
+  if (!Number.isInteger(tier) || tier < 1 || tier > 5) return false;
+  const key = permanentCrisisTierKey(owner);
+  if (provenTier(store.read(key)) >= tier) return true;
+  return store.write(key, String(tier)) && provenTier(store.read(key)) >= tier;
+}
+
+/**
+ * Before old seasonal keys can be cleaned up, persist only explicitly saved
+ * unlocks. A score, a period we never saw, or an unrelated account isn't proof.
+ */
+export function migratePermanentCrisisTier(
+  store: DurableProgressStore,
+  owner?: string | null,
+  now = Date.now(),
+): { tier: number; persisted: boolean } {
+  const current = getActiveStorageSeasonId(now);
+  const previous = store.read(SEASON_MARKER_KEY);
+  const observed = new Set([current]);
+  if (previous && /^s(0|[1-9][0-9]*)$/.test(previous)) observed.add(previous);
+  const suffix = scopeSuffix(owner);
+  let tier = provenTier(store.read(permanentCrisisTierKey(owner)));
+  for (const id of observed) {
+    tier = Math.max(tier, provenTier(store.read(getSeasonStorageKeys(id).unlockedTier + suffix)));
+  }
+  if (owner === undefined) {
+    tier = Math.max(tier, provenTier(store.read('neon_burst_unlocked_tier')));
+  }
+  return { tier, persisted: writePermanentCrisisTier(store, tier, owner) };
 }
 
 // Preserve the original on disk as a recovery copy. The old shared save is
