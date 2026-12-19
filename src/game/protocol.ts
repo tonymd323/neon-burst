@@ -1,4 +1,5 @@
 import type { EquipId, HeroId, MetaBonuses, Tile } from './types';
+import {SIEGE_EDITION,type SiegePlan} from './protocolSiege';
 import { computeMetaBonuses, createDefaultMetaState, EQUIP_DEFS, HERO_DEFS } from './meta';
 
 export interface ProtocolConfig {
@@ -6,6 +7,7 @@ export interface ProtocolConfig {
   buffs: string[];
   seed?: number;
   practice?: boolean;
+  edition?: typeof SIEGE_EDITION;
   hero?: HeroId;
   weapon?: EquipId;
 }
@@ -74,6 +76,7 @@ export interface ProtocolState {
   weak: number;
   strike: number;
   extraSides: number;
+  siege?: SiegePlan;
 }
 
 export const CONTRACTS = [
@@ -150,6 +153,7 @@ export const RELICS: Record<string,string> = {
 
 export function protocolError(config: ProtocolConfig): string | null {
   if (!config?.levels || !Array.isArray(config.buffs)) return '配置无效';
+  if (config.edition!==undefined&&(config.edition!==SIEGE_EDITION||config.practice!==true)) return '进阶规则须用独立试打';
   for (const [id, level] of Object.entries(config.levels)) {
     const def = CONTRACTS.find(c => c.id === id);
     if (!def || !Number.isInteger(level) || level < 0 || level > def.heat.length) return '契约等级无效';
@@ -215,7 +219,7 @@ export function protocolEnemies(tiles:Tile[]): Tile[] {
 }
 
 const BOSS_NAMES = ['裂轨守卫','万象主脑','零界·噬星者'];
-export function setupProtocolWave(p:ProtocolState, wave:number, tiles:Tile[], firstId:number):void {
+export function setupProtocolWave(p:ProtocolState, wave:number, tiles:Tile[], firstId:number, assignId?:()=>number):void {
   const levels = p.config.levels;
   const enemies = protocolEnemies(tiles).filter(t => t.id >= firstId);
   const boss = tiles.find(t => t.kind === 'boss_core');
@@ -282,12 +286,12 @@ export function setupProtocolWave(p:ProtocolState, wave:number, tiles:Tile[], fi
     boss.regenRate = 0;
     boss.bossPhaseTriggered = true; // protocol has its own phase transitions
   }
-  setupProtocolNodes(p,wave,tiles);
+  setupProtocolNodes(p,wave,tiles,assignId);
 }
 
 // A trap is a visible seal on an existing target. Seals never occupy free cells,
 // bounce a shot or introduce a second collider. Their position follows the host.
-export function setupProtocolNodes(p:ProtocolState, wave:number, tiles:Tile[]):void {
+export function setupProtocolNodes(p:ProtocolState, wave:number, tiles:Tile[],assignId?:()=>number):void {
   const levels = p.config.levels;
   const enemies = protocolEnemies(tiles);
   const boss = tiles.find(t => t.kind === 'boss_core');
@@ -311,7 +315,7 @@ export function setupProtocolNodes(p:ProtocolState, wave:number, tiles:Tile[]):v
       for (const c of [boss.col - 1, boss.col + 2]) {
         if (!isOccupied(c, coverRow)) {
           const cover: Tile = {
-            id: nextId++, kind: 'square', col: c, row: coverRow, widthCells: 1, heightCells: 1,
+            id: assignId?.()??nextId++, kind: 'square', col: c, row: coverRow, widthCells: 1, heightCells: 1,
             hp: coverHp, maxHp: coverHp, value: 0, hue: 320, hitFlash: 0, squash: 0,
             triggeredThisTurn: false, buff: 'shell', armorHits: 0,
           };
@@ -365,7 +369,7 @@ export function setupProtocolNodes(p:ProtocolState, wave:number, tiles:Tile[]):v
           if (added >= needed) break;
           if (isOccupied(c, r)) continue;
           const guard: Tile = {
-            id: nextId++,
+            id: assignId?.()??nextId++,
             kind: 'square',
             col: c,
             row: r,
@@ -388,7 +392,8 @@ export function setupProtocolNodes(p:ProtocolState, wave:number, tiles:Tile[]):v
   }
 
   const takeHost = (preferFlank: boolean): Tile | undefined => {
-    const avail = backlineFirst.filter(t => !usedIds.has(t.id));
+    const avail = backlineFirst.filter(t => !usedIds.has(t.id) && !(preferFlank&&p.siege?.wave===wave&&
+      p.siege.links.some(l=>l.target===t.id||l.relay===t.id)));
     if (!avail.length) return undefined;
     if (preferFlank) {
       avail.sort((a, b) => Math.abs(b.col - 3.5) - Math.abs(a.col - 3.5) || b.row - a.row);

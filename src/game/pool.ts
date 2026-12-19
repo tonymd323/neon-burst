@@ -2,6 +2,7 @@
 export class ObjectPool<T> {
   readonly items: T[];
   private cursor = 0;
+  get nextSlot(): number { return this.cursor; }
 
   constructor(capacity: number, factory: (index: number) => T) {
     const size = Math.max(0, Math.floor(capacity));

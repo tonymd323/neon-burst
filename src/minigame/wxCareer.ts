@@ -1,11 +1,24 @@
+import { body, DECK, hitButton, paging, panel, text, type Deck } from './wxPanelKit';
 import { EQUIP_DEFS, HERO_DEFS } from '../game/meta';
 import { getActiveRelicSynergies, RELIC_SYNERGIES } from '../game/mechanics';
 import { STARTER_CORES } from '../game/perks';
 import { BOARD_HEIGHT, BOARD_WIDTH, type EquipId, type GameSnapshot, type HeroId, type StarterCoreId } from '../game/types';
 import { readWxText, writeWxText } from './wxCheckpoint';
+import { COHESION } from './cohesionPolicy';
 import { action, box, label, type AddHit } from './wxViews';
 
 type Ctx = CanvasRenderingContext2D;
+type GrantCrystals = (amount:number,achievementId:string)=>boolean;
+const own=(obj:object,key:string)=>Object.prototype.hasOwnProperty.call(obj,key);
+const safeCounter=(n:unknown):number=>typeof n==='number'&&Number.isSafeInteger(n)&&n>=0&&n<Number.MAX_SAFE_INTEGER-1_000_000
+  ? n : 0;
+
+function safeCounts<T extends string>(raw:unknown,registry?:Record<T,unknown>):Record<T,number> {
+  const entries=raw&&typeof raw==='object'&&!Array.isArray(raw)?Object.entries(raw):[];
+  return Object.fromEntries(entries.filter(([id,value])=>safeCounter(value)>0&&
+    (registry?own(registry,id):/^[a-z0-9_]{1,48}$/.test(id)))) as Record<T,number>;
+}
+
 
 const CAREER_KEY = 'neon_burst_wx_career_v1';
 
@@ -79,11 +92,26 @@ function defaultCareer(): CareerState {
   };
 }
 
+function safeCareer(data:CareerState):CareerState {
+  if(!COHESION)return data;
+  const ids=(values:string[])=>[...new Set(values.filter(id=>CAREER_ACHIEVEMENTS.some(known=>known.id===id)))];
+  return {...data,
+    totalRuns:safeCounter(data.totalRuns),protocolRuns:safeCounter(data.protocolRuns),
+    protocolClears:safeCounter(data.protocolClears),assistedRuns:safeCounter(data.assistedRuns),
+    bestHeat:safeCounter(data.bestHeat),maxCombo:safeCounter(data.maxCombo),totalPlaySec:safeCounter(data.totalPlaySec),
+    heroRuns:safeCounts(data.heroRuns,HERO_DEFS),heroWins:safeCounts(data.heroWins,HERO_DEFS),
+    weaponRuns:safeCounts(data.weaponRuns,EQUIP_DEFS),weaponWins:safeCounts(data.weaponWins,EQUIP_DEFS),
+    coreRuns:safeCounts(data.coreRuns,STARTER_CORES),coreWins:safeCounts(data.coreWins,STARTER_CORES),
+    defeatCauses:safeCounts(data.defeatCauses,undefined),
+    unlockedAchievements:ids(data.unlockedAchievements),claimedAchievements:ids(data.claimedAchievements),
+  };
+}
+
 function readCareer(): CareerState {
   try {
     const raw = JSON.parse(readWxText(CAREER_KEY) || 'null') as Partial<CareerState> | null;
     if (!raw || typeof raw !== 'object') return defaultCareer();
-    return {
+    return safeCareer({
       ...defaultCareer(),
       ...raw,
       heroRuns: { ...(raw.heroRuns ?? {}) },
@@ -97,7 +125,7 @@ function readCareer(): CareerState {
       unlockedAchievements: Array.isArray(raw.unlockedAchievements) ? raw.unlockedAchievements.filter(s => typeof s === 'string') : [],
       claimedAchievements: Array.isArray(raw.claimedAchievements) ? raw.claimedAchievements.filter(s => typeof s === 'string') : [],
       processedRunIds: Array.isArray(raw.processedRunIds) ? raw.processedRunIds.filter(s => typeof s === 'string').slice(-40) : [],
-    };
+    });
   } catch {
     return defaultCareer();
   }
@@ -119,6 +147,7 @@ const HERO_ACH_MAP: Record<HeroId, string> = {
 export class WxCareerManager {
   private tab: 'achievements' | 'stats' = 'achievements';
   private page = 0;
+  private claimNote:{text:string;until:number}|null=null;
 
   getState(): CareerState {
     return readCareer();
@@ -206,22 +235,80 @@ export class WxCareerManager {
    * Claim crystal rewards for an unlocked achievement.
    * Uses the provided grantCrystals callback so currency stays unified with wxCollection.
    */
-  claimAchievement(id: string, grantCrystals: (amount: number) => boolean): number {
+  claimAchievement(id: string, grantCrystals: GrantCrystals): number {
     const def = CAREER_ACHIEVEMENTS.find(a => a.id === id);
     if (!def) return 0;
     const state = readCareer();
     if (!state.unlockedAchievements.includes(id) || state.claimedAchievements.includes(id)) return 0;
-    if (!grantCrystals(def.crystals)) return 0;
+    if (!grantCrystals(def.crystals,id)) {
+      if(COHESION)this.claimNote={text:'暂未确认到账，可稍后重试',until:Date.now()+3000};
+      return 0;
+    }
     state.claimedAchievements.push(id);
-    writeCareer(state);
+    const wrote=writeCareer(state);
+    if(COHESION)this.claimNote={text:wrote||readCareer().claimedAchievements.includes(id)?'晶核已到账':'晶核已到账，领取标记可重试补记',
+      until:Date.now()+3000};
     return def.crystals;
+  }
+
+  drawResponsive(d:Deck,close:()=>void,grantCrystals:GrantCrystals){
+    const {c,w,h}=d,state=readCareer(),count=this.getUnclaimedCount();
+    panel(d,'生涯与挑战成就',close,DECK.gold);
+    const side=(w-30)/2;
+    hitButton(d,11,55,side,44,count?'挑战成就 · '+count+' 可领':'挑战成就',()=>{this.tab='achievements';this.page=0;},
+      this.tab==='achievements'?DECK.gold:DECK.tile,this.tab==='achievements'?DECK.ink:DECK.text,13);
+    hitButton(d,19+side,55,side,44,'个人生涯统计',()=>{this.tab='stats';this.page=0;},
+      this.tab==='stats'?DECK.aqua:DECK.tile,this.tab==='stats'?DECK.ink:DECK.text,13);
+    if(this.tab==='achievements'){
+      const level=(id:string)=>state.unlockedAchievements.includes(id)?state.claimedAchievements.includes(id)?1:2:0;
+      const all=[...CAREER_ACHIEVEMENTS].sort((a,b)=>level(b.id)-level(a.id));
+      const per=Math.max(2,Math.floor((h-183)/81)),pages=Math.ceil(all.length/per);
+      this.page=Math.max(0,Math.min(pages-1,this.page));
+      all.slice(this.page*per,(this.page+1)*per).forEach((a,i)=>{
+        const k=level(a.id),hidden=a.hidden&&!k,y=111+i*81;
+        box(c,11,y,w-22,75,DECK.tile,k===2?DECK.lime:DECK.border,11);
+        text(c,hidden?'隐藏成就':a.name,22,y+16,14,k?DECK.text:DECK.muted);
+        body(c,hidden?'探索逆火特殊通关条件':a.desc,22,y+37,w-(k===2?145:44),12,DECK.muted,2);
+        if(k===2)hitButton(d,w-113,y+25,90,44,'领 +'+a.crystals+' 晶核',()=>{this.claimAchievement(a.id,grantCrystals);},
+          DECK.lime,DECK.ink,12);
+        else text(c,k===1?'已领取':'+'+a.crystals+' 晶核',w-22,y+59,12,k===1?DECK.aqua:DECK.gold,'right');
+      });
+      const note=this.claimNote;
+      if(note&&note.until>Date.now())text(c,note.text,w/2,h-61,12,DECK.aqua,'center');
+      paging(d,h-51,this.page,pages,n=>{this.page=n;});
+      return;
+    }
+    const rate=state.protocolRuns ? Math.round(100*state.protocolClears/state.protocolRuns):0;
+    const value=[['总对局',state.totalRuns+' 局'],['逆火通关',state.protocolClears+' 局 · '+rate+'%'],
+      ['最高热力',state.bestHeat+' 热'],['最高连击','×'+state.maxCombo]];
+    value.forEach(([name,val],i)=>{
+      const x=11+i%2*(side+8),y=112+Math.floor(i/2)*57;
+      box(c,x,y,side,52,DECK.tile,DECK.border,9);
+      text(c,name,x+9,y+14,12,DECK.muted);text(c,val,x+9,y+35,15,DECK.aqua);
+    });
+    const top=(a:object)=>Object.entries(a).sort((x,y)=>y[1]-x[1])[0];
+    const lists=[
+      {title:'英雄',top:top(state.heroRuns),reg:HERO_DEFS,wins:state.heroWins},
+      {title:'武器',top:top(state.weaponRuns),reg:EQUIP_DEFS,wins:state.weaponWins},
+      {title:'核心',top:top(state.coreRuns),reg:STARTER_CORES,wins:state.coreWins},
+    ];
+    lists.forEach((v,i)=>{
+      const reg=v.reg as Record<string,{name:string}>,wins=v.wins as Record<string,number>;
+      const p=v.top;
+      body(c,v.title+'：'+(p&&reg[p[0]]?reg[p[0]]!.name+' · '+p[1]+' 局 / '+(wins[p[0]]??0)+' 胜':'暂无'),16,235+i*25,w-32,12);
+    });
+    body(c,'遗物共鸣 '+state.discoveredSynergies.length+' / '+RELIC_SYNERGIES.length+' · 辅助 '+state.assistedRuns+' 局',16,317,w-32,13,DECK.gold,2);
+    const defeat=top(state.defeatCauses),reasons:Record<string,string>={boss_enrage:'首领狂暴',boss_breach:'首领撞击',health_depleted:'防线失守',manual_settle:'主动结算'};
+    body(c,'主要失败原因：'+(defeat?(reasons[defeat[0]]??defeat[0])+' · '+defeat[1]+' 次':'暂无'),16,342,w-32,12);
+    body(c,'战斗 '+Math.floor(state.totalPlaySec/60)+' 分钟 · 只保存在本机',16,368,w-32,12);
+    if(h>419)hitButton(d,12,h-51,w-24,44,'返回逆火收藏',close);
   }
 
   draw(
     ctx: Ctx,
     addHit: AddHit,
     close: () => void,
-    grantCrystals: (amount: number) => boolean,
+    grantCrystals: GrantCrystals,
   ): void {
     const state = readCareer();
     const bg = ctx.createLinearGradient(8, 10, 390, 620);
@@ -273,7 +360,7 @@ export class WxCareerManager {
     ctx: Ctx,
     state: CareerState,
     addHit: AddHit,
-    grantCrystals: (amount: number) => boolean,
+    grantCrystals: GrantCrystals,
   ): void {
     const sorted = [...CAREER_ACHIEVEMENTS].sort((a, b) => {
       const aClaimable = state.unlockedAchievements.includes(a.id) && !state.claimedAchievements.includes(a.id) ? 2 : state.unlockedAchievements.includes(a.id) ? 1 : 0;
@@ -311,6 +398,8 @@ export class WxCareerManager {
       y += 92;
     }
 
+    if (this.claimNote && this.claimNote.until>Date.now())
+      label(ctx,this.claimNote.text,BOARD_WIDTH/2,572,11.5,'#84f5d7','center',335);
     const py = BOARD_HEIGHT - 54;
     action(ctx, addHit, 22, py, 94, 32, '‹ 上一页', page > 0 ? () => { this.page = page - 1; } : null, '#243054', '#ffffff', 12);
     label(ctx, `${page + 1} / ${totalPages}`, BOARD_WIDTH / 2, py + 16, 12.5, '#b8c9ec', 'center');

@@ -1,11 +1,14 @@
+import {body,compactDeck,DECK,fit,hitButton,lines,paging,panel,primary,quiet,rule,stage,text,type Deck} from './wxPanelKit';
 import { getWeeklyConfig, weeklyBest, weeklyTitle } from './wxWeekly';
 import { BALL_SKIN_LIST, EQUIP_LIST, HERO_LIST, HERO_DEFS, EQUIP_DEFS } from '../game/meta';
 import { analyzeDefeat, getActiveRelicSynergies, getRelicSynergyHint, TRAP_DETAILS } from '../game/mechanics';
-import { OATHS, BUFFS, CONTRACTS, PRESETS, TRAPS, RELICS, protocolError, protocolHeat, type ProtocolConfig } from '../game/protocol';
-import { CELL_SIZE, GRID_OFFSET_X, GRID_OFFSET_Y, type GameSnapshot, type MetaState } from '../game/types';
+import { OATHS, BUFFS, CONTRACTS, PRESETS, TRAPS, RELICS, protocolError, protocolHeat, protocolIncome, type ProtocolChoice, type ProtocolConfig } from '../game/protocol';
+import { CELL_SIZE, GRID_OFFSET_X, GRID_OFFSET_Y, type GameSnapshot, type MetaState, type Tile } from '../game/types';
+import { WX_SIEGE,SIEGE_EDITION,siegeLinkLive } from '../game/protocolSiege';
 import { readLocal, writeLocal } from '../game/progress';
 import { drawEmblem } from '../render/emblems';
 import { drawHeroPortrait } from '../render/heroArt';
+import { getArtImage } from '../render/artAssets';
 import { drawShotPreview } from '../render/shotArt';
 import { traceRoundedRect } from '../render/tileArt';
 
@@ -13,6 +16,7 @@ type Ctx = CanvasRenderingContext2D;
 export type AddHit = (x: number, y: number, w: number, h: number, action: () => void) => void;
 const weapons = EQUIP_LIST.filter(e => e.slot === 'weapon');
 const lastKey = 'nb_wx_protocol_loadout_1';
+const siegeLastKey = 'nb_wx_protocol_siege_loadout_1';
 const aqua = '#58f8e0', hot = '#ff8362', ink = '#101426', lime = '#c4ff28';
 
 export function box(c: Ctx, x: number, y: number, w: number, h: number, color: string | CanvasGradient, border?: string, radius = 11) {
@@ -54,17 +58,21 @@ function cycle<T extends { id: string }>(items: T[], id: string | undefined, ste
 
 export class ProtocolSetup {
   private config: ProtocolConfig = { levels: {}, buffs: [] };
+  private advanced=WX_SIEGE;
   private tab = 0;
   private page = 0;
   private weeklyRecord: number | null = null;
   private note = '';
   private until = 0;
+  private expanded: { name:string; desc:string } | null = null;
+  private expandedPage=0;
 
   open(meta: MetaState, from?: ProtocolConfig) {
-    this.tab = this.page = this.until = 0;
+    this.tab = this.page = this.until = 0;this.expanded=null;this.expandedPage=0;
     this.weeklyRecord = weeklyBest();
+    this.advanced=WX_SIEGE&&(from===undefined||from.edition===SIEGE_EDITION);
     let last = from;
-    try { last ??= JSON.parse(readLocal(lastKey) ?? 'null'); } catch { /* discard obsolete preset */ }
+    try { last ??= JSON.parse((this.advanced?readLocal(siegeLastKey):null) ?? readLocal(lastKey) ?? 'null'); } catch { /* discard obsolete preset */ }
     this.config = {
       hero: HERO_LIST.find(h => h.id === last?.hero)?.id ?? meta.selectedHero,
       weapon: weapons.find(w => w.id === last?.weapon)?.id ?? meta.equippedWeapon,
@@ -75,6 +83,133 @@ export class ProtocolSetup {
       if (v && Number.isInteger(v) && v > 0 && v <= c.heat.length) this.config.levels[c.id] = v;
     }
     if (Array.isArray(last?.buffs)) this.config.buffs = BUFFS.filter(b => last!.buffs.includes(b.id)).map(b => b.id).slice(0, 3);
+  }
+
+  get unchangedZeroHeat() {
+    const cfg=this.config;
+    return !this.advanced && !protocolError(cfg) && !Object.keys(cfg.levels).length && !cfg.buffs.length && cfg.hero && cfg.weapon
+      ? {hero:cfg.hero,weapon:cfg.weapon} : null;
+  }
+  commit(start:(v:ProtocolConfig)=>boolean) {
+    const cfg=this.config;
+    const chosen={...cfg,levels:{...cfg.levels},buffs:[...cfg.buffs],
+      ...(this.advanced&&{edition:SIEGE_EDITION,practice:true})};
+    if (!protocolError(chosen) && start(chosen)) {
+      this.remember(chosen);
+    }
+  }
+
+  remember(cfg:ProtocolConfig){writeLocal(cfg.edition===SIEGE_EDITION?siegeLastKey:lastKey,JSON.stringify(cfg));}
+
+  drawResponsive(outer:Deck,best:number|null,close:()=>void,start:(v:ProtocolConfig)=>boolean,reduced:boolean){
+    const cfg=this.config,heat=protocolHeat(cfg),warn=protocolError(cfg);
+    const hero=HERO_DEFS[cfg.hero!],weapon=EQUIP_DEFS[cfg.weapon!];
+    const explain=(name:string,desc:string)=>{this.expanded={name,desc};this.expandedPage=0;};
+    if(this.expanded){
+      const data=this.expanded;
+      const back=()=>{this.expanded=null;this.expandedPage=0;};
+      compactDeck(outer,262,d=>{
+        const {c,w,h}=d;stage(d,DECK.orange,back);
+        text(c,'契约详情',16,24,13,DECK.muted);
+        text(c,data.name,16,59,22,DECK.orange);
+        rule(c,16,80,w-32);
+        c.font='600 14px sans-serif';
+        const copy=lines(data.desc,w-32,v=>c.measureText(v).width);
+        const count=Math.max(2,Math.floor((h-158)/20)),pages=Math.max(1,Math.ceil(copy.length/count));
+        const page=Math.min(this.expandedPage,pages-1);
+        copy.slice(page*count,(page+1)*count).forEach((t,i)=>text(c,t,16,105+i*20,14,DECK.muted,'left',false));
+        if(pages>1)paging(d,h-106,page,pages,v=>{this.expandedPage=v;});
+        quiet(d,16,h-55,w-32,'返回契约',back,DECK.orange);
+      });
+      return;
+    }
+    const extras=WX_SIEGE?44:0;
+    const listY=162+extras, stride=52, foot=115;
+    const per=Math.max(1,Math.min(5,Math.floor((outer.h-listY-foot)/stride)));
+    const listLen=this.tab===0?CONTRACTS.length:this.tab===1?BUFFS.length:PRESETS.length+1;
+    const pages=Math.max(1,Math.ceil(listLen/per));
+    this.page=Math.max(0,Math.min(pages-1,this.page));
+    const drawn=Math.min(per,listLen-this.page*per);
+    compactDeck(outer,listY+drawn*stride+foot,d=>{
+      const {c,w,h}=d;stage(d,DECK.orange,close);
+      text(c,'逆火协议',16,25,21);
+      const deckX=w-16, hot=heat>=32?'#f0a7ff':DECK.orange;
+      text(c,heat+' 热 · 15 波',16,56,20,hot);
+      fit(c,this.advanced?'第 3 波起新布阵':best===null?'尚未征服':'最高 '+best+' 热',deckX,56,w*.47,12,DECK.muted,'right');
+      // Actual portrait and gun lead the small loadout strip; 44px row hits.
+      rule(c,16,77,w-32);
+      drawHeroPortrait(c,hero.id,15,83,31,{reduced,closeUp:true});
+      const mid=Math.floor(w/2), im=getArtImage(`equip_${weapon.id}`);
+      if(im)c.drawImage(im,mid+4,83,31,31);
+      fit(c,(w<320?hero.name.split(' · ').at(-1):hero.name)+' ›',49,100,mid-56,12.5,hero.accentHex);
+      fit(c,weapon.name+' ›',mid+39,100,w-mid-54,12,DECK.text);
+      d.add(15,78,mid-18,44,()=>{cfg.hero=cycle(HERO_LIST,hero.id).id;});
+      d.add(mid+3,78,w-mid-18,44,()=>{cfg.weapon=cycle(weapons,weapon.id).id;});
+      if(WX_SIEGE){
+        const ox=16,hw=(w-40)/2;
+        hitButton(d,ox,122,hw,44,'进阶 · 不计榜',()=>{this.advanced=true;},this.advanced?'#553241':DECK.tile,DECK.orange,13);
+        hitButton(d,ox+hw+8,122,hw,44,'原版 · 计榜',()=>{this.advanced=false;},this.advanced?DECK.tile:'#21484a',DECK.aqua,13);
+      }
+      const col=(w-32)/3;
+      ['契约','增益 '+cfg.buffs.length+'/3','预设'].forEach((title,i)=>{
+        const x=16+i*col;
+        quiet(d,x,122+extras,col,title,()=>{this.tab=i;this.page=0;this.until=0;},this.tab===i?DECK.orange:DECK.muted,'center',13.5);
+        if(this.tab===i)rule(c,x+9,153+extras,col-18,DECK.orange);
+      });
+      // The tabs have a full hit height. Their background doesn't need a box.
+      for(let i=0;i<drawn;i++){
+        const y=listY+i*stride,j=this.page*per+i,midY=y+30;
+        const rowTop=y+13;
+        rule(c,16,y+5,w-32);
+        if(this.tab===0){
+          const row=CONTRACTS[j]!,v=cfg.levels[row.id]??0,rx=w-122;
+          text(c,row.name,16,midY-6,14);
+          fit(c,(v?'当前 +'+row.heat[v-1]:'+ '+row.heat.join('/'))+' 热 · 详情 ›',16,midY+13,rx-22,12,v?DECK.orange:DECK.muted);
+          d.add(16,rowTop-4,rx-20,44,()=>explain(row.name,row.desc));
+          box(c,rx,midY-20,106,40,'#202d42',undefined,8);
+          rule(c,rx+44,midY+19,18,'#3b4b65');
+          quiet(d,rx,midY-22,44,'−',v?()=>{if(v>1)cfg.levels[row.id]=v-1;else delete cfg.levels[row.id];}:null,DECK.muted,'center',18);
+          text(c,String(v),rx+53,midY,13,v?DECK.orange:DECK.text,'center');
+          quiet(d,rx+62,midY-22,44,'+',v<row.heat.length?()=>{cfg.levels[row.id]=v+1;}:null,DECK.orange,'center',18);
+        }else if(this.tab===1){
+          const row=BUFFS[j]!,selected=cfg.buffs.includes(row.id);
+          text(c,row.name,16,midY-6,14);
+          text(c,'减 '+row.cost+' 热 · 详情 ›',16,midY+13,12,DECK.muted);
+          d.add(16,rowTop-4,w-113,44,()=>explain(row.name,row.desc));
+          quiet(d,w-91,midY-22,75,selected?'已选':'选用',()=>{
+            if(selected)cfg.buffs=cfg.buffs.filter(id=>id!==row.id);
+            else if(cfg.buffs.length<3)cfg.buffs.push(row.id);
+            else {this.note='最多携带 3 个增益';this.until=Date.now()+1600;}
+          },selected?DECK.aqua:DECK.text);
+        }else if(j<PRESETS.length){
+          const pre=PRESETS[j]!;
+          text(c,pre.name,16,midY,15);
+          text(c,protocolHeat(pre.config)+' 热  ›',w-16,midY,13,DECK.orange,'right');
+          d.add(16,rowTop-4,w-32,44,()=>{
+            cfg.levels={...pre.config.levels};cfg.buffs=[...pre.config.buffs];this.tab=this.page=0;
+          });
+        }else{
+          const week=getWeeklyConfig();
+          text(c,weeklyTitle(),16,midY-5,14,DECK.aqua);
+          text(c,this.weeklyRecord?'最佳 '+this.weeklyRecord+' 发 · 同局挑战':'同局挑战 ›',16,midY+13,12,DECK.muted);
+          d.add(16,rowTop-4,w-32,44,()=>{start(week);});
+        }
+      }
+      const cy=h-95;
+      rule(c,16,cy,w-32);
+      quiet(d,16,cy,52,'清空',()=>{cfg.levels={};cfg.buffs=[];this.until=0;});
+      if(pages>1){
+        quiet(d,w-160,cy,44,'‹',this.page?()=>{this.page--;}:null,DECK.text,'center',21);
+        text(c,(this.page+1)+' / '+pages,w-93,cy+22,12,DECK.muted,'center');
+        quiet(d,w-62,cy,44,'›',this.page+1<pages?()=>{this.page++;}:null,DECK.text,'center',21);
+      }
+      if(warn||this.until>Date.now()){
+        // The status line never overlaps the live controls below.
+        box(c,16,cy-17,w-32,18,'#352737',undefined,4);
+        fit(c,warn||this.note,w/2,cy-8,w-42,12,DECK.orange,'center');
+      }
+      primary(d,16,h-50,w-32,(this.advanced?'开始进阶 · ':'开始挑战 · ')+heat+' 热',warn?null:()=>this.commit(start),DECK.orange,44);
+    });
   }
 
   draw(c: Ctx, add: AddHit, best: number | null, close: () => void, start: (v: ProtocolConfig) => boolean, reduced: boolean) {
@@ -158,9 +293,7 @@ export class ProtocolSetup {
       action(c,add,324,510,56,35,'›',() => { this.page=(this.page+1)%pages; });
     }
     label(c,warn || (this.until>Date.now() ? this.note : '15 波决战  ·  英雄与武器统一 Lv.3'),200,560,12,warn ? '#ff9273' : '#b2c4e8','center',350);
-    action(c,add,20,578,360,41,'开始挑战   ·   '+heat+' 热',warn ? null : () => {
-      if (start({...config,levels:{...config.levels},buffs:[...config.buffs]})) writeLocal(lastKey,JSON.stringify(config));
-    },hot,ink,16);
+    action(c,add,20,578,360,41,'开始挑战   ·   '+heat+' 热',warn ? null : () => this.commit(start),hot,ink,16);
   }
 }
 
@@ -172,7 +305,7 @@ export class ShotStudio {
     this.h = HERO_DEFS[m.selectedHero]; this.w = EQUIP_DEFS[m.equippedWeapon];
     this.skin = BALL_SKIN_LIST.find(t=>t.id===m.selectedBallSkin) ?? BALL_SKIN_LIST[0]!;
   }
-  draw(c: Ctx, add: AddHit, close: () => void, reduced: boolean, toggle: () => void) {
+  draw(c: Ctx, add: AddHit, close: () => void, reduced: boolean, toggle: () => void, closeLabel='返回工坊') {
     sheet(c,add,'试射场',close,aqua);
     const t = Date.now()/1000;
     const g = c.createRadialGradient(200,190,8,200,193,180);
@@ -195,15 +328,15 @@ export class ShotStudio {
     });
     label(c,'试射不消耗道具，也不会更换出战装备',200,551,12,'#afbfdf','center');
     action(c,add,22,575,169,41,reduced?'特效 · 精简':'特效 · 完整',toggle);
-    action(c,add,200,575,178,41,'返回工坊',close,aqua,ink);
+    action(c,add,200,575,178,41,closeLabel,close,aqua,ink);
   }
 }
 
-export function drawNodes(c: Ctx, s: GameSnapshot) {
+export function drawNodes(c: Ctx, s: GameSnapshot, quiet=false) {
   const p = s.protocol;
   if (!p) return;
   const invertedHint = p.hint.includes('反转');
-  const pulse = 0.55 + 0.45 * Math.sin(Date.now() / 160);
+  const pulse = quiet ? 1 : 0.55 + 0.45 * Math.sin(Date.now() / 160);
   for (const n of p.nodes) {
     if (n.broken) continue;
     const x = GRID_OFFSET_X + n.col * CELL_SIZE;
@@ -256,14 +389,42 @@ export function drawNodes(c: Ctx, s: GameSnapshot) {
   }
 }
 
+export function drawSiegeLinks(c:Ctx,s:GameSnapshot,tiles:readonly Tile[]):void{
+  const plan=s.protocol?.siege;
+  if(!plan)return;
+  for(const [i,link] of plan.links.entries()){
+    if(!siegeLinkLive(link,tiles))continue;
+    const hull=tiles.find(t=>t.id===link.target), fuse=tiles.find(t=>t.id===link.relay);
+    if(!hull||!fuse)continue;
+    const tint=i===0?'#ffd86d':'#e0a2ff', letter=i===0?'A':'B';
+    const at=(t:Tile)=>({x:GRID_OFFSET_X+t.col*CELL_SIZE+15,y:GRID_OFFSET_Y+(t.row+t.heightCells)*CELL_SIZE+2});
+    const source=at(hull), relay=at(fuse);
+    c.save();c.strokeStyle=tint;c.lineWidth=1.25;c.globalAlpha=.42;
+    c.beginPath();c.moveTo(source.x,source.y);c.lineTo(relay.x,relay.y);c.stroke();
+    c.restore();
+    box(c,source.x-13,source.y-5,26,11,'#262035',tint,3);
+    label(c,'锁 '+letter,source.x,source.y+.5,9,tint,'center',23);
+    box(c,relay.x-13,relay.y-5,26,11,'#262035',tint,7);
+    label(c,'线 '+letter,relay.x,relay.y+.5,9,tint,'center',23);
+  }
+}
+
 export function drawProtocolInfo(c: Ctx, s: GameSnapshot, add: AddHit, close: () => void, openGuide?: () => void) {
   const p = s.protocol!;
-  sheet(c,add,'逆火协议',close,hot);
-  label(c,p.heat+' 热 · '+p.embers+' 火种(夜市花)',326,38,12,hot,'right',215);
+  sheet(c,(x,y,w,h,fn)=>add(x-7,y-8,w+14,h+16,fn),'逆火协议',close,hot);
+  label(c,p.heat+' 热 · '+p.embers+' 火种(夜市花)',322,38,14.5,hot,'right',193);
   const active = p.nodes.filter(n => !n.broken);
-  label(c,'本轮机关',24,78,15);
-  label(c,'长按棋盘格子可查详情',374,78,11.5,'#8ef6ff','right');
+  const siege=p.siege;
+  label(c,siege?'破阵进阶 · 链锁':'本轮机关',24,78,15);
+  label(c,'长按棋盘格子可查详情',374,78,14,'#8ef6ff','right');
   let y=96;
+  if(siege){
+    const staged=siege.wave===10||siege.wave===15;
+    label(c,staged?'首球碰「线」，可当杆破首领锁':siege.pressure?'首球碰「线」或借墙撞「锁」，可断警':'击破「线」解锁，或借墙撞「锁」',25,106,15,'#ffd86d');
+    label(c,staged?'也可首球借墙撞外侧「锁」；连带清除则下杆解锁。':siege.pressure?'没断警且未清场：扣 25 超载，可能再受 1 伤。':'正门减伤，拆线或借墙都能打开。',25,129,13,'#cde1fa','left',347);
+    if(siege.pressure)label(c,'先断警才触发击杀回盾；清场可以避伤。',25,148,12,'#cde1fa');
+    y=siege.pressure?162:145;
+  }
   const unique = active.filter((n,i) => active.findIndex(other => other.id===n.id && other.friendly===n.friendly)===i);
   for (const node of unique.slice(0, 4)) {
     const trap = TRAPS[node.id]!;
@@ -271,15 +432,15 @@ export function drawProtocolInfo(c: Ctx, s: GameSnapshot, add: AddHit, close: ()
     const inverted = !node.friendly && p.hint.includes('反转') && p.owned.includes(node.id);
     const tint = inverted ? '#e879ff' : node.friendly ? aqua : hot;
     box(c,21,y,358,34,'#202a48', inverted ? '#e879ff' : undefined);
-    label(c,(trap.icon+' ')+trap.name+(count>1?' ×'+count:''),31,y+17,12,tint,'left',108);
-    label(c,(inverted?'[反转] ':'')+(node.friendly ? trap.friendly : trap.desc),144,y+17,11.5,'#f0f5ff','left',224);
+    label(c,(trap.icon+' ')+trap.name+(count>1?' ×'+count:''),31,y+17,14,tint,'left',108);
+    label(c,(inverted?'[反转] ':'')+(node.friendly ? trap.friendly : trap.desc),144,y+17,14,'#f0f5ff','left',224);
     y+=37;
   }
   if (!unique.length) label(c,'本轮机关已清除',30,y+16,13,aqua);
   y=Math.max(y+18,176);
   for (const [title,ids,tint] of [['我方收编',p.owned,aqua],['首领继承',p.inherited,hot]] as const) {
-    label(c,title,26,y,13,tint);
-    label(c,ids.map(id=>TRAPS[id]!.name).join('  +  ') || '待选择',371,y,13,'#e2e7ff','right');
+    label(c,title,26,y,15,tint);
+    label(c,ids.map(id=>TRAPS[id]!.name).join('  +  ') || '待选择',371,y,14,'#e2e7ff','right',269);
     y+=26;
   }
   const relicSyns = getActiveRelicSynergies(p.relics);
@@ -287,8 +448,8 @@ export function drawProtocolInfo(c: Ctx, s: GameSnapshot, add: AddHit, close: ()
   y+=28;
   for(const relic of p.relics) {
     box(c,21,y,358,32,'#202a48');
-    label(c,relic,31,y+16,12,'#ffdf85');
-    label(c,RELICS[relic]!,119,y+16,11.5,'#fff','left',247);
+    label(c,relic,31,y+16,14,'#ffdf85');
+    label(c,RELICS[relic]!,119,y+16,14,'#fff','left',247);
     y+=35;
   }
   for (const syn of relicSyns.slice(0, 2)) {
@@ -302,8 +463,8 @@ export function drawProtocolInfo(c: Ctx, s: GameSnapshot, add: AddHit, close: ()
   if (oath) label(c,oath.goal+' · '+oath.reward+' · 失败受 1 伤害',200,550,12.5,'#ffcf76','center',350);
   else if (p.oathsWon?.length) label(c,p.oathsWon.map(w=>OATHS[w]?.reward).join(' · '),200,550,12,'#ffcf76','center',350);
   if (openGuide) {
-    action(c,add,22,573,132,41,'逆火百科',openGuide,'#26345c','#8ef6ff',14);
-    action(c,add,164,573,214,41,'继续瞄准',close,aqua,ink,15);
+    action(c,add,22,566,132,54,'逆火百科',openGuide,'#26345c','#8ef6ff',17);
+    action(c,add,164,566,214,54,'继续瞄准',close,aqua,ink,17);
   } else {
     action(c,add,22,573,356,41,'继续瞄准',close,aqua,ink);
   }
@@ -324,22 +485,122 @@ const choiceIcon: Record<string,string> = {
   'take:ward':'shield','take:time':'crystal',
 };
 
+// Derive the actual net award with the engine's rounding, without mutating
+// embers, the offer itself, or a restored offer from an older checkpoint.
+export function emberPreview(s:GameSnapshot,gross:number) {
+  const preview={...s.protocol!,embers:0};
+  protocolIncome(preview,gross);
+  return preview.embers;
+}
+
+export function protocolChoiceLines(s:GameSnapshot,item:ProtocolChoice):[string,string] {
+  switch (item.id) {
+    case 'market': return ['先领 '+emberPreview(s,20)+' 火种','再进夜市挑选强化'];
+    case 'supply': return ['本局主球 +2，刷新次数 +1',''];
+    case 'chaos': return ['用 1 盾换一项高级技能','同时充满超载'];
+    case 'buy:blood_pact': {
+      const now=Math.floor(s.overdriveCharge);
+      return ['用 1 盾换 '+emberPreview(s,65)+' 火种',
+        now>=100?'超载已满，不再增加':'超载 '+now+'% → '+Math.min(100,now+40)+'%'];
+    }
+  }
+  // Keep each effect together (including quantities and their units).
+  const line=item.desc.replace(/。$/,'');
+  if (line.length>16) {
+    const at=line.search(/[。，；]/);
+    if (at>0 && at<line.length-1) return [line.slice(0,at),line.slice(at+1)];
+  }
+  return [line,''];
+}
+
+type RouteFact={left:string;right:string;risk?:string;plain?:boolean};
+/** Read-only copy of the rules already resolved by the engine for this offer. */
+export function routeFact(s:GameSnapshot,item:ProtocolChoice):RouteFact {
+  const p=s.protocol!;
+  if(item.id==='oath'){
+    const oath=OATHS[s.wave+1];
+    if(oath)return {left:oath.goal,right:oath.reward,risk:item.tag};
+  }
+  switch(item.id){
+    case 'elite':return {left:'本波增派精英',right:'守住后可选遗物'};
+    case 'forge':return {left:'直接进入组件三选一',right:'塑形、触发或载荷'};
+    case 'market':return {left:'先领 '+emberPreview(s,20)+' 火种',right:'夜市兑换强化'};
+    case 'supply':return {left:'无额外代价',right:'主球 +2 · 刷新 +1'};
+    case 'chaos':return {left:'消耗 1 护盾',right:'高级技能＋满超载'};
+    case 'buy:blood_pact':{
+      const [left,right]=protocolChoiceLines(s,item);
+      return {left,right};
+    }
+    case 'twin_volley':
+    case 'perk:twin_volley':
+    case 'choose:twin_volley':
+      if(s.weaponRemodels.includes('remodel_pierce_lance'))return {
+        left:'贯星已关闭额外侧射',right:'仍可用于羁绊'};
+  }
+  if(item.id.startsWith('buy:'))return {left:'花费 '+item.tag,right:item.desc};
+  if(item.id.startsWith('take:')){
+    const mine=TRAPS[item.id.slice(5)],foe=TRAPS[p.choices.find(i=>i!==item)?.id.slice(5)??''];
+    if(mine&&foe)return {left:mine.friendly,right:'首领继承 '+foe.name,risk:foe.desc};
+  }
+  const [left,right]=protocolChoiceLines(s,item);
+  return {left,right,plain:true,
+     risk:item.id.startsWith('relic:')?(getRelicSynergyHint(p.relics,item.id.slice(6))??undefined):undefined};
+}
+
+export function drawResponsiveProtocolChoices(d:Deck,s:GameSnapshot,choose:(id:string)=>void,status?:string,skip?:()=>void) {
+  const {c,w,h,add}=d,p=s.protocol!, choices=p.choices;
+  if(!choices.length)return;
+  const taking=choices[0]?.id.startsWith('take:'),ordinary=choices.some(v=>['elite','forge','market','chaos','supply','oath'].includes(v.id));
+  box(c,0,0,w,h,DECK.panel,DECK.border,17);
+  box(c,12,13,3,23,DECK.orange,undefined,2);
+  text(c,taking?'收编机关':p.title,22,25,19,DECK.orange);
+  if(skip)hitButton(d,w-99,7,87,44,'跳过引导',skip,DECK.tile,DECK.muted,12);
+  const seal=p.oathResult?.text;
+  if(taking)text(c,'另一枚由终章首领继承',16,51,12,DECK.muted);
+  else text(c,status||(seal&&s.wave===2?seal:p.heat+' 热 · '+p.embers+' 火种 · '+s.coreHealth+' 生命 · '+s.coreShield+' 护盾'),16,51,12,DECK.muted);
+  const start=71,gap=7, rowH=Math.min(choices.length<=2?138:106,Math.floor((h-start-12-gap*(choices.length-1))/choices.length));
+  choices.forEach((item,i)=>{
+    const f=routeFact(s,item), y=start+i*(rowH+gap);
+    const danger=item.id==='oath'||item.id==='chaos'||item.id==='elite'||item.id==='buy:blood_pact';
+    const color=danger?DECK.orange:DECK.aqua;
+    const x=w>=356?57:49;
+    box(c,11,y,w-22,rowH,danger?'#2e2944':DECK.tile,danger?'#87556c':DECK.border,12);
+    box(c,11,y+9,3,rowH-18,color,undefined,2);
+    const ico=(item.id==='oath'?OATHS[s.wave+1]?.icon:choiceIcon[item.id])??(taking?TRAPS[item.id.slice(5)]?.icon:'spark');
+    drawEmblem(c,ico??'spark',18,y+(rowH-25)/2,w>=356?29:24);
+    text(c,item.name,x,y+16,15,DECK.text);
+    const leftBudget=w-24-x;
+    const isPair=ordinary||taking||item.id==='oath'||item.id==='buy:blood_pact'||!f.plain;
+    if(isPair){
+      const head = item.id==='oath'?'条件：':taking?'我方：':item.id==='chaos'||item.id==='buy:blood_pact'?'代价：':'';
+      const tail = item.id==='oath'?'成功：':'';
+      body(c,head+f.left,x,y+35,leftBudget,12,danger?DECK.orange:DECK.muted,taking?2:1);
+      body(c,tail+f.right,x,y+(taking?75:52),leftBudget,12,DECK.aqua,1);
+      if(f.risk)body(c,f.risk,x,y+(taking?94:69),leftBudget,12,DECK.orange,taking?2:1);
+    } else {
+      body(c,[f.left,f.right].filter(Boolean).join('，'),x,y+38,leftBudget,13,DECK.text,rowH>=88?3:2);
+      if(f.risk)body(c,f.risk,x,y+76,leftBudget,12,DECK.gold,1);
+    }
+    add(11,y,w-22,Math.max(44,rowH),()=>choose(item.id));
+  });
+}
+
 export function drawProtocolChoices(c:Ctx,s:GameSnapshot,add:AddHit,choose:(id:string)=>void) {
   const p=s.protocol!, choices=p.choices;
   const taking=choices[0]?.id.startsWith('take:');
   const gap=choices.length===4?10:14, height=taking ? 155 : choices.length===4 ? 103 : 115;
   let y=320-(choices.length*(height+gap)-gap)/2+19;
   label(c,taking?'收编机关':p.title,200,y-71,23,'#fff','center',350);
-  label(c,taking?'另一枚将由终章首领继承':p.heat+' 热   ·   '+p.embers+' 火种   ·   '+s.coreHealth+' 生命   ·   '+s.coreShield+' 护盾',200,y-39,13,'#b5ccf3','center');
+  label(c,taking?'另一枚将由终章首领继承':p.heat+' 热   ·   '+p.embers+' 火种   ·   '+s.coreHealth+' 生命   ·   '+s.coreShield+' 护盾',200,y-39,15,'#c4d9ff','center',356);
   for (const item of choices) {
-    const tint=item.id==='oath' ? '#ffb951' : item.tag==='高危' || item.id==='chaos' ? hot : item.tag==='遗物' ? '#ffcf76' : aqua;
+    const tint=item.id==='oath' ? '#ffb951' : item.tag==='高危' || item.id==='chaos' || item.id==='buy:blood_pact' ? hot : item.tag==='遗物' ? '#ffcf76' : aqua;
     const bg=c.createLinearGradient(20,y,380,y+height);
     bg.addColorStop(0,'#283357'); bg.addColorStop(1,'#141a35');
     box(c,18,y,364,height,bg,tint,16);
     box(c,33,y+20,62,62,'#111736','#43517b',16);
     drawEmblem(c,(item.id==='oath' ? OATHS[s.wave+1]?.icon : choiceIcon[item.id]) ?? 'spark',38,y+25,52);
-    label(c,item.name,110,y+32,17,'#fff','left',149);
-    label(c,item.tag+'  ›',360,y+32,13,tint,'right',92);
+    label(c,item.name,110,y+32,19,'#fff','left',149);
+    label(c,item.tag+'  ›',360,y+32,15,tint,'right',98);
     if (taking) {
       const other=choices.find(i=>i!==item)!;
       const mine=TRAPS[item.id.slice(5)]!, foe=TRAPS[other.id.slice(5)]!;
@@ -350,11 +611,9 @@ export function drawProtocolChoices(c:Ctx,s:GameSnapshot,add:AddHit,choose:(id:s
     } else {
       const oath=item.id==='oath' && OATHS[s.wave+1];
       const relicHint = item.id.startsWith('relic:') ? getRelicSynergyHint(p.relics, item.id.slice(6)) : null;
-      const chars=Array.from(item.desc);
-      const split=chars.length<=21?chars.length:Math.ceil(chars.length/2);
-      const first=chars.slice(0,split).join(''), second=chars.slice(split).join('');
-      label(c,oath ? oath.goal : first,110,y+61,13,'#d1dffb','left',251);
-      if (oath || second) label(c,oath ? oath.reward : second,110,y+82,13,oath ? aqua : '#d1dffb','left',251);
+      const [first,second]=protocolChoiceLines(s,item);
+      label(c,oath ? oath.goal : first,110,y+61,15.5,'#dbe7ff','left',251);
+      if (oath || second) label(c,oath ? oath.reward : second,110,y+82,15.5,oath ? aqua : '#dbe7ff','left',251);
       if (relicHint) {
         const activates = relicHint.startsWith('激活共鸣');
         label(c,relicHint,110,y+(second ? 101 : 85),11,activates ? '#c4ff28' : '#ffd87a','left',254);
@@ -366,33 +625,56 @@ export function drawProtocolChoices(c:Ctx,s:GameSnapshot,add:AddHit,choose:(id:s
 }
 
 
-export function drawTurnReview(c:Ctx,s:GameSnapshot,add:AddHit,close:()=>void,replay:()=>void) {
+export function drawResponsiveReview(d:Deck,s:GameSnapshot,close:()=>void,replay:()=>void,pg:number,go:(n:number)=>void){
+  const {c,w,h}=d,p=s.protocol!,summary=analyzeDefeat(s),rows=(p.history??[]).slice(0,4);
+  panel(d,'战斗复盘',close,DECK.orange);
+  text(c,'种子 '+p.seed,16,63,13,DECK.muted);
+  box(c,12,78,w-24,75,s.victoryAchieved?'#19444b':'#34273f',s.victoryAchieved?DECK.aqua:DECK.orange,12);
+  text(c,summary.headline,21,95,15,s.victoryAchieved?DECK.aqua:DECK.orange);
+  body(c,summary.cause,21,115,w-42,12,DECK.text,1);
+  if(summary.tips[0])body(c,summary.tips[0],21,135,w-42,12,DECK.muted,1);
+  const base=162,stride=73,per=Math.max(1,Math.floor((h-278)/stride));
+  const pages=Math.max(1,Math.ceil(rows.length/per)),page=Math.max(0,Math.min(pages-1,pg));
+  if(!rows.length)body(c,'本局还没有完成发射。',18,196,w-36,14);
+  rows.slice(page*per,(page+1)*per).forEach((r,i)=>{
+    const y=base+i*stride, losses=r.sources.length>0,tone=losses?DECK.orange:DECK.aqua;
+    box(c,12,y,w-24,68,losses?'#34243a':DECK.tile,DECK.border,10);
+    text(c,'第 '+r.wave+' 波 · 第 '+r.turn+' 发',21,y+14,13);
+    text(c,(r.rescued?'急救 · ':'')+r.health+' 生命 · '+r.shield+' 护盾',w-21,y+14,12,tone,'right');
+    body(c,'击破 '+r.kills+' · 清陷阱 '+r.seals+'/'+r.totalSeals+' · 大招 '+r.casts+' 次',21,y+33,w-42,12,DECK.text,1);
+    const cause=[...r.sources];
+    if(r.oath&&!cause.includes('失约 −1'))cause.push(r.oath);
+    body(c,cause.join(' · ')||'防线完好',21,y+51,w-42,12,tone,1);
+  });
+  if(pages>1)paging(d,h-110,page,pages,go);
+  text(c,'重打不计正式榜、不领奖励',w/2,h-58,12,DECK.muted,'center');
+  hitButton(d,13,h-48,w-26,44,'重打同一种子',replay,DECK.aqua,DECK.ink,16);
+}
+
+export function drawTurnReview(c:Ctx,s:GameSnapshot,add:AddHit,close:()=>void,replay:()=>void,enlarged=false) {
   const p=s.protocol!, rows=p.history ?? [];
   const diagnosis = analyzeDefeat(s);
   sheet(c,add,'战斗复盘',close,hot);
   label(c,'种子 '+p.seed,316,38,12,'#b7c9ea','right',157);
 
-  // Compact 1-second diagnosis strip
-  box(c,20,66,360,64,s.victoryAchieved ? '#143844' : '#351f38',s.victoryAchieved ? aqua : hot,12);
-  label(c,diagnosis.headline,32,85,14.5,s.victoryAchieved ? aqua : '#ff9f86','left',210);
-  label(c,diagnosis.cause,368,85,11.5,'#dce6ff','right',140);
-  if (diagnosis.tips[0]) {
-    label(c,'✓ '+diagnosis.tips[0],32,110,12,'#d2ff85','left',336);
-  }
+  box(c,20,66,360,enlarged?72:64,s.victoryAchieved ? '#143844' : '#351f38',s.victoryAchieved ? aqua : hot,12);
+  label(c,diagnosis.headline,32,87,enlarged?16:14.5,s.victoryAchieved ? aqua : '#ff9f86','left',210);
+  label(c,diagnosis.cause,368,87,enlarged?14:11.5,'#dce6ff','right',140);
+  if (diagnosis.tips[0]) label(c,'✓ '+diagnosis.tips[0],32,114,enlarged?15:12,'#d2ff85','left',336);
 
-  if (!rows.length) label(c,'本局还没有完成发射',200,310,16,'#b7c9ea','center');
+  if (!rows.length) label(c,'本局还没有完成发射',200,310,enlarged?18:16,'#b7c9ea','center');
   for (const [i,row] of rows.slice(0,4).entries()) {
-    const y=142+i*101;
+    const y=enlarged?151+i*89:142+i*101;
     const losses=row.sources.length>0;
     const tint=losses?'#ffad8e':aqua;
-    box(c,20,y,360,92,losses?'#34213b':'#192b44',i===0?tint:undefined,10);
-    label(c,'第 '+row.wave+' 波  ·  第 '+row.turn+' 发',33,y+19,13.5,'#fff');
-    label(c,(row.rescued?'急救  ':'')+row.health+' 生命  '+row.shield+' 护盾',366,y+19,12.5,tint,'right');
-    label(c,'击破 '+row.kills+'  ·  清陷阱 '+row.seals+'/'+row.totalSeals+'  ·  大招 '+row.casts+' 次',33,y+44,12,'#c9d6f2');
+    box(c,20,y,360,enlarged?80:92,losses?'#34213b':'#192b44',i===0?tint:undefined,10);
+    label(c,'第 '+row.wave+' 波  ·  第 '+row.turn+' 发',33,y+18,enlarged?16:13.5,'#fff');
+    label(c,(row.rescued?'急救  ':'')+row.health+' 生命  '+row.shield+' 护盾',366,y+18,enlarged?14.5:12.5,tint,'right');
+    label(c,'击破 '+row.kills+'  ·  清陷阱 '+row.seals+'/'+row.totalSeals+'  ·  大招 '+row.casts+' 次',33,y+(enlarged?42:44),enlarged?14:12,'#c9d6f2','left',334);
     const cause=[...row.sources];
     if(row.oath && !cause.includes('失约 −1')) cause.push(row.oath);
-    label(c,cause.join('  ·  ') || '防线完好',33,y+69,12.5,tint,'left',334);
+    label(c,cause.join('  ·  ') || '防线完好',33,y+(enlarged?64:69),enlarged?14.5:12.5,tint,'left',334);
   }
-  label(c,'复盘不计排名和奖励',200,557,12,'#b2c4e8','center');
-  action(c,add,20,578,360,41,'重打同一种子',replay,aqua,ink,16);
+  label(c,'复盘不计排名和奖励',200,enlarged?529:557,enlarged?15.5:12,'#b2c4e8','center');
+  action(c,add,20,enlarged?551:578,360,enlarged?64:41,'重打同一种子',replay,aqua,ink,enlarged?21:16);
 }

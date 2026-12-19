@@ -1,3 +1,19 @@
+import { body,cssDeck,DECK,hitButton,panel,shotDock,text as deckText } from './wxPanelKit';
+import { AdaptiveRank, AdaptiveShop, drawHub, drawMode, drawReplace, drawSoundDeck, hubMode, type HubMode } from './wxAdaptiveMenus';
+import {drawStarterStage,drawZenReport} from './wxStageMenus';
+import type { WxPlaythrough } from './wxPlaythrough';
+import { lobbySound,lobbyTierHint,type LobbyMusicState } from './wxLobbyPolish';
+import { visibleWave } from './wxRunDisplay';
+import { COHESION, privateSampleActive } from './cohesionPolicy';
+import { buttonKey } from './wxGuestPress';
+import { cabinetGrid, cutLight } from '../render/cohesionArt';
+import type { WxMilestones } from './wxMilestones';
+import { sealResult } from './firstRun';
+import { FirstRunView } from './wxFirstRun';
+import { coreCopy, eventCopy } from './wxCardHints';
+import { WxBuildShelf } from './wxBuildShelf';
+import { coachSheet } from './wxCoachFrame';
+import { drawPause, PAUSE_HEIGHT, type PausePrompt } from './wxPause';
 import { coreLight } from '../render/overdriveArt';
 const impactText: Record<string,string> = {
   thunder_core:'从主球击中处放电，最多连跳 3 次',
@@ -27,7 +43,6 @@ import {
   SCHOOL_LABELS,
   STARTER_CORES,
   SYNERGY_DEFS,
-  WEAPON_REMODEL_DEFS,
 } from '../game/perks';
 import {
   computeMetaBonuses,
@@ -58,9 +73,6 @@ import {
   traceRoundedRect,
 } from '../render/tileArt';
 import {
-  ABYSS_TEXT,
-  CORE_TEXT,
-  EVENT_TEXT,
   PERK_TEXT,
   REMODEL_TEXT,
   WEAPON_TEXT,
@@ -70,22 +82,40 @@ import type { WxRewardedAdManager } from './wxAd';
 import { wxCollection } from './wxCollection';
 import { wxCareer } from './wxCareer';
 import { OATHS, TRAPS, WX_TRIAL, type ProtocolConfig } from '../game/protocol';
+import { WX_SIEGE,siegeFloor,siegeLinkLive } from '../game/protocolSiege';
 import { HeroHud } from './wxHeroHud';
 import { BoardInspector, drawProtocolTutorialBanner } from './wxInspect';
 import { UnifiedCodexView, type CodexCategory } from './wxCodex';
 import { ProtocolTutorialManager } from '../game/protocolTutorial';
 import { getPerkSynergyHint } from '../game/mechanics';
-import { action, box, label, ProtocolSetup, ShotStudio, drawNodes, drawProtocolInfo, drawTurnReview, drawProtocolChoices, type AddHit } from './wxViews';
+import { action, box, label, ProtocolSetup, ShotStudio, drawNodes, drawSiegeLinks, drawProtocolInfo, drawTurnReview, drawProtocolChoices, drawResponsiveProtocolChoices, drawResponsiveReview, type AddHit } from './wxViews';
 import type { LocalRankEntry, RankedMode } from './wxRank';
 import type { ScreenRect, WxPlayerProfile } from './wxProfile';
 import type { Tile } from '../game/types';
+import { isSolidTile } from '../game/board';
 
 export interface WxHudCallbacks {
+  onPark?:()=>boolean;
+  onOpenDrill?: (route:'zen'|'crisis')=>void;
+  canTryLastVolley?:()=>boolean;
+  onTryLastVolley?:()=>void;
+  milestones?: WxMilestones;
+  bridge?:WxPlaythrough;
   getTiles?: () => readonly Tile[];
+  getBalls?: () => readonly Readonly<import('../game/types').Ball>[];
   trialStats?: import('./wxTrialStats').WxTrialStats;
+
+  onTryLockedProtocol?: (seed?:number) => boolean;
   onStartProtocol: (config: ProtocolConfig) => boolean;
   onChooseProtocol: (id: string) => void;
   bgmMuted?: () => boolean;
+  musicState?:()=>LobbyMusicState;
+  soundtrackTitle?:()=>string|null;
+  onActivateSound?:()=>void;
+  onSoundUnavailable?:()=>void;
+  heldPress?:()=>{x:number;y:number}|null;
+  printZenInk?: (ctx:CanvasRenderingContext2D,x:number,y:number,w:number,h:number,full?:boolean)=>boolean;
+  zenInkSheet?: ()=>{count:number;truncated:boolean};
   toggleBgm?: () => void;
   adManager: WxRewardedAdManager;
   runId: () => string;
@@ -122,6 +152,9 @@ export interface WxHudCallbacks {
   hasFriendRankSupport: () => boolean;
   requestFriendRank: (mode: RankedMode, width: number, height: number) => HTMLCanvasElement | null;
   getFriendRankCanvas: () => HTMLCanvasElement | null;
+  wechat?:{status:()=>import('./wxSocial').SocialView; login:()=>void; settings:()=>void;
+    display:(mode:RankedMode,width:number,height:number,sync:boolean)=>void;
+    canSync:(mode:RankedMode)=>boolean; canvas:()=>HTMLCanvasElement|null;close:()=>void};
   getMetaState: () => MetaState;
   getAffinityPerks: () => PerkId[];
   getPlayerProfile: () => WxPlayerProfile;
@@ -137,6 +170,8 @@ export interface WxHudLayout {
   scale: number;
   offsetX: number;
   offsetY: number;
+  paintX?: number;
+  paintY?: number;
   safeTop: number;
   safeBottom: number;
   menuBottom: number;
@@ -148,6 +183,7 @@ interface HitBox {
   w: number;
   h: number;
   action: () => void;
+  lesson?: string;
 }
 
 const FONT_UI = 'sans-serif';
@@ -206,6 +242,23 @@ function drawWrappedText(
   return drawn;
 }
 
+// When a detailed card wraps, keep the amount with its unit and prefer the
+// break between effects. Do not silently truncate the end of a trade-off.
+function drawChoiceCopy(ctx:CanvasRenderingContext2D,text:string,x:number,y:number,width:number) {
+  if (ctx.measureText(text).width<=width) { ctx.fillText(text,x,y,width); return; }
+  let cut=Math.ceil(text.length/2), cost=Infinity;
+  for(let n=Math.max(1,Math.floor(text.length*.27));n<=text.length*.73;n++) {
+    const left=text.slice(0,n), right=text.slice(n);
+    if (/^[，。；：…、%）】]/.test(right) || /[（【+×·-]$/.test(left) ||
+        (/\d$/.test(left) && /^[\d.×%次点颗层波秒]/.test(right))) continue;
+    const size=Math.max(ctx.measureText(left).width,ctx.measureText(right).width);
+    const score=size+Math.max(0,size-width)*3-(/[。；，：]$/.test(left)?28:0);
+    if (score<cost) {cut=n;cost=score;}
+  }
+  ctx.fillText(text.slice(0,cut).trim(),x,y,width);
+  ctx.fillText(text.slice(cut).trim(),x,y+19,width);
+}
+
 function fitSingleLineText(
   ctx: CanvasRenderingContext2D,
   text: string,
@@ -257,36 +310,142 @@ function drawButton(
 export class WxCanvasHud {
   private readonly callbacks: WxHudCallbacks;
   private hitBoxes: HitBox[] = [];
+  // The boss clock is retired only when the engine settles the volley. Use
+  // a real destruction event, not an empty board or a missing countdown.
+  private bossDefeat: { runId: string; wave: number } | null = null;
+  markBossDefeat(wave: number): void {
+    this.bossDefeat = { runId: this.callbacks.runId(), wave };
+  }
   private selectedTier = 1;
+  get preferredCrisis(){return this.selectedTier;}
   readonly hero = new HeroHud();
   readonly inspector = new BoardInspector();
   readonly tutorial = new ProtocolTutorialManager();
+  readonly coach = new FirstRunView();
+  private recovering = false;
+  private pausePrompt:PausePrompt = null;
+  private bookOrigin:'none'|'pause'|'nodes'|'mode'|'settings'|'milestones'='none';
+  private guideParent:'build'|'codex'|null=null;
+  private readonly shelf=new WxBuildShelf();
+  private get bookBack() {
+    return this.bookOrigin==='pause'?'返回暂停页':this.bookOrigin==='nodes'?'返回机关':this.bookOrigin==='mode'?'返回模式':this.bookOrigin==='settings'?'返回设置':this.bookOrigin==='milestones'?'返回挑战纪念':'返回战斗';
+  }
+  private closeBook() {
+    if (this.overlay==='guide' && this.guideParent) {
+      this.overlay=this.guideParent;
+      this.guideParent=null;
+      return;
+    }
+    if (this.shelf.visible) { this.shelf.dismiss(); return; }
+    this.overlay = this.bookOrigin;
+    this.bookOrigin='none';
+  }
+  private seenProtocol() {
+    return this.tutorial.isDisabled() || this.tutorial.getSeenCount()>0 ||
+      this.callbacks.getBestHeat()!==null || this.callbacks.getLocalRanks('protocol').length>0;
+  }
+  coachButtonAt(x:number,y:number) {
+    for (let i=this.hitBoxes.length-1;i>=0;i--) {
+      const b=this.hitBoxes[i]!;
+      if (x>=b.x && y>=b.y && x<=b.x+b.w && y<=b.y+b.h) return b.lesson ?? null;
+    }
+    return null;
+  }
   private readonly guide = new UnifiedCodexView();
   private setup = new ProtocolSetup();
   private studio = new ShotStudio();
+  private setupReturn:'none'|'collection'|'mode'='none';
+  private lockReturn:'none'|'mode'='none';
+  private forceSetup=false;
+  private readonly shop=new AdaptiveShop();
+  private readonly rankDeck=new AdaptiveRank();
+  private parked=false;
+  private modeDetail:HubMode='crisis';
+  private modeNotice='';
+  private starterDetail:StarterCoreId|null=null;
+  private proposal:{back:'none'|'mode'|'protocol';start:()=>boolean}|null=null;
+  get onHub(){return this.parked;}
+  confirmFreshStart(start:()=>boolean){
+    if(!this.parked)return start();
+    const back=this.overlay==='mode'||this.overlay==='protocol'?this.overlay:'none';
+    this.proposal={back,start};
+    this.overlay='replace';
+    return false;
+  }
+  private openModeBook(from:'mode'|'settings'){
+    this.bookOrigin=from;this.buildTab='monsters';this.codexPage=0;this.overlay='codex';
+  }
+  private openModeBookFromMarks(){this.bookOrigin='milestones';this.buildTab='monsters';this.codexPage=0;this.overlay='codex';}
+  private playHub(kind:HubMode,s:GameSnapshot){
+    if(this.parked&&kind===hubMode(s)){this.parked=false;this.recovering=false;this.overlay='none';return;}
+    if(kind==='protocol'){
+      if(!s.protocolUnlocked){this.lockReturn=this.overlay==='mode'?'mode':'none';this.overlay='protocol-lock';return;}
+      this.showSetup(undefined,this.overlay==='mode'?'mode':'none',this.overlay==='mode');
+      return;
+    }
+    this.confirmFreshStart(()=>{this.callbacks.onStartMode(kind==='crisis'?'roguelite':'zen',kind==='crisis'?this.selectedTier:1);return true;});
+  }
+  private setupStart(cfg:ProtocolConfig,s:GameSnapshot){
+    const deferred=this.parked;
+    return this.confirmFreshStart(()=>{
+      const ok=this.callbacks.onStartProtocol({...cfg, practice:Boolean(cfg.practice||(WX_TRIAL&&!s.protocolUnlocked))});
+      if(ok&&deferred&&cfg.seed==null)this.setup.remember(cfg);
+      return ok;
+    });
+  }
+  private studioReturn:'none'|'workshop'='workshop';
+  private rankReturn:'none'|'milestones'='none';
   private showAssisted = false;
+  private reviewPage=0;
   private lockedUntil = 0;
+  private lockedTier=0;
+  private lockedTierUntil=0;
   private trapFlight: {at:number;mine:string;theirs:string} | null = null;
   private lastOwned = 0;
-  private showSetup(from?: ProtocolConfig) {
+  private openStudio(meta:MetaState,returnTo:'none'|'workshop') {
+    this.studioReturn=COHESION?returnTo:'workshop';
+    this.studio.open(meta);
+    this.overlay='studio';
+  }
+  private showSetup(from?: ProtocolConfig,returnTo:'none'|'collection'|'mode'='none',force=false) {
+    this.setupReturn=returnTo;this.forceSetup=force;
+    this.coach.openSetup();
     this.setup.open(this.callbacks.getMetaState(), from);
     this.overlay = 'protocol';
   }
   openGuide(category: CodexCategory = 'traps') {
+    this.guideParent = this.overlay==='build' || this.overlay==='codex' ? this.overlay : null;
     this.guide.setCategory(category);
     this.overlay = 'guide';
   }
   resetRun() {
+    this.parked=false;this.proposal=null;this.lockReturn='none';this.forceSetup=false;
+    this.recovering=false;
+    this.pausePrompt=null;
+    this.bookOrigin='none';
+    this.guideParent=null;
+    this.shelf.dismiss();
+    this.coach.resetPage();
+    this.starterDetail=null;
     this.overlay = 'none';
+    this.setupReturn='none';this.studioReturn='workshop';this.rankReturn='none';
     this.hero.reset();
     this.inspector.close();
     this.lastOwned = 0;
     this.trapFlight = null;
   }
   get collectionVisible() { return this.overlay==='collection'; }
-  pauseOnRecovery() { this.overlay='pause'; }
+  pauseOnRecovery() {
+    this.recovering=true;
+    this.pausePrompt=null;
+    this.bookOrigin='none';
+    this.guideParent=null;
+    this.shelf.dismiss();
+    this.inspector.close();
+    this.overlay='pause';
+  }
 
-  private overlay: 'none' | 'pause' | 'workshop' | 'build' | 'codex' | 'guide' | 'career' | 'rank' | 'protocol' | 'studio' | 'nodes' | 'review' | 'collection' = 'none';
+  private overlay: 'none' | 'mode' | 'settings' | 'replace' | 'protocol-lock' | 'pause' | 'workshop' | 'build' | 'codex' | 'guide' | 'career' | 'rank' | 'protocol' | 'studio' | 'nodes' | 'review' | 'ink-sheet' | 'collection' | 'milestones' = 'none';
   private workshopTab: 'heroes' | 'weapons' | 'charms' = 'heroes';
   private buildTab: 'build' | 'monsters' | 'synergies' = 'build';
   private codexPage = 0;
@@ -299,10 +458,15 @@ export class WxCanvasHud {
 
   isBlockingPlayfield(snapshot: GameSnapshot): boolean {
     return (
-      this.overlay !== 'none' ||
+      this.parked || this.overlay !== 'none' ||
       this.inspector.isOpen ||
       (snapshot.phase !== 'AIMING' && snapshot.phase !== 'FIRING')
     );
+  }
+
+  buttonAt(x:number,y:number) {
+    const key=buttonKey([...this.hitBoxes].reverse(),x,y);
+    return key && this.overlay+':'+key;
   }
 
   /** Hit-tests against screen CSS pixel coordinates (clientX, clientY). */
@@ -324,7 +488,15 @@ export class WxCanvasHud {
     layout: WxHudLayout,
   ): void {
     this.hitBoxes = [];
+    if (this.bossDefeat && (snapshot.wave !== this.bossDefeat.wave || snapshot.bossHpRatio !== null ||
+        snapshot.bossTurnsLeft === null || snapshot.phase === 'MENU')) this.bossDefeat = null;
     this.hero.beginFrame();
+    const coach=this.coach;
+    coach.observe(snapshot,this.callbacks.runId(),this.recovering,mode=>mode==='protocol'?this.seenProtocol():
+      this.callbacks.getLocalRanks(mode).length>0 || (mode==='zen' ? snapshot.bestZenScore>0 :
+          snapshot.bestRogueliteScore>0 || snapshot.unlockedTier>1),privateSampleActive());
+    const linked=!!this.callbacks.bridge?.active(snapshot)&&!coach.lesson?.review;
+    const shortCards=coach.useCards(snapshot)&&!linked;
     if (this.selectedTier > snapshot.unlockedTier) {
       this.selectedTier = snapshot.unlockedTier;
     }
@@ -346,15 +518,29 @@ export class WxCanvasHud {
         action,
       });
     };
-    const addScreenHit = (
-      x: number,
-      y: number,
-      w: number,
-      h: number,
-      action: () => void,
-    ): void => {
-      this.hitBoxes.push({ x, y, w, h, action });
+    // Match the original control *and* screen state on release. A finger held
+    // through the end of a volley must not trigger the next turn's controls.
+    const guarded=(area:'coach'|'screen'):AddHit=>(x,y,w,h,action)=>{
+      const lesson=[area,this.overlay,this.pausePrompt,snapshot.phase,snapshot.wave,
+        snapshot.finishingVolley,layout.cssWidth,layout.cssHeight,this.buildTab,this.codexPage,this.shelf.key,x,y,w,h].join(':');
+      this.hitBoxes.push({x,y,w,h,action,lesson});
     };
+    const addScreenHit=guarded('screen'), addGuideHit=guarded('coach');
+    const addCoach:AddHit=(x,y,w,h,fn)=>addGuideHit(
+      toScreenX(x),toScreenY(y),w*layout.scale,h*layout.scale,fn);
+    // The lobby already guards every button. Its book/reward/replay panels
+    // must behave identically when opened from a run or its result screen.
+    const addHub=COHESION&&snapshot.phase!=='MENU'?addCoach:addLogicalHit;
+    const referenceSheet=(draw:(hit:AddHit)=>void)=>coachSheet(ctx,layout,640,false,addScreenHit,draw);
+    // A route can advance into a shop without leaving PROTOCOL_SELECT. Save it
+    // through the same release-only path as the regular route card.
+    const quickChoice=(draw:(hit:AddHit)=>void)=>coachSheet(ctx,layout,534,true,
+      snapshot.phase==='PROTOCOL_SELECT'?addScreenHit:addGuideHit,draw);
+    const choiceHeight=coach.detailsVisible && !linked?640:586;
+    const fullChoice=(draw:(hit:AddHit)=>void)=>coachSheet(ctx,layout,choiceHeight,true,addScreenHit,hit=>{
+      draw(hit);
+      if (coach.active && !linked) coach.detailControls(ctx,hit);
+    });
     let authRect: ScreenRect | null = null;
     const setLogicalAuthRect = (x: number, y: number, w: number, h: number): void => {
       authRect = {
@@ -368,8 +554,9 @@ export class WxCanvasHud {
     // Draw subtle ambient top/bottom deck frame outside the 400x640 playfield
     ctx.save();
     ctx.setTransform(layout.dpr, 0, 0, layout.dpr, 0, 0);
-    if (snapshot.phase === 'MENU') {
-      if (this.overlay === 'pause' || this.overlay === 'build') {
+    const onHome=snapshot.phase==='MENU'||this.parked;
+    if (onHome) {
+      if (snapshot.phase==='MENU'&&(this.overlay === 'pause' || this.overlay === 'build')) {
         this.overlay = 'none';
       }
       this.drawFullScreenMenuBackdrop(ctx, layout);
@@ -384,7 +571,48 @@ export class WxCanvasHud {
     }
     ctx.restore();
 
-    if (snapshot.phase === 'MENU' && this.overlay === 'none') {
+    if(COHESION&&onHome&&(this.overlay==='none'||this.overlay==='mode'||this.overlay==='settings'||this.overlay==='replace')){
+      const close=()=>{this.overlay='none';};
+      cssDeck(ctx,layout,addScreenHit,d=>{
+        switch(this.overlay){
+          case 'mode':drawMode(d,{kind:this.modeDetail,s:snapshot,tier:this.selectedTier,notice:this.modeNotice,
+             parked:this.parked&&this.modeDetail===hubMode(snapshot),close,play:()=>this.playHub(this.modeDetail,snapshot),
+             select:n=>{if(n>snapshot.unlockedTier)this.modeNotice='先通过危机 '+romanTier(n-1)+' 解锁';else{this.selectedTier=n;this.modeNotice='';}},
+             setup:()=>this.showSetup(undefined,'mode',true),book:()=>this.openModeBook('mode'),
+             drill:route=>this.callbacks.onOpenDrill?.(route)});break;
+          case 'settings':{
+            const state=this.callbacks.musicState?.(),pref=!(this.callbacks.bgmMuted?.()??false);
+            const missing=pref&&!snapshot.muted&&state==='blocked';
+            drawSoundDeck(d,{muted:snapshot.muted,bgm:pref,
+             notice:state==='unavailable'?'当前播放器无法播放配乐；下载后用浏览器打开。':
+               state==='starting'?'正在准备背景音乐…':
+               this.callbacks.soundtrackTitle?.()?'正在播放：'+this.callbacks.soundtrackTitle():'',
+             trySound:missing?this.callbacks.onActivateSound:undefined,
+             reduced:this.callbacks.reduced(),weak:this.callbacks.reduceFlashes(),close,
+             master:this.callbacks.onToggleMute,music:()=>this.callbacks.toggleBgm?.(),effects:this.callbacks.toggleEffects,
+             flashes:this.callbacks.toggleFlashes,book:()=>this.openModeBook('settings'),
+             wechat:this.callbacks.wechat?.status().login?{
+               state:this.callbacks.wechat.status().session,connect:this.callbacks.wechat.login,
+             }:undefined});
+            break;
+          }
+          case 'replace':{
+            const cancel=()=>{this.overlay=this.proposal?.back??'none';this.proposal=null;};
+            drawReplace(d,cancel,()=>{
+              const p=this.proposal;if(!p)return;
+              this.proposal=null;this.overlay=p.back; p.start();
+            });
+            break;
+          }
+          default:drawHub(d,{snapshot,tier:this.selectedTier,parked:this.parked,meta:this.callbacks.getMetaState(),
+            play:kind=>this.playHub(kind,snapshot),details:kind=>{this.modeDetail=kind;this.modeNotice='';this.overlay='mode';},
+            utility:key=>{
+              if(key==='rank')this.openRank('roguelite');
+              else {if(key==='workshop')this.shop.open();this.overlay=key;}
+            }});break;
+        }
+      });
+    } else if (snapshot.phase === 'MENU' && this.overlay === 'none') {
       const menuTopCss = Math.max(layout.safeTop + 8, layout.menuBottom + 8);
       const menuBottomCss = Math.max(12, layout.safeBottom + 10);
       const menuAvailH = Math.max(320, layout.cssHeight - menuTopCss - menuBottomCss);
@@ -434,97 +662,237 @@ export class WxCanvasHud {
         layout.offsetY * layout.dpr,
       );
 
-      if (this.overlay === 'collection') {
+      if(COHESION&&this.overlay==='workshop'){
+        cssDeck(ctx,layout,addScreenHit,d=>this.shop.draw(d,{
+          meta:this.callbacks.getMetaState(),reduced:this.callbacks.reduced(),parked:this.parked,close:()=>{this.overlay='none';},
+          studio:()=>this.openStudio(this.callbacks.getMetaState(),'workshop'),demo:m=>this.openStudio(m,'workshop'),
+          buyHero:this.callbacks.onUpgradeHero,pickHero:this.callbacks.onSelectHero,
+          buyEquip:this.callbacks.onUpgradeEquip,pickEquip:this.callbacks.onEquipItem,
+        }));
+      } else if(COHESION&&this.overlay==='rank'){
+        const rtc=this.callbacks.wechat;
+        cssDeck(ctx,layout,addScreenHit,d=>this.rankDeck.draw(d,{
+          mode:this.showAssisted&&this.rankSource==='local'?'assisted':this.rankMode,source:this.rankSource,
+          close:()=>{rtc?.close();this.overlay=this.rankReturn;this.rankReturn='none';},
+          setSource:source=>{
+             if(source===this.rankSource)return;
+             rtc?.close();this.rankSource=source;
+             if(source==='friends'){this.showAssisted=false;if(!rtc&&this.callbacks.hasFriendRankSupport())this.callbacks.requestFriendRank(this.rankMode,680,780);}
+          },
+          setMode:mode=>{
+            this.showAssisted=mode==='assisted';if(mode!=='assisted'&&mode!==this.rankMode){
+              rtc?.close();this.rankMode=mode;
+              if(!rtc&&this.rankSource==='friends'&&this.callbacks.hasFriendRankSupport())this.callbacks.requestFriendRank(mode,680,780);
+            }
+          },
+          entries:this.callbacks.getLocalRanks,friend:rtc?.canvas()??(this.callbacks.hasFriendRankSupport()?this.callbacks.getFriendRankCanvas():null),
+          social:rtc&&{view:rtc.status(),canSync:rtc.canSync(this.rankMode),settings:rtc.settings,
+            display:(w,h,sync)=>rtc.display(this.rankMode,w,h,sync)},
+        }));
+      } else if (this.overlay === 'collection' && COHESION) {
+        cssDeck(ctx,layout,addScreenHit,d=>wxCollection.drawResponsive(
+          d,()=>{this.overlay='none';},this.callbacks.adManager,snapshot.heroId,this.callbacks.reduced(),
+          ()=>{this.overlay='career';},wxCareer.getUnclaimedCount(),
+          this.callbacks.milestones?()=>{this.overlay='milestones';}:undefined,
+          snapshot.protocolUnlocked?()=>this.showSetup(snapshot.protocol?.config,'collection',true):undefined,
+        ));
+      } else if (this.overlay === 'collection') {
         wxCollection.drawCollection(
           ctx,
-          addLogicalHit,
+          addHub,
           () => { this.overlay = 'none'; },
           this.callbacks.adManager,
           snapshot.heroId,
           this.callbacks.reduced(),
           () => { this.overlay = 'career'; },
           wxCareer.getUnclaimedCount(),
+          this.callbacks.milestones ? () => {this.overlay='milestones';} : undefined,
+          COHESION&&snapshot.protocolUnlocked ? ()=>this.showSetup(snapshot.protocol?.config,'collection') : undefined,
         );
+      } else if (this.overlay==='milestones' && this.callbacks.milestones) {
+        if(COHESION)cssDeck(ctx,layout,addScreenHit,d=>this.callbacks.milestones!.drawResponsive(d,()=>{this.overlay='collection';},
+          ()=>{this.shop.open();this.overlay='workshop';},()=>this.openModeBookFromMarks(),()=>this.openRank('roguelite','milestones')));
+        else this.callbacks.milestones.draw(ctx,addHub,()=>{this.overlay='collection';},
+          ()=>{this.overlay='workshop';},
+          ()=>{this.buildTab='monsters';this.codexPage=0;this.overlay='codex';},
+          ()=>this.openRank('roguelite','milestones'));
       } else if (this.overlay === 'career') {
-        wxCareer.draw(
+        if(COHESION)cssDeck(ctx,layout,addScreenHit,d=>wxCareer.drawResponsive(d,()=>{this.overlay='collection';},
+          (amount,id)=>wxCollection.grantCareerCrystals(id,amount)));
+        else wxCareer.draw(
           ctx,
-          addLogicalHit,
+          addHub,
           () => { this.overlay = 'collection'; },
-          amount => wxCollection.grantBonusCrystals(amount),
+          (amount,id) => COHESION?wxCollection.grantCareerCrystals(id,amount):wxCollection.grantBonusCrystals(amount),
         );
+      } else if (this.overlay === 'protocol-lock') {
+        const openedBySample=!!snapshot.protocol?.config.practice&&snapshot.phase==='GAME_OVER';
+        referenceSheet(hit=>{
+          box(ctx,18,142,364,321,'#1d203c','#ffa570',20);
+          label(ctx,'逆火协议尚未解锁',200,180,24,'#ffd6b7','center',326);
+          label(ctx,'正式挑战：击败危机 V 第 15 波首领',200,228,16,'#e8eeff','center',326);
+          label(ctx,WX_SIEGE?'可先体验破阵进阶，第三波起新布阵':'可先体验原版「初燃」协议',200,266,16,'#c3d8ed','center',326);
+          label(ctx,'不计榜、不领奖，退出不保留试玩进度',200,293,13,'#adbad8','center',326);
+          action(ctx,hit,39,317,322,58,this.parked?'有暂存局，先继续或结算':'试玩 · 不计榜',this.parked?null:()=>this.callbacks.onTryLockedProtocol?.(),
+            '#c4ff17',INK_BORDER,18);
+          action(ctx,hit,39,386,322,52,openedBySample?'返回试玩战报':this.lockReturn==='mode'?'返回模式':'返回大厅',()=>{this.overlay=this.lockReturn;this.lockReturn='none';},
+            '#273452','#d7e6ff',16);
+        });
       } else if (this.overlay === 'protocol') {
-        this.setup.draw(ctx, addLogicalHit, this.callbacks.getBestHeat(), () => { this.overlay='none'; },
-          cfg => this.callbacks.onStartProtocol({...cfg, practice:WX_TRIAL && !snapshot.protocolUnlocked}), this.callbacks.reduced());
+        const close=()=>{this.overlay=this.setupReturn;this.setupReturn='none';};
+        const start=(cfg:ProtocolConfig)=>this.setupStart(cfg,snapshot);
+        const quick=this.setup.unchangedZeroHeat;
+        if (snapshot.protocolUnlocked && quick && !this.forceSetup && !coach.customSetup && coach.newProtocol && !this.seenProtocol()) {
+          coachSheet(ctx,layout,640,false,addGuideHit,hit=>
+            coach.intro(ctx,hit,quick.hero,quick.weapon,()=>this.setup.commit(start),close,
+              this.callbacks.reduced()||this.callbacks.reduceFlashes()));
+        } else if(COHESION) cssDeck(ctx,layout,addScreenHit,d=>this.setup.drawResponsive(d,this.callbacks.getBestHeat(),close,start,this.callbacks.reduced()));
+        else this.setup.draw(ctx, addHub, this.callbacks.getBestHeat(), close, start, this.callbacks.reduced());
       } else if (this.overlay === 'studio') {
-        this.studio.draw(ctx,addLogicalHit,()=>{this.overlay='workshop';},this.callbacks.reduced(),this.callbacks.toggleEffects);
+        this.studio.draw(ctx,addHub,()=>{
+          this.overlay=this.studioReturn;this.studioReturn='workshop';
+        },this.callbacks.reduced(),this.callbacks.toggleEffects,this.studioReturn==='workshop'?'返回工坊':'返回大厅');
+      } else if (COHESION&&this.overlay==='ink-sheet'&&snapshot.phase==='GAME_OVER'&&
+          snapshot.mode==='zen'&&!snapshot.protocol) {
+        coachSheet(ctx,layout,548,false,addGuideHit,hit=>this.drawInkSheet(ctx,hit));
       } else if (this.overlay === 'review' && snapshot.protocol) {
         const p=snapshot.protocol;
-        drawTurnReview(ctx,snapshot,addLogicalHit,()=>{this.overlay='none';},
-          ()=>this.callbacks.onStartProtocol({...p.config,seed:p.seed,practice:true}));
+        const finishReview=()=>{this.overlay='none';};
+        const sameSeed=()=>!snapshot.protocolUnlocked&&p.config.practice&&this.callbacks.onTryLockedProtocol
+          ? this.callbacks.onTryLockedProtocol(p.seed)
+          : this.callbacks.onStartProtocol({...p.config,seed:p.seed,practice:true});
+        if(COHESION)cssDeck(ctx,layout,addScreenHit,d=>drawResponsiveReview(d,snapshot,finishReview,sameSeed,this.reviewPage,page=>{this.reviewPage=page;}));
+        else drawTurnReview(ctx,snapshot,addLogicalHit,finishReview,sameSeed);
       } else if (this.overlay === 'guide') {
-        this.guide.draw(
-          ctx,
-          snapshot,
-          addLogicalHit,
-          () => { this.overlay = 'none'; },
+        referenceSheet(hit=>this.guide.draw(
+          ctx, snapshot, hit,
+          () => this.closeBook(),
           () => {
+            this.guideParent=null;
+            this.shelf.dismiss();
             this.buildTab = 'monsters';
             this.codexPage = 0;
             this.overlay = 'codex';
           },
-        );
+        ));
       } else if (this.overlay === 'nodes' && snapshot.protocol) {
-        drawProtocolInfo(ctx,snapshot,addLogicalHit,()=>{this.overlay='none';},()=>{ this.openGuide('traps'); });
+        referenceSheet(hit=>drawProtocolInfo(ctx,snapshot,hit,()=>{this.overlay='none';},()=>{
+          this.bookOrigin='nodes';
+          this.openGuide('traps');
+        }));
+      } else if (snapshot.phase==='GAME_OVER' && this.overlay==='workshop'){
+        this.drawWorkshopModal(ctx,COHESION?addCoach:addLogicalHit);
       } else if (snapshot.phase === 'MENU') {
         if (this.overlay === 'workshop') {
           this.drawWorkshopModal(ctx, addLogicalHit);
         } else if (this.overlay === 'rank') {
-          this.drawRankModal(ctx, addLogicalHit, setLogicalAuthRect);
+          this.drawRankModal(ctx, addHub, setLogicalAuthRect);
         } else if (this.overlay === 'codex') {
-          this.drawBuildModal(ctx, snapshot, addLogicalHit);
+          referenceSheet(hit=>this.drawBuildModal(ctx, snapshot, hit));
         }
       } else {
         if (this.overlay === 'none' && (snapshot.phase === 'AIMING' || snapshot.phase === 'FIRING')) {
-          drawNodes(ctx,snapshot);
+          drawNodes(ctx,snapshot,this.callbacks.reduced()||this.callbacks.reduceFlashes());
+          if(snapshot.protocol?.siege)drawSiegeLinks(ctx,snapshot,this.callbacks.getTiles?.()??[]);
         }
         if (this.overlay === 'none' && snapshot.phase === 'AIMING' && this.inspector.isOpen) {
-          this.inspector.draw(ctx, addLogicalHit, () => this.openGuide(snapshot.protocol ? 'traps' : 'bosses'));
+          this.inspector.draw(ctx, addCoach, () => this.openGuide(snapshot.protocol ? 'traps' : 'bosses'));
         }
         if (this.overlay === 'rank') {
-          this.drawRankModal(ctx, addLogicalHit, setLogicalAuthRect);
+          this.drawRankModal(ctx, addHub, setLogicalAuthRect);
         } else if (this.overlay === 'pause') {
-          this.drawPauseModal(ctx,snapshot,addLogicalHit);
+          const height=PAUSE_HEIGHT+(this.callbacks.trialStats ? 48 : 0);
+          coachSheet(ctx,layout,height,false,addGuideHit,hit=>this.drawPauseModal(ctx,snapshot,hit));
         } else if (this.overlay === 'build' || this.overlay === 'codex') {
-          this.drawBuildModal(ctx,snapshot,addLogicalHit);
+          referenceSheet(hit=>this.drawBuildModal(ctx,snapshot,hit));
         } else if (snapshot.phase === 'PROTOCOL_SELECT' && snapshot.protocol) {
-          drawProtocolChoices(ctx,snapshot,addLogicalHit,this.callbacks.onChooseProtocol);
+          let shown=false;
+          if(COHESION)cssDeck(ctx,layout,addScreenHit,d=>drawResponsiveProtocolChoices(d,snapshot,this.callbacks.onChooseProtocol,
+            snapshot.wave===1&&snapshot.protocol?.choices.some(v=>v.id==='oath')?sealResult(snapshot):undefined,
+            coach.active&&snapshot.wave===1?()=>coach.close('skip'):undefined));
+          else {
+            if (shortCards) quickChoice(hit=>{shown=coach.route(ctx,snapshot,hit,this.callbacks);});
+            if (!shown) fullChoice(hit=>drawProtocolChoices(ctx,snapshot,hit,this.callbacks.onChooseProtocol));
+          }
         } else if (snapshot.phase === 'STARTER_SELECT') {
-          this.drawStarterModal(ctx, snapshot, addLogicalHit);
+          if(COHESION){
+            const cb=this.callbacks,learned=(linked?cb.bridge!.recommendation:undefined)??null;
+            cssDeck(ctx,layout,addScreenHit,d=>drawStarterStage(d,snapshot,{
+              detail:this.starterDetail,recommend:learned??coreAdvice(snapshot.equippedWeapon)??null,learned,
+              explain:id=>{this.starterDetail=id;},
+              choose:id=>{this.starterDetail=null;cb.onSelectStarter(id);},
+              skip:shortCards?()=>coach.close('skip'):undefined,
+              passive:id=>snapshot.protocol&&id==='thunder_core'?
+                '暴击连锁跳电。打死橙标怪后，本轮弹珠对首领伤害 +35%。':coreCopy(id),
+              ultimate:id=>snapshot.protocol?impactText[id]:STARTER_CORES[id].ultimateDesc,
+              reward:id=>{
+                if (!snapshot.protocol || snapshot.protocol.config.practice || snapshot.assisted) return '';
+                const best=cb.getBestHeat(id),next=wxCollection.getNextBounty(id);
+                return [best===null?'':'最高 '+best+' 热',next===null?'已集齐':next+' 热悬赏'].filter(Boolean).join(' · ');
+              },
+            }),32);
+          }else if(shortCards)quickChoice(hit=>coach.starter(ctx,snapshot,hit,this.callbacks));
+          else fullChoice(hit=>this.drawStarterModal(ctx,snapshot,hit));
         } else if (snapshot.phase === 'PERK_SELECT') {
-          this.drawPerkModal(ctx, snapshot, addLogicalHit);
+          if (shortCards) {
+            const rec=recommendPerk(snapshot,snapshot.protocol?.bonuses.affinityPerks ?? this.callbacks.getAffinityPerks());
+            quickChoice(hit=>coach.perk(ctx,snapshot,hit,this.callbacks,rec?.id));
+          } else fullChoice(hit=>this.drawPerkModal(ctx,snapshot,hit));
         } else if (snapshot.phase === 'REMODEL_SELECT') {
-          this.drawRemodelModal(ctx, snapshot, addLogicalHit);
+          fullChoice(hit=>this.drawRemodelModal(ctx,snapshot,hit));
         } else if (snapshot.phase === 'EVENT_SELECT') {
-          this.drawEventModal(ctx, snapshot, addLogicalHit);
+          fullChoice(hit=>this.drawEventModal(ctx,snapshot,hit));
         } else if (snapshot.phase === 'VICTORY_PROMPT') {
-          this.drawVictoryModal(ctx, snapshot, addLogicalHit);
+          if(COHESION)coachSheet(ctx,layout,372,false,addGuideHit,hit=>this.drawPrivateVictory(ctx,snapshot,hit));
+          else this.drawVictoryModal(ctx,snapshot,addLogicalHit);
         } else if (snapshot.phase === 'GAME_OVER') {
-          this.drawGameOverModal(ctx, snapshot, addLogicalHit);
+          if(COHESION&&snapshot.mode==='zen'&&!snapshot.protocol){
+            const cb=this.callbacks, ink=cb.zenInkSheet?.();
+            const fresh=!snapshot.assisted?cb.milestones?.newFormalMark(cb.runId()):null;
+            cssDeck(ctx,layout,addScreenHit,d=>drawZenReport(d,snapshot,{
+              score:formatNum(snapshot.score),status:snapshot.defeatReason==='manual_settle'?'主动结算':'本局结算',
+              wave:visibleWave(snapshot),chain:snapshot.maxCombo,reward:'喷墨币 +'+snapshot.lastRunCoinsEarned,
+              inkCount:ink?.count??0,inkTruncated:!!ink?.truncated,newMark:fresh?.name,reduced:cb.reduced(),
+              drawInk:(x,y,w,h)=>cb.printZenInk?.(ctx,x,y,w,h,true)??false,
+              replay:()=>cb.onStartMode('zen',1),gallery:()=>{this.overlay='ink-sheet';},
+              practice:()=>{cb.onReturnMenu();this.modeDetail='zen';this.overlay='mode';cb.onOpenDrill?.('zen');},
+              rank:()=>this.openRank('zen'),collection:()=>{this.overlay=fresh?'milestones':'collection';},
+              workshop:()=>{this.shop.open('weapons');this.overlay='workshop';},
+              sound:()=>{this.pausePrompt=null;this.overlay='pause';},close:cb.onReturnMenu,
+            }));
+          }else if(COHESION)coachSheet(ctx,layout,552,false,addGuideHit,hit=>this.drawGameOverModal(ctx,snapshot,hit));
+          else this.drawGameOverModal(ctx,snapshot,addLogicalHit);
         }
-        if (
-          this.overlay === 'none' &&
-          !this.inspector.isOpen &&
-          snapshot.protocol &&
-          (snapshot.phase === 'AIMING' || snapshot.phase === 'PROTOCOL_SELECT')
-        ) {
+        const free=this.overlay==='none' && !this.inspector.isOpen;
+        if(free && linked && (snapshot.phase==='AIMING'||snapshot.phase==='FIRING')) {
+          const link=this.callbacks.bridge!, cue=link.marker;
+          if(cue){
+            ctx.beginPath();ctx.arc(cue.x,cue.y,12,0,Math.PI*2);
+            ctx.strokeStyle='#ecffc7';ctx.lineWidth=2;ctx.stroke();
+          }
+          const color=snapshot.mode==='zen'?'#c4ff90':'#ffa8d2';
+          box(ctx,55,616,290,22,'#172036','#3e4966',7);
+          label(ctx,link.note(snapshot),200,627,12,color,'center',276);
+        }
+        if (free && !linked && coach.active && snapshot.phase==='AIMING') {
+          coach.aimCoach(ctx,snapshot,addCoach,this.callbacks);
+        } else if (snapshot.phase==='FIRING' && this.tutorial.getActiveTip()) {
+          // Firing acknowledges a legacy hint. Never carry it to the next
+          // board (in particular, from an orange seal into a boss wave).
+          this.tutorial.dismissCurrent();
+        } else if (free && !linked && snapshot.protocol && snapshot.phase==='AIMING' &&
+            !snapshot.protocol.config.practice && snapshot.protocol.config.seed == null && !coach.protocolIntroduced) {
           const tip = this.tutorial.evaluate(snapshot, this.callbacks.getTiles?.() ?? []);
           if (tip) {
             drawProtocolTutorialBanner(
               ctx,
-              tip,
-              addLogicalHit,
+              tip.id==='protocol_intro'
+                ? {...tip, title:'逆火协议 · 先拆机关', body:'打碎橙标怪，阻止机关发动'}
+                : tip,
+              addCoach,
               () => this.tutorial.dismissCurrent(),
               () => this.tutorial.skipAll(),
+              this.callbacks.reduced()||this.callbacks.reduceFlashes(),
             );
           }
         }
@@ -532,12 +900,16 @@ export class WxCanvasHud {
       ctx.restore();
     }
 
-    // Draw screen-space Top HUD & Bottom Controls OUTSIDE playfield when margins exist
-    if (snapshot.phase !== 'MENU' && this.overlay === 'none') {
+    // A stopped run has its own full-height result surface. Don't paint
+    // (or register invisible touches for) the old live rail over the headline.
+    const endSheet=COHESION&&(snapshot.phase==='GAME_OVER'||snapshot.phase==='VICTORY_PROMPT');
+    if (!onHome && this.overlay === 'none' && !endSheet && !(COHESION&&snapshot.phase==='PROTOCOL_SELECT')) {
       ctx.save();
       ctx.setTransform(layout.dpr, 0, 0, layout.dpr, 0, 0);
       this.drawScreenTopBar(ctx, snapshot, layout, addScreenHit);
-      if (snapshot.phase === 'AIMING' || snapshot.phase === 'FIRING') {
+      // Reading a tile is modal. A tap below the card may dismiss it,
+      // never spend a charged ultimate or change the following shot.
+      if (!this.inspector.isOpen && (snapshot.phase === 'AIMING' || snapshot.phase === 'FIRING')) {
         this.drawScreenBottomBar(ctx, snapshot, layout, addScreenHit);
         this.hero.detail(ctx,snapshot,layout.cssWidth,layout.offsetY,this.callbacks.reduced());
       }
@@ -545,11 +917,12 @@ export class WxCanvasHud {
     }
 
     const p = snapshot.protocol;
-    if (p && p.owned.length > this.lastOwned && !this.callbacks.reduced()) {
+    if (p && p.owned.length > this.lastOwned && !this.callbacks.reduced() && !this.callbacks.reduceFlashes()) {
       this.trapFlight = {at:Date.now(),mine:p.owned[p.owned.length-1]!,theirs:p.inherited[p.inherited.length-1]!};
     }
     this.lastOwned=p?.owned.length ?? 0;
-    if (p && this.trapFlight && this.overlay==='none') {
+    if (endSheet || this.callbacks.reduced() || this.callbacks.reduceFlashes()) this.trapFlight=null;
+    if (p && this.trapFlight && !onHome && this.overlay==='none') {
       const f=this.trapFlight, t=Math.min(1,(Date.now()-f.at)/800);
       ctx.save(); ctx.setTransform(layout.dpr,0,0,layout.dpr,0,0);
       ctx.globalAlpha=Math.min(1,(1-t)*4);
@@ -564,6 +937,19 @@ export class WxCanvasHud {
       ctx.restore();
       if (t===1) this.trapFlight=null;
     }
+    const held=COHESION?this.callbacks.heldPress?.():null;
+    if(held)for(let i=this.hitBoxes.length-1;i>=0;i--){
+      const target=this.hitBoxes[i]!;
+      if(held.x<target.x||held.x>=target.x+target.w||held.y<target.y||held.y>=target.y+target.h)continue;
+      const w=target.w-5,h=target.h-5;
+      if(w>4&&h>4){
+        ctx.save();ctx.setTransform(layout.dpr,0,0,layout.dpr,0,0);
+        traceRoundedRect(ctx,target.x+2.5,target.y+2.5,w,h,Math.min(8,h/2));
+        ctx.strokeStyle=this.callbacks.reduced()?'rgba(225,242,252,.55)':'rgba(221,255,238,.82)';
+        ctx.lineWidth=1.4;ctx.stroke();ctx.restore();
+      }
+      break;
+    }
     this.callbacks.syncAuthButtonRect(authRect);
   }
 
@@ -577,6 +963,8 @@ export class WxCanvasHud {
     grad.addColorStop(1, '#16102d');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, layout.cssWidth, layout.cssHeight);
+
+    if(COHESION)cabinetGrid(ctx,layout.cssWidth,layout.cssHeight,this.callbacks.reduced());
 
     // Soft neon street-pop ambient blobs (scale smoothly for unfolded wide screens)
     const blobBase = Math.max(150, Math.min(280, Math.max(layout.cssWidth, layout.cssHeight) * 0.24));
@@ -616,6 +1004,26 @@ export class WxCanvasHud {
     const topBarY = 4;
     const topBarH = 32;
     const topBarMid = topBarY + topBarH * 0.5;
+    if(COHESION){
+      box(ctx,16,topBarY,116,topBarH,'#0e3b28','#1c9e68',15);
+      label(ctx,'私测 · 不写原档',74,topBarMid,10.8,'#98fbbd','center',106);
+      box(ctx,139,topBarY,91,topBarH,'#251f12','#f4d957',15);
+      drawEmblem(ctx,'coin',147,topBarY+7,18);
+      label(ctx,formatNum(meta.inkCoins),194,topBarMid,12.3,'#ffea28','center',64);
+      box(ctx,237,topBarY,76,topBarH,'#1b2c4e','#00d6ba',15);
+      label(ctx,'排行榜',275,topBarMid,12.1,'#aaf5ff','center',65);
+      addHit(235,topBarY-2,79,topBarH+5,()=>this.openRank('roguelite'));
+      const sound=lobbySound(this.callbacks.musicState?.(),snapshot.muted,this.callbacks.bgmMuted?.());
+      action(ctx,addHit,320,topBarY-2,64,topBarH+4,sound.label,()=>{
+        switch(sound.action){
+          case 'activate':this.callbacks.onActivateSound?.();break;
+          case 'music-switch':this.callbacks.toggleBgm?.();break;
+          case 'master-switch':this.callbacks.onToggleMute();break;
+          case 'show-unavailable':this.callbacks.onSoundUnavailable?.();break;
+          case 'keep':break;
+        }
+      },'#1e2948',sound.tone,12);
+    } else {
     if (profile.authorized) {
       traceRoundedRect(ctx, 16, topBarY, 146, topBarH, 15);
       ctx.fillStyle = '#142a3f';
@@ -660,8 +1068,8 @@ export class WxCanvasHud {
       ctx.textBaseline = 'middle';
       ctx.fillStyle = '#7dffb3';
       ctx.font = `800 12px ${FONT_UI}`;
-      ctx.fillText('微信登录', 89, topBarMid + 0.5);
-      setLogicalAuthRect(16, topBarY, 146, topBarH);
+      ctx.fillText(COHESION?'本机私测 · 旧存档只读':'微信登录', 89, topBarMid + 0.5);
+      if (!COHESION) setLogicalAuthRect(16, topBarY, 146, topBarH);
     }
 
     traceRoundedRect(ctx, 168, topBarY, 80, topBarH, 15);
@@ -714,8 +1122,10 @@ export class WxCanvasHud {
     }
     addHit(348, topBarY, 36, topBarH, () => this.callbacks.onToggleMute());
 
+    }
+
     // Title
-    const titleY = Math.round(topBarY + topBarH + 34 + Math.min(8, extra * 0.05));
+    const titleY = Math.round(topBarY + topBarH + (COHESION?30:34) + Math.min(8, extra * 0.05));
     const subY = titleY + 32;
     ctx.save();
     ctx.translate(BOARD_WIDTH * 0.5, titleY);
@@ -738,6 +1148,7 @@ export class WxCanvasHud {
     ctx.fillStyle = '#82f5ff';
     ctx.font = `800 11.5px ${FONT_UI}`;
     ctx.fillText(
+      COHESION&&!snapshot.bestRogueliteScore&&!snapshot.bestZenScore ? '拖动瞄准 · 松手发射' :
       `肉鸽最高 ${formatNum(snapshot.bestRogueliteScore)} · 禅意最高 ${formatNum(snapshot.bestZenScore)}`,
       BOARD_WIDTH * 0.5,
       subY,
@@ -745,7 +1156,7 @@ export class WxCanvasHud {
 
     // Hero Stage Card with actual Hero Portrait & Weapon Icon
     const heroY = Math.round(subY + 14 + Math.min(6, extra * 0.04));
-    const heroH = Math.round(106 + Math.min(36, extra * 0.24));
+    const heroH = Math.round((COHESION?103:106) + Math.min(36, extra * 0.24));
     traceRoundedRect(ctx, 20, heroY, BOARD_WIDTH - 40, heroH, 16);
     ctx.fillStyle = '#192140';
     ctx.fill();
@@ -767,8 +1178,9 @@ export class WxCanvasHud {
     drawHeroPortrait(ctx,hero.id,portraitX,portraitY,portraitSize,
       {time:Date.now()/1000, reduced:this.callbacks.reduced(), closeUp:false});
     wxCollection.drawFrame(ctx,hero.id,portraitX,portraitY,portraitSize,this.callbacks.reduced());
+    this.callbacks.milestones?.ribbon(ctx,portraitX+portraitSize-22,portraitY+portraitSize-19);
     addHit(portraitX,portraitY,portraitSize,portraitSize,() => {
-      this.studio.open(meta); this.overlay='studio';
+      this.openStudio(meta,'none');
     });
 
     // Hero name & level pill
@@ -840,7 +1252,10 @@ export class WxCanvasHud {
     ctx.textAlign = 'left';
     ctx.fillStyle = '#b9c8e8';
     ctx.font = `700 11.5px ${FONT_UI}`;
-    ctx.fillText('肉鸽危机阶梯（15波通关解锁下一级）', 22, tierLabelY);
+    const tierNotice=COHESION&&Date.now()<this.lockedTierUntil;
+    ctx.fillStyle=tierNotice?'#ffdbac':'#b9c8e8';
+    ctx.fillText(COHESION?lobbyTierHint(tierNotice?this.lockedTier:0):
+      '肉鸽危机阶梯（15波通关解锁下一级）', 22, tierLabelY);
 
     const pillW = 68;
     const gap = 5;
@@ -870,12 +1285,15 @@ export class WxCanvasHud {
         const tierNum = t;
         addHit(px, py, pillW, tierPillH, () => {
           this.selectedTier = tierNum;
+          this.lockedTierUntil=0;
         });
+      } else if(COHESION) {
+        addHit(px,py,pillW,tierPillH,()=>{this.lockedTier=t;this.lockedTierUntil=Date.now()+3000;});
       }
     }
 
     // Mode 1: Roguelite
-    const rgY = Math.round(tierPillY + tierPillH + 14 + Math.min(5, extra * 0.035));
+    const rgY = Math.round(tierPillY + tierPillH + (COHESION?12:14) + Math.min(5, extra * 0.035));
     const rgH = Math.round(92 + Math.min(36, extra * 0.24));
     traceRoundedRect(ctx, 20, rgY, BOARD_WIDTH - 40, rgH, 16);
     const rgGrad = ctx.createLinearGradient(20, rgY, 380, rgY + rgH);
@@ -887,13 +1305,14 @@ export class WxCanvasHud {
     ctx.lineWidth = 2.6;
     ctx.stroke();
 
+    if (COHESION) cutLight(ctx,20,rgY,360,rgH,'crisis');
     traceRoundedRect(ctx, 294, rgY + 14, 72, 22, 11);
     ctx.fillStyle = 'rgba(255, 36, 116, 0.25)';
     ctx.fill();
     ctx.textAlign = 'center';
     ctx.fillStyle = '#ff8bb8';
     ctx.font = `800 11px ${FONT_UI}`;
-    ctx.fillText('流派闯关', 330, rgY + 25.5);
+    if (!this.callbacks.onOpenDrill) ctx.fillText('流派闯关', 330, rgY + 25.5);
 
     const rgIconSize = extra >= 60 ? 54 : 48;
     const drewRgIcon = drawEmblem(ctx, 'storm_matrix', 32, Math.round(rgY + (rgH - rgIconSize) * 0.5), rgIconSize);
@@ -905,37 +1324,60 @@ export class WxCanvasHud {
     ctx.fillStyle = '#d8c8f5';
     ctx.font = `700 11.5px ${FONT_UI}`;
     ctx.fillText(
-      `危机 ${romanTier(this.selectedTier)} · 流派觉醒 · 三槽连招 · 武器改造`,
+      `危机 ${romanTier(this.selectedTier)} · 强化闯关 · 通关再进无尽`,
       rgTextX,
       rgY + Math.round(rgH * 0.72),
     );
-    addHit(20, rgY, BOARD_WIDTH - 40, rgH, () =>
-      this.callbacks.onStartMode('roguelite', this.selectedTier),
-    );
+    const playCrisis=()=>this.callbacks.onStartMode('roguelite',this.selectedTier);
+    if(COHESION&&this.callbacks.onOpenDrill){
+      // A wide main action and a deliberate separate drill target, even on
+      // 320px wide screens. The same touch never belongs to both.
+      addHit(20,rgY,252,rgH,playCrisis);
+      addHit(272,rgY+61,108,rgH-61,playCrisis);
+      action(ctx,addHit,273,rgY+6,101,50,'六波练习',
+        ()=>this.callbacks.onOpenDrill?.('crisis'),'#4e2b4d','#ffe0ee',13);
+      label(ctx,'开局  ›',339,rgY+rgH-18,12,'#ffacd2','center',69);
+    } else {
+      addHit(20,rgY,BOARD_WIDTH-40,rgH,playCrisis);
+    }
 
-    const zenY = Math.round(rgY + rgH + 12 + Math.min(5, extra * 0.035));
-    const zenH = Math.round(86 + Math.min(34, extra * 0.23));
+    const zenY = Math.round(rgY + rgH + (COHESION?10:12) + Math.min(5, extra * 0.035));
+    const zenH = Math.round((COHESION?105:86) + Math.min(34, extra * 0.23));
     const trial = WX_TRIAL && !snapshot.protocolUnlocked;
     const unlocked = snapshot.protocolUnlocked || trial;
     const best = this.callbacks.getBestHeat();
+    const lockHint=COHESION&&!this.callbacks.onTryLockedProtocol&&Date.now()<this.lockedUntil;
     const cards = [
       {x:20, tint:'#c4ff17', fill:'#163a42',icon:'prism_rainbow', title:'禅意泼墨',
-        sub:'无限护盾', tap:() => this.callbacks.onStartMode('zen',1)},
+        sub:'无限护盾，轻松练手', tap:() => this.callbacks.onStartMode('zen',1)},
       {x:204, tint:unlocked?'#ff9464':'#b8a9cf',fill:unlocked?'#462239':'#28223a',icon:'fusion_inferno',title:'逆火协议',
-        sub:trial ? '试玩 · 不计排名' : unlocked ? (best===null?'自选热力':'最高 '+best+' 热') : '通关危机 V 解锁',
-        tap:()=>{ if (unlocked) this.showSetup(); else this.lockedUntil=Date.now()+2200; }},
+        sub:trial ? '试玩 · 不计排名' : unlocked ? (best===null?'拆机关，选路线':'最高 '+best+' 热') :
+          lockHint?'击败危机 V 首领':'通关危机 V 解锁',
+        tap:()=>{
+          if(unlocked)this.showSetup();
+          else if(this.callbacks.onTryLockedProtocol)this.overlay='protocol-lock';
+          else this.lockedUntil=Date.now()+2200;
+        }},
     ];
     for (const card of cards) {
       box(ctx,card.x,zenY,176,zenH,card.fill,card.tint,15);
-      drawEmblem(ctx,card.icon,card.x+10,zenY+zenH/2-21,42);
-      label(ctx,card.title,card.x+59,zenY+zenH/2-11,18,card.tint);
-      label(ctx,card.sub,card.x+59,zenY+zenH/2+14,12,'#d9e4fd');
-      addHit(card.x,zenY,176,zenH,card.tap);
+      const shot=card.x===20 && this.callbacks.onOpenDrill;
+      if(COHESION)cutLight(ctx,card.x,zenY,176,zenH,card.x===20?'zen':'protocol');
+      const baseline=shot?zenY+24:zenY+zenH/2-11;
+      drawEmblem(ctx,card.icon,card.x+10,baseline-10,39);
+      label(ctx,card.title,card.x+59,baseline,18,card.tint);
+      label(ctx,card.sub,card.x+59,baseline+21,12,'#d9e4fd');
+      const split=shot?zenY+zenH-46:zenY+zenH;
+      addHit(card.x,zenY,176,split-zenY,card.tap);
+      if(shot)action(ctx,addHit,card.x+6,split,164,41,'本周一杆',
+        ()=>this.callbacks.onOpenDrill?.('zen'),'#263b38','#defbab',13);
+      if(lockHint&&!unlocked&&card.x!==20)
+        label(ctx,'第 15 波 · 先去肉鸽',card.x+88,zenY+zenH-13,10.5,'#ffd1a3','center',158);
     }
 
     // Footer Codex button + concise tip
     const footerH = extra >= 60 ? 38 : 36;
-    const footerY = Math.round(zenY + zenH + 12 + Math.min(5, extra * 0.035));
+    const footerY = Math.round(zenY + zenH + (COHESION?8:12) + Math.min(5, extra * 0.035));
     drawButton(ctx, 20, footerY, 142, footerH, '', '#1b264a', '#ffea8a', '#6480d6', 12, 12);
     const drewBook = drawEmblem(ctx, 'book', 30, footerY + Math.round((footerH - 18) * 0.5), 18);
     ctx.textAlign = drewBook ? 'left' : 'center';
@@ -949,9 +1391,9 @@ export class WxCanvasHud {
       this.overlay = 'codex';
     });
 
-    if (Date.now()<this.lockedUntil) label(ctx,'击败危机 V 第 15 波首领',275,footerY+footerH/2,12,'#ffcf9f','center');
+    if (!COHESION&&Date.now()<this.lockedUntil) label(ctx,'击败危机 V 第 15 波首领',275,footerY+footerH/2,12,'#ffcf9f','center');
     else {
-      action(ctx,addHit,170,footerY,100,footerH,'试射场',()=>{this.studio.open(meta);this.overlay='studio';},'#213052','#99eaff',13);
+      action(ctx,addHit,170,footerY,100,footerH,'试射场',()=>this.openStudio(meta,'none'),'#213052','#99eaff',13);
       action(ctx,addHit,278,footerY,102,footerH,'收藏  '+wxCollection.balance,()=>{this.overlay='collection';},'#33254b','#edc4ff',13);
     }
   }
@@ -975,7 +1417,7 @@ export class WxCanvasHud {
     ctx.fillStyle = '#ffffff';
     ctx.font = `900 18px ${FONT_UI}`;
     ctx.fillText('潮玩工坊', 28, 46);
-    action(ctx,addHit,118,29,84,34,'试射场',()=>{this.studio.open(meta); this.overlay='studio';},'#243859','#91f5f0');
+    action(ctx,addHit,118,29,84,34,'试射场',()=>this.openStudio(meta,'workshop'),'#243859','#91f5f0');
 
     ctx.textAlign = 'right';
     ctx.fillStyle = '#ffea28';
@@ -1037,7 +1479,7 @@ export class WxCanvasHud {
         ctx.stroke();
 
         drawHeroPortrait(ctx,h.id,27,y+7,60,{time:Date.now()/1000,closeUp:true,reduced:this.callbacks.reduced()});
-        addHit(24,y+3,64,66,()=>{this.studio.open({...meta,selectedHero:h.id});this.overlay='studio';});
+        addHit(24,y+3,64,66,()=>this.openStudio({...meta,selectedHero:h.id},'workshop'));
 
         ctx.textAlign = 'left';
         ctx.fillStyle = '#ffffff';
@@ -1189,7 +1631,7 @@ export class WxCanvasHud {
         : topFloor;
 
     const tight = barW < 360;
-    const gap = 4, btnW = tight ? 28 : 31;
+    const gap = 4, btnW = tight ? 35 : 38;
     const pauseX = barRight-btnW, muteX=pauseX-btnW-gap, buildW=tight?37:52, buildX=muteX-buildW-gap;
     const heroSize=34, hpX=barLeft+heroSize+gap, hpW=tight?50:64;
     const waveX=hpX+hpW+gap, waveW=buildX-waveX-gap;
@@ -1205,7 +1647,7 @@ export class WxCanvasHud {
       label(ctx,String(snapshot.coreShield),hpX+hpW-4,barY+16,12,'#a8eeff','right',12);
     }
     box(ctx,waveX,barY,waveW,barH,'#161e37','#3b4771',8);
-    const topLine='第 '+snapshot.wave+' 波'+(snapshot.protocol?' · '+snapshot.protocol.heat+' 热':'');
+    const topLine='第 '+(COHESION?visibleWave(snapshot):snapshot.wave)+' 波'+(snapshot.protocol?' · '+snapshot.protocol.heat+' 热':'');
     label(ctx,topLine,waveX+waveW/2,barY+8,11,'#92f3ec','center',waveW-7);
     label(ctx,formatNum(snapshot.score),waveX+waveW/2,barY+22,12,'#fff','center',waveW-7);
 
@@ -1218,7 +1660,9 @@ export class WxCanvasHud {
     ctx.fillStyle = '#c4ff17';
     ctx.font = `800 11px ${FONT_UI}`;
     ctx.fillText(buildLabel, drewBag ? buildX + 24 : buildX + buildW * 0.5, barY + barH * 0.5);
-    addHit(buildX, barY, buildW, barH, () => {
+    addHit(buildX-1, barY-5, buildW+2, barH+10, () => {
+      this.inspector.close();
+      this.shelf.dismiss();
       this.buildTab = snapshot.mode === 'zen' ? 'monsters' : 'build';
       this.codexPage = 0;
       this.overlay = 'build';
@@ -1243,13 +1687,16 @@ export class WxCanvasHud {
       ctx.font = `800 11.5px ${FONT_UI}`;
       ctx.fillText(snapshot.muted ? '静' : '音', muteX + btnW * 0.5, barY + barH * 0.5);
     }
-    addHit(muteX, barY, btnW, barH, () => this.callbacks.onToggleMute());
+    addHit(muteX-1, barY-5, btnW+2, barH+10, () => this.callbacks.onToggleMute());
 
     drawButton(ctx, pauseX, barY, btnW, barH, '', 'rgba(24, 31, 56, 0.94)', '#ffffff', '#4b5c8c', 12, 9);
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(pauseX + btnW * 0.5 - 5, barY + 9, 3.5, 12);
     ctx.fillRect(pauseX + btnW * 0.5 + 1.5, barY + 9, 3.5, 12);
-    addHit(pauseX, barY, btnW, barH, () => {
+    addHit(pauseX-1, barY-5, btnW+4, barH+10, () => {
+      this.inspector.close();
+      this.pausePrompt=null;
+      this.bookOrigin='none';
       this.overlay = 'pause';
     });
 
@@ -1258,37 +1705,57 @@ export class WxCanvasHud {
     if (!playing) return;
     const subY = layout.offsetY + 2 * layout.scale;
     const statH=snapshot.protocol ? Math.min(22,22*layout.scale) : 22;
+    const plateH = Math.min(25, 26 * layout.scale);
+    const plateBottom = layout.offsetY + 53 * layout.scale;
     if (snapshot.protocol) {
       const p=snapshot.protocol;
-      const h=22*layout.scale;
-      const ty=layout.offsetY+27*layout.scale;
+      const h=plateH;
+      const ty=plateBottom-h;
       const last = p.oathResult;
       const verdict=last && last.wave===snapshot.wave-1 ? (last.success?'履约 ✓':'失约') : '';
-      const status=snapshot.assisted?'辅助':verdict || (p.config.practice?(snapshot.protocolUnlocked?'复盘':'试玩'):p.embers+' 火种');
+      const status=snapshot.assisted?'辅助':verdict || (p.config.edition?'进阶':p.config.practice?(snapshot.protocolUnlocked?'复盘':'试玩'):p.embers+' 火种');
       box(ctx,barLeft,ty,barW,h,'#231f36','#824752',6);
       label(ctx,status,barLeft+8,ty+h/2,11,'#ffb579','left',60);
       const goal=p.route==='oath' && OATHS[snapshot.wave]?.goal;
-      label(ctx,goal ? '险约 · '+goal : p.hint || '点击查看机关',barLeft+72,ty+h/2,11,'#ffe2c5','left',barW-118);
+      const tiles=p.siege?this.callbacks.getTiles?.()??[]:[];
+      const links=p.siege?.links.filter(l=>siegeLinkLive(l,tiles))??[];
+      const boss=tiles.find(t=>t.kind==='boss_core');
+      const floor=boss?siegeFloor(p.siege,boss,tiles):0;
+      const tactical=goal&&!links.length?'险约 · '+goal:floor&&boss?'守 '+Math.round(floor/boss.maxHp*100)+'% 血线 · 首球拆线或借墙':
+        p.siege?.pressure&&!p.siege.leadTag?'首球先碰线；否则清场才能避警':
+          links.length?'打「线」或借墙撞「锁」':p.siege?'链锁已断 · 可全力进攻':null;
+      const edge=p.wall<0?'禁左墙 · ':p.wall>0?'禁右墙 · ':'';
+      const oath=p.route==='oath'&&OATHS[snapshot.wave];
+      const short=oath&&links.length?(snapshot.wave===8?'双生：橙＋青 · 首球断警':snapshot.wave===12?'静默：不开大 · 首球断警':oath.name+' · '+(p.siege?.pressure?'首球断警':'拆链锁')):tactical;
+      label(ctx,(short&&links.length?edge:'')+(short || (goal?'险约 · '+goal:p.hint || '点击查看机关')),barLeft+62,ty+h/2,11,
+        links.length?'#ffdf8a':'#ffe2c5','left',barW-108);
       label(ctx,'机关 ›',barRight-6,ty+h/2,11,'#78f5e6','right');
-      if (snapshot.phase==='AIMING') addHit(barLeft,ty,barW,h+2,()=>{this.overlay='nodes';});
+      if (snapshot.phase==='AIMING') {
+        // The first board row starts at y=54. Enlarge into the title strip only.
+        const touchH=Math.min(38,53*layout.scale);
+        addHit(barLeft,ty+h-touchH,barW,touchH,()=>{this.overlay='nodes';});
+      }
     } else if (snapshot.assisted) {
       label(ctx,'辅助',barRight-104,subY+10,11,'#ffc46f','right');
     }
     if (snapshot.bossTurnsLeft !== null) {
-      const warnText =
+      const down = COHESION && snapshot.phase === 'FIRING' && snapshot.bossHpRatio === null &&
+        snapshot.bossName === null && this.bossDefeat?.wave === snapshot.wave &&
+        this.bossDefeat.runId === this.callbacks.runId();
+      const warnText = down ? '首领已击破' :
         snapshot.bossTurnsLeft > 1
           ? `${snapshot.bossName ?? '首领'} · ${snapshot.bossTurnsLeft}回合后狂暴`
           : `本轮狂暴 -${snapshot.bossAttack}`;
       traceRoundedRect(ctx, barLeft, subY, Math.min(194,barW-98), statH, statH/2);
-      ctx.fillStyle = snapshot.bossTurnsLeft <= 2 ? '#c41c50' : 'rgba(74, 20, 50, 0.92)';
+      ctx.fillStyle = down ? '#103b3e' : snapshot.bossTurnsLeft <= 2 ? '#c41c50' : 'rgba(74, 20, 50, 0.92)';
       ctx.fill();
       ctx.textAlign = 'left';
-      ctx.fillStyle = '#ffe994';
+      ctx.fillStyle = down ? '#97ffe7' : '#ffe994';
       ctx.font = `800 10.5px ${FONT_UI}`;
       ctx.fillText(warnText, barLeft + 8, subY + statH/2, Math.min(180,barW-110));
     }
 
-    if (snapshot.combo >= 2 && (snapshot.phase === 'AIMING' || snapshot.phase === 'FIRING')) {
+    if (snapshot.combo >= 2 && snapshot.phase === 'FIRING') {
       traceRoundedRect(ctx, barRight - 92, subY, 92, statH, statH/2);
       ctx.fillStyle = snapshot.combo >= 20 ? '#ff2474' : '#ffea28';
       ctx.fill();
@@ -1296,6 +1763,53 @@ export class WxCanvasHud {
       ctx.fillStyle = snapshot.combo >= 20 ? '#ffffff' : '#120c1a';
       ctx.font = `900 11px ${FONT_UI}`;
       ctx.fillText(`COMBO ×${snapshot.combo}`, barRight - 46, subY + statH/2);
+    }
+
+    // Keep a true ball rim visible under the two opaque strips only at the
+    // quiet end of a volley. No layout change or copied sprite across the HUD.
+    if (COHESION && snapshot.phase === 'FIRING' && !snapshot.finishingVolley &&
+        !snapshot.ballsPendingLaunch && snapshot.ballsInFlight > 0 && snapshot.ballsInFlight <= 3 &&
+        (snapshot.protocol || snapshot.combo >= 2)) {
+      const ox = layout.paintX ?? layout.offsetX;
+      const oy = layout.paintY ?? layout.offsetY;
+      for (const ball of this.callbacks.getBalls?.() ?? []) {
+        if (!ball.active) continue;
+        const x = ox + ball.x * layout.scale;
+        const y = oy + ball.y * layout.scale;
+        const r = ball.radius * layout.scale;
+        const overGoal = snapshot.protocol && y + r >= plateBottom - plateH && y - r <= plateBottom;
+        const overCombo = snapshot.combo >= 2 && x + r >= barRight - 92 &&
+          y + r >= subY && y - r <= subY + statH;
+        if (!overGoal && !overCombo) continue;
+        ctx.save();
+        ctx.beginPath();
+        ctx.rect(ox, oy, BOARD_WIDTH * layout.scale, BOARD_HEIGHT * layout.scale);
+        ctx.clip();
+        ctx.beginPath();
+        if (overGoal) ctx.rect(barLeft, plateBottom - plateH, barW, plateH);
+        if (overCombo) ctx.rect(barRight - 92, subY, 92, statH);
+        ctx.clip();
+        ctx.beginPath();
+        // The same recent samples as the field, not a line extrapolated
+        // through a wall. A short tail keeps direction clear on small screens.
+        ctx.moveTo(x, y);
+        for (let i = 0; i < Math.min(5, ball.trailCount); i++)
+          ctx.lineTo(ox + ball.trailX[i]! * layout.scale, oy + ball.trailY[i]! * layout.scale);
+        ctx.lineWidth = Math.max(2, r * .85);
+        ctx.strokeStyle = ball.isOverdrive ? 'rgba(255,192,58,.68)' : 'rgba(42,245,251,.68)';
+        ctx.stroke();
+        ctx.beginPath();
+        ctx.arc(x, y, r * .83, 0, Math.PI * 2);
+        ctx.fillStyle = ball.isOverdrive ? '#ffcb47' : '#1ce6f2';
+        ctx.fill();
+        ctx.lineWidth = 2.4;
+        ctx.strokeStyle = '#0a152d';
+        ctx.stroke();
+        ctx.lineWidth = 1.2;
+        ctx.strokeStyle = ball.isOverdrive ? '#ffe181' : '#e9fff9';
+        ctx.stroke();
+        ctx.restore();
+      }
     }
   }
 
@@ -1310,11 +1824,12 @@ export class WxCanvasHud {
     const boardBottom = layout.offsetY + BOARD_HEIGHT * layout.scale;
     const availBottom = layout.cssHeight - layout.safeBottom - boardBottom;
     // Place controls BELOW the board whenever margin >= 44px so launcher is 100% unobstructed!
-    const ctrlY =
+    const dock=COHESION?shotDock(layout):null;
+    const ctrlY = dock?.y ?? (
       availBottom >= 44
         ? boardBottom + 8
-        : Math.max(boardBottom - 36, layout.cssHeight - layout.safeBottom - 38);
-    const ctrlH = 34;
+        : Math.max(boardBottom - 36, layout.cssHeight - layout.safeBottom - 38));
+    const ctrlH = dock?.h ?? 34;
 
     const pct = Math.max(0, Math.min(100, Math.floor(snapshot.overdriveCharge)));
     const ultName =
@@ -1323,33 +1838,54 @@ export class WxCanvasHud {
         : '霓虹超载';
 
     const isFiring = snapshot.phase === 'FIRING';
-    let odX = barLeft + 36;
-    let odW = barW - 72;
+    const quietZen=COHESION&&snapshot.mode==='zen';
+    const cleanBoard=isFiring && this.callbacks.getTiles?.().some(t=>t.hp>0&&isSolidTile(t.kind))===false;
+    let odX = dock?.overX ?? barLeft + 36;
+    let odW = dock?.overW ?? barW - 72;
 
+    if (!isFiring && dock) {
+      deckText(ctx,'松手发射',dock.left+65,ctrlY+21,12,'#a3b3d6','center');
+    }
     if (isFiring) {
-      drawButton(
-        ctx,
-        barLeft,
-        ctrlY,
-        56,
-        ctrlH,
-        snapshot.fastForward ? '2.5×开' : '2.5×',
-        snapshot.fastForward ? '#c4ff17' : '#1d2542',
-        snapshot.fastForward ? INK_BORDER : '#e4eeff',
-        INK_BORDER,
-        11.5,
-        10,
-      );
-      addHit(barLeft, ctrlY, 56, ctrlH, () => this.callbacks.onToggleFastForward());
+      const fw=dock?.utilityWidth??56, qx=dock?fw+dock.gap:61, rw=dock?.utilityWidth??52;
+      const rx=dock?dock.recall-barLeft:118, qw=dock?.utilityWidth??52;
+      // Stable slots; aiming and flying never trade an action under the pointer. Fast-forward, resolving a volley and
+      // discarding its remaining balls must not look like three synonyms.
+      const finishing = snapshot.finishingVolley;
+      const control = (offset: number, w: number, title: string, detail: string, fill: string, ink: string) => {
+        const x = barLeft + offset;
+        drawButton(ctx, x, ctrlY, w, ctrlH, '', fill, ink, INK_BORDER, 11.5, 10);
+        ctx.save();
+        ctx.fillStyle = ink;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.font = '900 12px ' + FONT_UI;
+        ctx.fillText(title, x + w / 2, ctrlY + ctrlH * .34, w - 4);
+        ctx.font = '600 10px ' + FONT_UI;
+        ctx.fillText(detail, x + w / 2, ctrlY + ctrlH * .73, w - 4);
+        ctx.restore();
+      };
+      if (finishing) {
+        control(0, dock?qx+qw:113, '速结中', '正在结算余球', '#ffe596', INK_BORDER);
+      } else {
+        control(0, fw, snapshot.fastForward ? '2.5×开' : '2.5×', snapshot.fastForward ? '恢复原速' : '快进',
+          snapshot.fastForward ? '#c4ff17' : '#1d2542', snapshot.fastForward ? INK_BORDER : '#e4eeff');
+        control(qx,qw,'速结',COHESION&&cleanBoard?'提前收尾':'结算余球',
+          COHESION&&cleanBoard?'#3d3a51':'#29204a','#ffe596');
+        addHit(barLeft, ctrlY, fw, ctrlH, () => this.callbacks.onToggleFastForward());
+        addHit(barLeft + qx, ctrlY, qw, ctrlH, () => this.callbacks.onQuickFinish());
+      }
+      control(rx, rw, '召回', '放弃余球', '#3b1b32', '#ffd6e4');
+      addHit(barLeft + rx, ctrlY, rw, ctrlH, () => this.callbacks.onRecall());
 
-      drawButton(ctx, barLeft + 61, ctrlY, 52, ctrlH, '速结', '#29204a', '#ffe596', INK_BORDER, 11.5, 10);
-      addHit(barLeft + 61, ctrlY, 52, ctrlH, () => this.callbacks.onQuickFinish());
-
-      drawButton(ctx, barLeft + 118, ctrlY, 52, ctrlH, '召回', '#3b1b32', '#ffd6e4', INK_BORDER, 11.5, 10);
-      addHit(barLeft + 118, ctrlY, 52, ctrlH, () => this.callbacks.onRecall());
-
-      odX = barLeft + 176;
-      odW = Math.max(120, barLeft + barW - odX);
+      if(!dock){odX = barLeft + 176; odW = Math.max(88, barLeft + barW - odX);}
+      // No destructible target remains. Stop urging a wasted cast; the
+      // button is still usable. Protocol can tax charge at the wave boundary.
+      if (snapshot.overdriveReady && cleanBoard) {
+        drawButton(ctx, odX, ctrlY, odW, ctrlH, '已清场 · 点按会消耗', '#14394b', '#adf7eb', '#58cfc5', Math.min(12, (odW - 8) / 9), 10);
+        addHit(odX, ctrlY, odW, ctrlH, () => this.callbacks.onOverdrive());
+        return;
+      }
     }
 
     if (snapshot.overdriveBoost) {
@@ -1386,12 +1922,12 @@ export class WxCanvasHud {
       ctx.save();
       traceRoundedRect(ctx, odX, ctrlY, odW, ctrlH, 12);
       ctx.clip();
-      ctx.fillStyle = snapshot.overdriveReady ? '#ff2474' : '#00b8c9';
+      ctx.fillStyle = snapshot.overdriveReady ? quietZen?'#285448':'#ff2474' : '#00b8c9';
       ctx.fillRect(odX, ctrlY, fillW, ctrlH);
       ctx.restore();
     }
     traceRoundedRect(ctx, odX, ctrlY, odW, ctrlH, 12);
-    ctx.strokeStyle = snapshot.overdriveReady ? '#ffea28' : '#4a5a8a';
+    ctx.strokeStyle = snapshot.overdriveReady ? quietZen?'#b5df78':'#ffea28' : '#4a5a8a';
     ctx.lineWidth = 2;
     ctx.stroke();
 
@@ -1406,9 +1942,9 @@ export class WxCanvasHud {
       : snapshot.overdriveReady
         ? snapshot.overdrivePower < 100
           ? `再放 · 威力 ${snapshot.overdrivePower}%`
-          : `${ultName} · 点我释放！`
+          : quietZen ? `${ultName} · 点按释放` : `${ultName} · 点我释放！`
         : `${ultName} ${pct}%`;
-    ctx.fillText(label, odX + odW * 0.5, ctrlY + ctrlH * 0.5 + 0.5);
+    ctx.fillText(label, odX + odW * 0.5, ctrlY + ctrlH * 0.5 + 0.5, odW - 8);
 
     if (snapshot.overdriveReady && !snapshot.overdriveArmed) {
       addHit(odX, ctrlY, odW, ctrlH, () => this.callbacks.onOverdrive());
@@ -1440,8 +1976,8 @@ export class WxCanvasHud {
 
     if (subtitle) {
       ctx.fillStyle = '#b4c5e8';
-      ctx.font = `700 11.5px ${FONT_UI}`;
-      ctx.fillText(cleanText(subtitle), BOARD_WIDTH * 0.5, 78);
+      ctx.font = `700 15.5px ${FONT_UI}`;
+      ctx.fillText(cleanText(subtitle), BOARD_WIDTH * 0.5, 79, 360);
     }
 
     const cardW = BOARD_WIDTH - 32;
@@ -1478,36 +2014,37 @@ export class WxCanvasHud {
 
       ctx.textAlign = 'left';
       ctx.fillStyle = '#ffffff';
-      ctx.font = `900 15px ${FONT_UI}`;
+      ctx.font = `900 18px ${FONT_UI}`;
       const cleanName = cleanText(item.name);
-      ctx.fillText(cleanName, nameX, y + 26);
+      const nameW=Math.min(147,ctx.measureText(cleanName).width);
+      ctx.fillText(cleanName, nameX, y+26, nameW);
 
       if (item.recommended) {
-        const nameW = ctx.measureText(cleanName).width;
         const badgeX = Math.min(x + cardW - 134, nameX + nameW + 8);
-        traceRoundedRect(ctx, badgeX, y + 16, 44, 19, 9.5);
+        traceRoundedRect(ctx, badgeX, y + 14, 44, 24, 8);
         ctx.fillStyle = '#c4ff17';
         ctx.fill();
         ctx.textAlign = 'center';
         ctx.fillStyle = INK_BORDER;
-        ctx.font = `900 10.5px ${FONT_UI}`;
+        ctx.font = `900 14px ${FONT_UI}`;
         ctx.fillText('推荐', badgeX + 22, y + 26);
       }
 
       ctx.textAlign = 'right';
       ctx.fillStyle = '#8ef6ff';
-      ctx.font = `800 11px ${FONT_UI}`;
-      ctx.fillText(cleanText(item.tag), x + cardW - 14, y + 26);
+      ctx.font = `800 14px ${FONT_UI}`;
+      const tagWidth=x+cardW-14-(nameX+nameW+(item.recommended?59:9));
+      ctx.fillText(cleanText(item.tag),x+cardW-14,y+26,tagWidth);
 
       ctx.textAlign = 'left';
       ctx.fillStyle = '#d3e1ff';
-      ctx.font = `700 12px ${FONT_UI}`;
-      drawWrappedText(ctx, cleanText(item.desc), x + 14, y + 50, cardW - 28, 16, 2);
+      ctx.font = `700 15.5px ${FONT_UI}`;
+      drawChoiceCopy(ctx,cleanText(item.desc),x+14,y+55,cardW-28);
 
       if (item.extra) {
         ctx.fillStyle = item.recommended ? '#d8ff72' : '#ffd87a';
-        ctx.font = `800 11px ${FONT_UI}`;
-        drawWrappedText(ctx, cleanText(item.extra), x + 14, y + 92, cardW - 28, 15, 2);
+        ctx.font = `800 14px ${FONT_UI}`;
+        drawChoiceCopy(ctx,cleanText(item.extra),x+14,y+98,cardW-28);
       }
 
       addHit(x, y, cardW, cardH, item.onPick);
@@ -1525,7 +2062,7 @@ export class WxCanvasHud {
         footer.enabled ? '#1a364d' : '#191f33',
         footer.enabled ? '#d8faff' : '#6c7a9c',
         footer.enabled ? '#00e8d4' : '#354060',
-        13,
+        16,
         12,
       );
       if (footer.enabled) {
@@ -1539,7 +2076,9 @@ export class WxCanvasHud {
     snapshot: GameSnapshot,
     addHit: (x: number, y: number, w: number, h: number, action: () => void) => void,
   ): void {
-    const advised = coreAdvice(snapshot.equippedWeapon);
+    const bridge=this.callbacks.bridge;
+    const learned=bridge?.active(snapshot)?bridge.recommendation:null;
+    const advised = learned??coreAdvice(snapshot.equippedWeapon);
     const protocol = snapshot.protocol;
     const showBounty = protocol && !protocol.config.practice && !snapshot.assisted;
     const coreTag = (id: StarterCoreId) => {
@@ -1550,13 +2089,14 @@ export class WxCanvasHud {
     this.drawChoiceCards(
       ctx,
       '选择初始流派',
-      showBounty ? '各流派独立悬赏，每达成一档获得 5 晶核' : '决定本局核心特性与终极超载大招',
+      showBounty ? '各流派独立悬赏，每达成一档获得 5 晶核' : bridge?.active(snapshot) ?
+        '六波练了「'+bridge.description+'」 · 选原核心，正常成长' : '决定本局核心特性与终极超载大招',
       snapshot.starterChoices.map((c) => ({
         id: c.id,
         name: c.name,
-        tag: showBounty ? coreTag(c.id) : c.subtitle,
+        tag: showBounty ? coreTag(c.id) : c.id===learned?'延续六波打法':c.subtitle,
         desc: snapshot.protocol && c.id==='thunder_core' ? '暴击连锁跳电。打死橙标怪后，本轮弹珠对首领伤害 +35%。'
-          : c.id==='fusion_core' ? '初始巨力重锤，开局额外获得 15% 超载能量。' : CORE_TEXT[c.id] ?? c.description,
+          : coreCopy(c.id),
         extra: `大招 ${c.ultimateName}：${snapshot.protocol ? impactText[c.id] : c.ultimateDesc}`,
         accent: '#00e8d4',
         recommended: c.id === advised,
@@ -1572,11 +2112,17 @@ export class WxCanvasHud {
     addHit: (x: number, y: number, w: number, h: number, action: () => void) => void,
   ): void {
     const rec = recommendPerk(snapshot, snapshot.protocol?.bonuses.affinityPerks ?? this.callbacks.getAffinityPerks());
+    const learned=(id:PerkId)=>!!this.callbacks.bridge?.active(snapshot)&&this.callbacks.bridge.matchesPerk(id,snapshot);
+    const oath = snapshot.protocol?.oathResult;
+    const receipt = oath?.wave === snapshot.wave - 1 ? oath : undefined;
+    // Aiming modifiers still affect the final volley; explain the cap, not an assumed bonus.
+    const subtitle = receipt?.wave === 2 && receipt.success
+      ? receipt.text + '，超出 14 的部分转为威力'
+      : receipt?.text ?? snapshot.chamberTheme?.subtitle ?? '挑选技能强化本局流派';
     this.drawChoiceCards(
       ctx,
       snapshot.chamberTheme?.title ?? '词条进化 · 3选1',
-      (snapshot.protocol?.oathResult?.wave===snapshot.wave-1 ? snapshot.protocol.oathResult.text : null)
-        ?? snapshot.chamberTheme?.subtitle ?? '挑选技能强化本局流派',
+      subtitle,
       snapshot.perkChoices.map((c) => {
         const nextLvl = Math.min((snapshot.perks[c.id] ?? 0) + 1, c.maxStacks);
         const accent =
@@ -1591,15 +2137,16 @@ export class WxCanvasHud {
         return {
           id: c.id,
           name: c.name,
-          tag: `${SCHOOL_LABELS[c.school]} · Lv.${nextLvl}`,
-          desc: PERK_TEXT[c.id] ?? c.description,
+          tag: learned(c.id)?'六波同款 · Lv.'+nextLvl:`${SCHOOL_LABELS[c.school]} · Lv.${nextLvl}`,
+          desc: COHESION&&c.id==='twin_volley'&&snapshot.weaponRemodels.includes('remodel_pierce_lance')
+            ?'贯星已关闭额外侧射；可用于羁绊。':PERK_TEXT[c.id] ?? c.description,
           extra: synHint
             ? synHint
             : rec?.id === c.id
               ? `推荐理由：${rec.reason}`
               : c.circuitDesc,
           accent,
-          recommended: rec?.id === c.id,
+          recommended: learned(c.id)||rec?.id === c.id,
           onPick: () => this.callbacks.onSelectPerk(c.id),
         };
       }),
@@ -1631,8 +2178,8 @@ export class WxCanvasHud {
     const rec = recommendRemodel(snapshot);
     this.drawChoiceCards(
       ctx,
-      '武器形态改造 · 3选1',
-      '重塑武器弹道特性',
+      '武器形态改造 · '+snapshot.remodelChoices.length+'选1',
+      '选一种改造，本局内生效',
       snapshot.remodelChoices.map((r) => ({
         id: r.id,
         name: r.name,
@@ -1656,15 +2203,13 @@ export class WxCanvasHud {
     const list = snapshot.eventChoices.length > 0 ? snapshot.eventChoices : ABYSS_POWERS;
     this.drawChoiceCards(
       ctx,
-      snapshot.endlessAbyss ? '深渊战术 · 3选1' : '战后补给 · 3选1',
+      (snapshot.endlessAbyss?'深渊战术 · ':'战后补给 · ')+list.length+'选1',
       `生命 ${snapshot.coreHealth}/${snapshot.maxCoreHealth}  ·  护盾 ${snapshot.coreShield}/${snapshot.maxCoreShield}`,
       list.map((ev) => ({
         id: ev.id,
         name: ev.name,
         tag: snapshot.endlessAbyss ? '5波生效' : '立即生效',
-        desc: snapshot.endlessAbyss
-          ? (ABYSS_TEXT[ev.id] ?? ev.description)
-          : (EVENT_TEXT[ev.id] ?? ev.description),
+        desc: eventCopy(snapshot,ev.id),
         accent: ev.id === 'abyss_bargain' ? '#ff3b5c' : '#a864ff',
         recommended: ev.id === recId,
         onPick: () => this.callbacks.onSelectBossEvent(ev.id),
@@ -1683,7 +2228,7 @@ export class WxCanvasHud {
       this.buildTab = 'monsters';
     }
 
-    traceRoundedRect(ctx, 12, 18, BOARD_WIDTH - 24, BOARD_HEIGHT - 36, 18);
+    traceRoundedRect(ctx, 12, 8, BOARD_WIDTH - 24, BOARD_HEIGHT - 26, 18);
     ctx.fillStyle = '#151b34';
     ctx.fill();
     ctx.strokeStyle = '#00e8d4';
@@ -1694,17 +2239,15 @@ export class WxCanvasHud {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#ffffff';
     ctx.font = `900 17px ${FONT_UI}`;
-    ctx.fillText(inRun ? '局内构筑 & 图鉴' : '怪物与流派图鉴', 28, 44);
+    ctx.fillText(inRun ? '局内构筑 & 图鉴' : '怪物与流派图鉴', 28, 35);
 
-    drawButton(ctx, 224, 30, 108, 28, '逆火百科 ›', '#233056', '#8ef6ff', INK_BORDER, 11.5, 9);
-    addHit(224, 30, 108, 28, () => {
+    drawButton(ctx, 224, 17, 108, 37, '逆火百科 ›', '#233056', '#8ef6ff', INK_BORDER, 14, 9);
+    addHit(222, 12, 111, 47, () => {
       this.openGuide('traps');
     });
 
-    drawButton(ctx, 342, 30, 32, 28, '✕', '#263052', '#ffffff', INK_BORDER, 14, 9);
-    addHit(338, 26, 40, 36, () => {
-      this.overlay = 'none';
-    });
+    drawButton(ctx, 338, 15, 41, 40, '×', '#263052', '#ffffff', INK_BORDER, 22, 9);
+    addHit(334, 12, 52, 47, () => this.closeBook());
 
     // Top tabs
     const tabs: Array<{ id: 'build' | 'monsters' | 'synergies'; label: string }> = inRun
@@ -1726,17 +2269,18 @@ export class WxCanvasHud {
       drawButton(
         ctx,
         tx,
-        66,
+        62,
         tabW,
-        28,
+        36,
         t.label,
         active ? '#00c9b7' : '#202848',
         active ? INK_BORDER : '#c5d4f5',
         INK_BORDER,
-        12,
+        14,
         9,
       );
-      addHit(tx, 66, tabW, 28, () => {
+      addHit(tx, 60, tabW, 41, () => {
+        this.shelf.dismiss();
         this.buildTab = t.id;
         this.codexPage = 0;
       });
@@ -1766,206 +2310,13 @@ export class WxCanvasHud {
       ctx.fillText('禅意解压模式不启用词条与连招回路', BOARD_WIDTH * 0.5, 220);
       ctx.fillStyle = '#7bf5ff';
       ctx.fillText('可切换上方「怪物机关」查看所有机关机制', BOARD_WIDTH * 0.5, 248);
-      drawButton(ctx, 70, BOARD_HEIGHT - 74, BOARD_WIDTH - 140, 36, '返回战斗', '#c4ff17', INK_BORDER, INK_BORDER, 13.5, 11);
-      addHit(70, BOARD_HEIGHT - 74, BOARD_WIDTH - 140, 36, () => {
-        this.overlay = 'none';
-      });
+      drawButton(ctx, 70, BOARD_HEIGHT - 74, BOARD_WIDTH - 140, 36, this.bookBack, '#c4ff17', INK_BORDER, INK_BORDER, 13.5, 11);
+      addHit(70, BOARD_HEIGHT - 74, BOARD_WIDTH - 140, 36, () => this.closeBook());
       return;
     }
 
-    let y = 104;
-    // 1. Starter Core section (only when selected — zero blank box before starter pick!)
-    const core = snapshot.starterCore ? STARTER_CORES[snapshot.starterCore] : null;
-    if (core) {
-      traceRoundedRect(ctx, 24, y, BOARD_WIDTH - 48, 64, 12);
-      ctx.fillStyle = '#1d2647';
-      ctx.fill();
-      ctx.strokeStyle = '#00e8d4';
-      ctx.lineWidth = 1.5;
-      ctx.stroke();
-
-      drawEmblem(ctx, core.id, 32, y + 17, 30);
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#ffffff';
-      ctx.font = `900 13px ${FONT_UI}`;
-      ctx.fillText(core.name, 68, y + 16);
-      ctx.textAlign = 'right';
-      ctx.fillStyle = '#ffea28';
-      ctx.font = `800 11px ${FONT_UI}`;
-      ctx.fillText(`大招：${core.ultimateName}`, BOARD_WIDTH - 34, y + 16);
-      ctx.textAlign = 'left';
-      ctx.fillStyle = '#b9c9eb';
-      ctx.font = `700 10.5px ${FONT_UI}`;
-      drawWrappedText(
-        ctx,
-        CORE_TEXT[core.id] ?? cleanText(core.description),
-        68,
-        y + 34,
-        BOARD_WIDTH - 104,
-        14,
-        2,
-      );
-      y += 72;
-    }
-
-    // 2. Interactive 3-Slot Core Circuit (弹道 -> 触发 -> 效果)
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#8ef6ff';
-    ctx.font = `900 12px ${FONT_UI}`;
-    ctx.fillText('我的连招（点击词条可切换装配）', 24, y + 6);
-    y += 18;
-
-    const ownedPerks = (Object.keys(snapshot.perks) as PerkId[]).filter((id) => snapshot.perks[id] > 0);
-    const slotMeta: Array<{
-      idx: CircuitSlotIndex;
-      role: 'modifier' | 'trigger' | 'payload';
-      title: string;
-      emptyTip: string;
-      color: string;
-    }> = [
-      { idx: 0, role: 'modifier', title: '槽① 弹道', emptyTip: '改变弹珠走法，放大连招', color: '#5ce1ff' },
-      { idx: 1, role: 'trigger', title: '槽② 触发', emptyTip: '决定何时触发下游技能', color: '#ffea28' },
-      { idx: 2, role: 'payload', title: '槽③ 效果', emptyTip: '触发后释放核心载荷', color: '#ff6ea8' },
-    ];
-
-    for (const sm of slotMeta) {
-      const equippedId = snapshot.circuitSlots[sm.idx];
-      const candidates = ownedPerks.filter((id) => PERK_DEFS[id].role === sm.role);
-      const cardH = candidates.length > 0 ? 58 : 38;
-
-      traceRoundedRect(ctx, 24, y, BOARD_WIDTH - 48, cardH, 10);
-      ctx.fillStyle = equippedId ? '#202b52' : '#18203c';
-      ctx.fill();
-      ctx.strokeStyle = equippedId ? sm.color : '#2f3c66';
-      ctx.lineWidth = equippedId ? 1.8 : 1.1;
-      ctx.stroke();
-
-      traceRoundedRect(ctx, 32, y + 8, 58, 20, 6);
-      ctx.fillStyle = 'rgba(10, 14, 28, 0.72)';
-      ctx.fill();
-      ctx.textAlign = 'center';
-      ctx.fillStyle = sm.color;
-      ctx.font = `900 10.5px ${FONT_UI}`;
-      ctx.fillText(sm.title, 61, y + 18);
-
-      ctx.textAlign = 'left';
-      if (equippedId) {
-        const def = PERK_DEFS[equippedId];
-        drawEmblem(ctx, def.id, 96, y + 8, 20);
-        ctx.fillStyle = '#ffffff';
-        ctx.font = `800 12px ${FONT_UI}`;
-        ctx.fillText(`${def.name} Lv.${snapshot.perks[equippedId] ?? 1}`, 120, y + 18);
-      } else {
-        ctx.fillStyle = '#8b9ec4';
-        ctx.font = `700 11px ${FONT_UI}`;
-        ctx.fillText(`未装配 · ${sm.emptyTip}`, 96, y + 18);
-      }
-
-      if (candidates.length > 0) {
-        let cx = 32;
-        const cy = y + 32;
-        for (const cid of candidates.slice(0, 3)) {
-          const def = PERK_DEFS[cid];
-          const isEq = cid === equippedId;
-          const chipW = 104;
-          traceRoundedRect(ctx, cx, cy, chipW, 20, 7);
-          ctx.fillStyle = isEq ? '#00c9b7' : '#263259';
-          ctx.fill();
-          drawEmblem(ctx, cid, cx + 4, cy + 2.5, 15);
-          ctx.fillStyle = isEq ? INK_BORDER : '#dce8ff';
-          ctx.font = `800 10.5px ${FONT_UI}`;
-          ctx.fillText(def.name.slice(0, 5), cx + 22, cy + 10);
-          const slotIdx = sm.idx;
-          const nextPerk = isEq ? null : cid;
-          addHit(cx, cy, chipW, 20, () => {
-            this.callbacks.onSetCircuitSlot(slotIdx, nextPerk);
-          });
-          cx += chipW + 6;
-        }
-      }
-      y += cardH + 6;
-    }
-
-    // 3. Dedicated Weapon & Remodels section (matching Web layout!)
-    const weapon = EQUIP_DEFS[snapshot.equippedWeapon] ?? EQUIP_DEFS.splat_nozzle;
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#ffea8a';
-    ctx.font = `900 12px ${FONT_UI}`;
-    ctx.fillText('我的武器 & 改造', 24, y + 6);
-    y += 18;
-
-    traceRoundedRect(ctx, 24, y, BOARD_WIDTH - 48, 62, 10);
-    ctx.fillStyle = '#1b2342';
-    ctx.fill();
-    ctx.strokeStyle = '#3c5291';
-    ctx.lineWidth = 1.3;
-    ctx.stroke();
-
-    const wepImg = getArtImage(`equip_${weapon.id}`);
-    if (wepImg) ctx.drawImage(wepImg, 32, y + 14, 34, 34);
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `900 12.5px ${FONT_UI}`;
-    ctx.fillText(`${weapon.name} · ×${snapshot.totalBalls}球`, wepImg ? 72 : 34, y + 16);
-
-    ctx.textAlign = 'right';
-    ctx.fillStyle = '#ffea8a';
-    ctx.font = `800 10.5px ${FONT_UI}`;
-    ctx.fillText(
-      snapshot.weaponRemodels.length > 0 ? `已改造×${snapshot.weaponRemodels.length}` : '第3/9波可改造',
-      BOARD_WIDTH - 34,
-      y + 16,
-    );
-
-    ctx.textAlign = 'left';
-    ctx.fillStyle = '#c2d6f8';
-    ctx.font = `700 10.5px ${FONT_UI}`;
-    const remodelLine =
-      snapshot.weaponRemodels.length > 0
-        ? `改造：${snapshot.weaponRemodels.map((id) => WEAPON_REMODEL_DEFS[id].name).join(' / ')}`
-        : (WEAPON_TEXT[weapon.id] ?? weapon.desc);
-    drawWrappedText(ctx, remodelLine, wepImg ? 72 : 34, y + 34, BOARD_WIDTH - 108, 14, 2);
-    y += 70;
-
-    // 4. Active Synergies + Owned Perks
-    if (snapshot.activeSynergies.length > 0 && y < 486) {
-      ctx.fillStyle = '#ffea28';
-      ctx.font = `900 11.5px ${FONT_UI}`;
-      ctx.fillText(
-        `已觉醒羁绊：${snapshot.activeSynergies.map((id) => SYNERGY_DEFS[id].name).join(' · ')}`,
-        24,
-        y + 6,
-      );
-      y += 20;
-    }
-
-    ctx.fillStyle = '#b9c9eb';
-    ctx.font = `800 11.5px ${FONT_UI}`;
-    ctx.fillText(`已获得词条（${ownedPerks.length}）`, 24, y + 6);
-    y += 18;
-
-    const maxRows = Math.max(1, Math.floor((560 - y) / 25));
-    const maxShow = maxRows * 2;
-    for (let i = 0; i < Math.min(ownedPerks.length, maxShow); i++) {
-      const id = ownedPerks[i]!;
-      const def = PERK_DEFS[id];
-      const col = i % 2;
-      const row = Math.floor(i / 2);
-      const px = 24 + col * 179;
-      const py = y + row * 25;
-      traceRoundedRect(ctx, px, py, 172, 22, 7);
-      ctx.fillStyle = '#1f284a';
-      ctx.fill();
-      drawEmblem(ctx, id, px + 5, py + 3, 16);
-      ctx.fillStyle = '#e6f0ff';
-      ctx.font = `700 11px ${FONT_UI}`;
-      ctx.fillText(`${def.name} Lv.${snapshot.perks[id]}`, px + 25, py + 11);
-    }
-
-    drawButton(ctx, 70, BOARD_HEIGHT - 68, BOARD_WIDTH - 140, 36, '返回战斗', '#c4ff17', INK_BORDER, INK_BORDER, 13.5, 11);
-    addHit(70, BOARD_HEIGHT - 68, BOARD_WIDTH - 140, 36, () => {
-      this.overlay = 'none';
-    });
+    const back = this.bookOrigin==='none' && snapshot.phase==='GAME_OVER' ? '返回结算' : this.bookBack;
+    this.shelf.draw(ctx, snapshot, addHit, this.callbacks.onSetCircuitSlot, back, () => this.closeBook());
   }
 
   private drawMonsterCodexBody(
@@ -1977,7 +2328,7 @@ export class WxCanvasHud {
     const totalPages = Math.max(1, Math.ceil(allIds.length / perPage));
     const page = Math.max(0, Math.min(this.codexPage, totalPages - 1));
     const slice = allIds.slice(page * perPage, page * perPage + perPage);
-    const animTime = (Date.now() % 100000) / 1000;
+    const animTime = this.callbacks.reduced() || this.callbacks.reduceFlashes() ? 0 : (Date.now() % 100000) / 1000;
 
     let y = 104;
     const cardH = 104;
@@ -2163,6 +2514,17 @@ export class WxCanvasHud {
     }
   }
 
+  private drawPrivateVictory(c:CanvasRenderingContext2D,s:GameSnapshot,add:AddHit):void {
+    box(c,9,6,382,360,'#19213f','#ffea28',20);
+    label(c,'危机 '+romanTier(s.crisisTier)+' 通关！',200,47,27,'#ffdf74','center',352);
+    label(c,formatNum(s.score),200,101,34,'#ffffff','center',350);
+    label(c,'击败第 15 波首领 · 喷墨币 +'+s.lastRunCoinsEarned,200,137,16,'#d7e5ff','center',350);
+    if(s.crisisTier===5&&s.protocolUnlocked)label(c,'逆火协议已解锁',200,167,14,'#ffb68b','center',350);
+    action(c,add,24,189,352,58,'闯入无尽深渊',()=>this.callbacks.onContinueEndless(),'#c4ff17',INK_BORDER,21);
+    label(c,'第 16 波继续，最终一起结算',200,263,15,'#cdd7fb','center',352);
+    action(c,add,24,278,352,58,'荣耀结算',()=>this.callbacks.onSettleVictory(),'#28345c','#ffffff',20);
+  }
+
   private drawVictoryModal(
     ctx: CanvasRenderingContext2D,
     snapshot: GameSnapshot,
@@ -2186,14 +2548,105 @@ export class WxCanvasHud {
     ctx.fillText(formatNum(snapshot.score), BOARD_WIDTH * 0.5, 262);
     ctx.fillStyle = '#b9c8e8';
     ctx.font = `700 12px ${FONT_UI}`;
-    ctx.fillText(`第 15 波征服 · 喷墨币 +${snapshot.lastRunCoinsEarned}`, BOARD_WIDTH * 0.5, 294);
+    ctx.fillText(COHESION?`击败第 15 波首领 · 此刻结算 +${snapshot.lastRunCoinsEarned} 喷墨币`
+      :`第 15 波征服 · 喷墨币 +${snapshot.lastRunCoinsEarned}`, BOARD_WIDTH * 0.5, 294);
 
     if (snapshot.crisisTier===5 && snapshot.protocolUnlocked) label(ctx,'逆火协议已解锁',200,312,11,'#ffab63','center');
+    if(COHESION)label(ctx,'第 16 波继续 · 最终一起结算',200,373,10,'#b9c8e8','center');
     drawButton(ctx, 48, 326, BOARD_WIDTH - 96, 42, '闯入无尽深渊', '#c4ff17', INK_BORDER, INK_BORDER, 15);
     addHit(48, 326, BOARD_WIDTH - 96, 42, () => this.callbacks.onContinueEndless());
 
     drawButton(ctx, 48, 380, BOARD_WIDTH - 96, 40, '荣耀结算', '#28345c', '#ffffff', INK_BORDER, 14);
     addHit(48, 380, BOARD_WIDTH - 96, 40, () => this.callbacks.onSettleVictory());
+  }
+
+  private drawInkSheet(c:CanvasRenderingContext2D,add:AddHit):void {
+    const sheet=this.callbacks.zenInkSheet?.();
+    box(c,10,5,380,536,'#141f37','#81bd99',20);
+    label(c,'这局墨画',200,34,23,'#9ee9bf','center',340);
+    if(sheet?.count) {
+      this.callbacks.printZenInk?.(c,27,52,346,386,true);
+      label(c,(sheet.truncated?'近 ':'')+sheet.count+' 笔 · 仅留在这局',200,459,15,'#d7e5dd','center',340);
+    }
+    action(c,add,24,477,352,57,'返回战报',()=>{this.overlay='none';},'#273753','#b9f8f4',19);
+  }
+
+  private drawPrivateResults(c: CanvasRenderingContext2D,s: GameSnapshot,add:AddHit,copy:{
+    tint:string;headline:string;mode:string;status:string;reward:string;weekly:boolean;hasCrystals:boolean;
+  }):void {
+    const p=s.protocol,cb=this.callbacks;
+    const {tint,headline,mode,status,reward,weekly,hasCrystals}=copy;
+    const fresh=!s.assisted&&!p?.config.practice?cb.milestones?.newFormalMark(cb.runId()):null;
+    const exactMark=Boolean(fresh&&(!p||!hasCrystals));
+    box(c,10,5,380,542,'#161d39',tint,20);
+    label(c,[mode,status].filter(Boolean).join('  /  '),26,33,17,tint,'left',260);
+    action(c,add,267,11,110,58,'声音设置',()=>{
+      this.pausePrompt=null;this.overlay='pause';
+    },'#253555','#d7ebff',14.5);
+    const printed=s.mode==='zen'&&!p&&!!cb.printZenInk?.(c,102,56,98,92);
+    if(printed&&cb.zenInkSheet) {
+      label(c,'本局墨画',151,150,13,'#b4ecc9','center',94);
+      add(102,56,98,106,()=>{this.overlay='ink-sheet';});
+    }
+    drawHeroPortrait(c,s.heroId,printed?24:26,printed?73:57,printed?72:106,
+      {mood:s.victoryAchieved?'victory':s.defeatReason==='manual_settle'?'proud':'hurt',
+      time:Date.now()/1000,reduced:cb.reduced()});
+    const stat=printed?288:253, span=printed?164:226;
+    label(c,headline,stat,73,20,tint,'center',span);
+    label(c,formatNum(s.score),stat,111,34,'#fff','center',span);
+    label(c,'第 '+visibleWave(s)+' 波  ·  连击 ×'+s.maxCombo+(p?'  ·  '+p.turns+' 次发射':''),200,172,16,'#d7e4fd','center',346);
+    box(c,24,194,352,43,'#212943',undefined,10);
+    label(c,reward,200,215,16,'#ffdf74','center',330);
+    const linked=!p&&cb.bridge?.active(s)&&cb.bridge.completed;
+    const describePerk=(id:PerkId,n:number)=>PERK_DEFS[id].name+(n>1?' Lv.'+n:'');
+    const awakened=p?[]:s.activeSynergies.map(id=>SYNERGY_DEFS[id].name);
+    const equipped=p?[]:s.circuitSlots.flatMap(id=>id&&s.perks[id]>0?[describePerk(id,s.perks[id])]:[]);
+    // Reflect the build that actually fired, not unused ties in owned perks.
+    const built=p?null:awakened.length?awakened.slice(0,2):equipped.length?equipped.slice(0,2):
+      Object.entries(s.perks).filter(([id,n])=>n>0&&PERK_DEFS[id as PerkId])
+        .sort((a,b)=>b[1]-a[1]).slice(0,2).map(([id,n])=>describePerk(id as PerkId,n));
+    const note=linked?'这次带进了「'+cb.bridge?.performedDescription+'」':
+      fresh&&p&&hasCrystals?'新纪念 · '+fresh.name:p?'种子 '+p.seed:built?.join(' · ');
+    if(note||fresh)label(c,note||(fresh?'新纪念 · '+fresh.name:''),200,251,14,linked?'#91ffd9':'#bfcdf3','center',352);
+    const replay=()=>{
+      if(p?.config.practice&&!s.protocolUnlocked&&cb.onTryLockedProtocol)cb.onTryLockedProtocol(p.seed);
+      else if(p)cb.onStartProtocol({...p.config,seed:p.config.practice||weekly?p.seed:undefined,
+        practice:Boolean(p.config.practice||(WX_TRIAL&&!s.protocolUnlocked))});
+      else cb.onStartMode(s.mode,s.crisisTier);
+    };
+    const encore=!p&&s.mode==='roguelite'&&cb.canTryLastVolley?.();
+    const sample=p?.config.practice&&!s.protocolUnlocked;
+    const restart=p?.config.practice?'再练这盘':weekly?'再战本周同局':'再开整局';
+    const review=()=>{this.reviewPage=0;this.overlay='review';};
+    const split=()=>{this.overlay='ink-sheet';};
+    const practice=()=>{
+      cb.onReturnMenu();
+      this.modeDetail=s.mode==='zen'?'zen':'crisis';this.overlay='mode';
+      cb.onOpenDrill?.(s.mode==='zen'?'zen':'crisis');
+    };
+    const first=encore?'换角度打上一杆':printed?'看本局墨画':p&&!p.config.practice?'战斗复盘':restart;
+    const main=encore?()=>cb.onTryLastVolley?.():printed?split:p&&!p.config.practice?review:replay;
+    action(c,add,24,268,352,62,first,main,'#c4ff17',INK_BORDER,21);
+    if(encore||printed||p&&!p.config.practice){
+      action(c,add,24,340,171,57,restart,replay,'#253555','#d7ebff',17);
+    }else if(p){
+      action(c,add,24,340,171,57,'战斗复盘',review,'#253555','#b8f9ff',17);
+    }else{
+      action(c,add,24,340,171,57,'去工坊用喷墨币',()=>{this.shop.open('weapons');this.overlay='workshop';},'#283056','#ffe18e',16);
+    }
+    if(p)action(c,add,205,340,171,57,sample?'正式解锁条件':p.config.practice?'配置正式挑战':'调整协议',()=>{
+      if(sample){this.lockReturn='none';this.overlay='protocol-lock';}
+      else this.showSetup(p.config.edition?{...p.config,practice:false,edition:undefined}:p.config,'none',true);
+    },'#322d56','#e9d7ff',16);
+    else action(c,add,205,340,171,57,s.mode==='zen'?'练下一杆':'练构筑和破盾',practice,'#273753','#b9f8f4',16);
+    if(!sample){
+      const n=p||!(encore||printed)?2:3, width=(352-(n-1)*8)/n;
+      action(c,add,24,407,width,57,'排行榜',()=>this.openRank(p?'protocol':s.mode),'#243655','#cde3ff',16);
+      action(c,add,32+width,407,width,57,exactMark?(n===3?'看新纪念':'新纪念 · '+fresh!.name):p?'收藏与晶核':n===3?'收藏成就':'看收藏与成就',
+        ()=>{this.overlay=exactMark?'milestones':'collection';},'#134436','#8efec5',n===3?15:16);
+      if(n===3)action(c,add,40+width*2,407,width,57,'潮玩工坊',()=>{this.shop.open('weapons');this.overlay='workshop';},'#283056','#ffe18e',15);
+    }
+    action(c,add,24,474,352,57,'返回大厅',cb.onReturnMenu,'#24304c','#dceaff',18);
   }
 
   private drawGameOverModal(c: CanvasRenderingContext2D, s: GameSnapshot, add: AddHit): void {
@@ -2202,18 +2655,21 @@ export class WxCanvasHud {
     const why=s.defeatReason==='boss_enrage'?'首领狂暴':s.defeatReason==='boss_breach'?'首领突破':
       s.defeatReason==='manual_settle'?'主动结算':s.defeatReason==='health_depleted'?'核心耗尽':'凯旋结算';
     const weekly=p && isWeeklyConfig(p.config);
-    const status=p?.config.practice?(s.protocolUnlocked?'复盘':'试玩'):s.assisted?'辅助局':p?'正式挑战':'';
-    const mode=p?(weekly?'本周逆火 · ':'逆火协议 · ')+p.heat+' 热':s.mode==='zen'?'禅意泼墨':'危机 '+romanTier(s.crisisTier);
+    const status=p?.config.edition?'不计榜':p?.config.practice?(s.protocolUnlocked?'复盘':'试玩'):s.assisted?'辅助局':p?'正式挑战':'';
+    const mode=p?(p.config.edition?'破阵进阶 · ':weekly?'本周逆火 · ':'逆火协议 · ')+p.heat+' 热':s.mode==='zen'?'禅意泼墨':
+      '危机 '+romanTier(s.crisisTier)+(COHESION&&s.endlessAbyss?' · 无尽深渊':'');
+    const headline=win ? (p?'逆火征服':'凯旋结算') : why;
+    const crystals=s.assisted ? 0 : wxCollection.getRunReward(runId);
+    const bounty=s.assisted ? 0 : wxCollection.getRunBounty(runId);
+    const reward=p?.config.edition?'不计榜、不领奖':p?.config.practice?status+' · 不计榜、不领奖':'喷墨币 +'+s.lastRunCoinsEarned+(crystals ? '   晶核 +'+crystals : '')+(bounty ? '   悬赏 +'+bounty : '');
+    if(COHESION){this.drawPrivateResults(c,s,add,{tint,headline,mode,status,reward,weekly:!!weekly,hasCrystals:crystals>0||bounty>0});return;}
     box(c,23,20,354,598,'#161d39',tint,20);
     label(c,[mode,status].filter(Boolean).join('  /  '),200,48,14,tint,'center');
     drawHeroPortrait(c,s.heroId,139,63,122,{mood:win?'victory':s.defeatReason==='manual_settle'?'proud':'hurt',
       time:Date.now()/1000,reduced:cb.reduced()});
-    label(c,win ? (p?'逆火征服':'凯旋结算') : why,200,210,23,tint,'center');
+    label(c,headline,200,210,23,tint,'center');
     label(c,formatNum(s.score),200,248,29,'#fff','center');
     label(c,'第 '+s.wave+' 波  ·  连击 ×'+s.maxCombo+(p?'  ·  '+p.turns+' 次发射':''),200,278,13,'#bac8ee','center');
-    const crystals=s.assisted ? 0 : wxCollection.getRunReward(runId);
-    const bounty=s.assisted ? 0 : wxCollection.getRunBounty(runId);
-    const reward=p?.config.practice?status+'不计榜单和奖励':'喷墨币 +'+s.lastRunCoinsEarned+(crystals ? '   晶核 +'+crystals : '')+(bounty ? '   悬赏 +'+bounty : '');
     label(c,reward,200,307,14,'#ffdf74','center');
     if (s.canRevive && cb.canAdvertise('revive_shield')) {
       action(c,add,40,329,320,38,'视频复活 · 转为辅助局，不计正式榜',()=>cb.onAdvertise('revive_shield'),'#583049','#ffc4bc');
@@ -2237,11 +2693,14 @@ export class WxCanvasHud {
     action(c,add,40,550,320,42,'返回大厅',cb.onReturnMenu);
   }
 
-  private openRank(mode: RankedMode): void {
+  private openRank(mode: RankedMode,returnTo:'none'|'milestones'='none'): void {
+    this.rankDeck.reset();
+    this.rankReturn=returnTo;
     this.showAssisted = false;
     this.rankMode = mode;
     this.overlay = 'rank';
-    if (this.rankSource === 'friends') {
+    if(this.callbacks.wechat){this.callbacks.wechat.close();this.rankSource='local';}
+    if (this.rankSource === 'friends'&&this.callbacks.hasFriendRankSupport()) {
       this.callbacks.requestFriendRank(this.rankMode, 680, 780);
     }
   }
@@ -2275,8 +2734,8 @@ export class WxCanvasHud {
       ctx.textAlign = 'center';
       ctx.fillStyle = '#7dffb3';
       ctx.font = `800 11.5px ${FONT_UI}`;
-      ctx.fillText('微信登录', 271, 50);
-      setLogicalAuthRect(214, 36, 114, 28);
+      ctx.fillText(COHESION?'游客预览':'微信登录', 271, 50);
+      if(!COHESION)setLogicalAuthRect(214, 36, 114, 28);
     } else {
       ctx.textAlign = 'right';
       ctx.fillStyle = '#7dffb3';
@@ -2286,7 +2745,7 @@ export class WxCanvasHud {
 
     drawButton(ctx, 338, 36, 32, 28, '✕', '#263052', '#ffffff', INK_BORDER, 14, 9);
     addHit(334, 32, 40, 36, () => {
-      this.overlay = 'none';
+      this.overlay=this.rankReturn;this.rankReturn='none';
     });
 
     // Source tabs: Local vs WeChat Friends
@@ -2405,8 +2864,8 @@ export class WxCanvasHud {
         ctx.textAlign = 'center';
         ctx.fillStyle = '#9cb0d8';
         ctx.font = `700 12.5px ${FONT_UI}`;
-        ctx.fillText('请在微信真机或微信开发者工具内', BOARD_WIDTH * 0.5, listY + 124);
-        ctx.fillText('查看微信好友排行榜', BOARD_WIDTH * 0.5, listY + 148);
+        ctx.fillText(COHESION?'本机私测未连接微信好友数据':'请在微信真机或微信开发者工具内', BOARD_WIDTH * 0.5, listY + 124);
+        ctx.fillText(COHESION?'正式版的好友榜接口保持不变':'查看微信好友排行榜', BOARD_WIDTH * 0.5, listY + 148);
         ctx.fillStyle = '#7bf5ff';
         ctx.font = `700 11.5px ${FONT_UI}`;
         ctx.fillText('（当前可切换至「本地战绩榜」）', BOARD_WIDTH * 0.5, listY + 180);
@@ -2414,59 +2873,42 @@ export class WxCanvasHud {
     }
   }
 
-  private drawPauseModal(
-    ctx: CanvasRenderingContext2D,
-    snapshot: GameSnapshot,
-    addHit: (x: number, y: number, w: number, h: number, action: () => void) => void,
-  ): void {
-    const stats=this.callbacks.trialStats;
-    traceRoundedRect(ctx, 36, 152, BOARD_WIDTH - 72, stats?404:354, 18);
-    ctx.fillStyle = '#18203c';
-    ctx.fill();
-    ctx.strokeStyle = '#00e8d4';
-    ctx.lineWidth = 2.4;
-    ctx.stroke();
-
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillStyle = '#ffffff';
-    ctx.font = `900 20px ${FONT_UI}`;
-    ctx.fillText('游戏暂停', BOARD_WIDTH * 0.5, 186);
-    label(ctx,'v1.1.9',344,184,11,'#a7b5d0','right');
-    stats?.lines().forEach((line,i)=>label(ctx,line,200,508+i*22,12,'#b3c1df','center',288));
-    const simple=this.callbacks.reduced();
-    const bgmOff = this.callbacks.bgmMuted?.() ?? false;
-    action(ctx,addHit,60,396,87,36,'特效 '+(simple?'简':'全'),this.callbacks.toggleEffects,
-      simple?'#174945':'#252e52',simple?'#66fadc':'#d1dcff',12);
-    action(ctx,addHit,156,396,88,36,'闪烁 '+(simple || this.callbacks.reduceFlashes()?'弱':'强'),
-      simple?null:this.callbacks.toggleFlashes,this.callbacks.reduceFlashes()?'#174945':'#252e52','#d1dcff',12);
-    action(ctx,addHit,253,396,87,36,'音乐 '+(bgmOff?'关':'开'),this.callbacks.toggleBgm ?? null,
-      bgmOff?'#252e52':'#174945',bgmOff?'#99a8cc':'#66fadc',12);
-    action(ctx,addHit,60,444,135,38,'逆火百科图鉴',()=>{ this.openGuide('traps'); },'#233258','#8ef6ff',12.5);
-    action(ctx,addHit,205,444,135,38,this.tutorial.isDisabled() ? '恢复新手引导' : '重置新手引导',()=>{
-      this.tutorial.reset();
-      this.overlay = 'none';
-    },'#233258','#ffd87a',12.5);
-
-    ctx.fillStyle = '#8ef6ff';
-    ctx.font = `700 12px ${FONT_UI}`;
-    ctx.fillText(`第 ${snapshot.wave} 波 · 当前得分 ${formatNum(snapshot.score)}`, BOARD_WIDTH * 0.5, 212);
-
-    drawButton(ctx, 60, 236, BOARD_WIDTH - 120, 42, '继续战斗', '#c4ff17', INK_BORDER, INK_BORDER, 15);
-    addHit(60, 236, BOARD_WIDTH - 120, 42, () => {
-      this.overlay = 'none';
-    });
-
-    drawButton(ctx, 60, 288, BOARD_WIDTH - 120, 40, '结束本局并结算', '#ff5468', '#ffffff', INK_BORDER, 14);
-    addHit(60, 288, BOARD_WIDTH - 120, 40, () => {
-      this.overlay = 'none';
-      this.callbacks.onSettleRun();
-    });
-
-    drawButton(ctx, 60, 338, BOARD_WIDTH - 120, 40, '放弃本局并返回', '#252e52', '#ffffff', INK_BORDER, 14);
-    addHit(60, 338, BOARD_WIDTH - 120, 40, () => {
-      this.overlay = 'none';
-      this.callbacks.onReturnMenu();
+  private drawPauseModal(ctx:CanvasRenderingContext2D,snapshot:GameSnapshot,add:AddHit): void {
+    const resume=()=>{
+      this.recovering=false;
+      this.inspector.close();
+      this.pausePrompt=null;
+      this.bookOrigin='none';
+      this.overlay='none';
+    };
+    drawPause(ctx,snapshot,add,this.callbacks,this.pausePrompt,this.recovering,formatNum(snapshot.score),{
+      resume,
+      park:this.callbacks.onPark?()=>{
+        if(!this.callbacks.onPark?.())return;
+        this.pausePrompt=null;this.bookOrigin='none';this.inspector.close();
+        this.parked=true;this.overlay='none';
+      }:undefined,
+      review:()=>{
+        this.coach.resetPage();
+    this.starterDetail=null;
+        this.coach.review(snapshot);
+        resume();
+      },
+      reference:()=>{
+        this.bookOrigin='pause';
+        if (snapshot.protocol) this.openGuide('traps');
+        else {
+          this.buildTab='monsters';
+          this.codexPage=0;
+          this.overlay='codex';
+        }
+      },
+      question:prompt=>{this.pausePrompt=prompt;},
+      confirm:choice=>{
+        resume();
+        if (choice==='settle') this.callbacks.onSettleRun();
+        else this.callbacks.onReturnMenu();
+      },
     });
   }
 }

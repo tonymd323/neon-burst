@@ -3,6 +3,8 @@ import { readWxText, writeWxText } from './wxCheckpoint';
 import { HERO_DEFS } from '../game/meta';
 import { CONTRACTS, protocolError, protocolHeat } from '../game/protocol';
 import { getWx, type WxOpenDataContext } from './wxShim';
+import { COHESION } from './cohesionPolicy';
+import { sealFriendRow, type FriendRow } from './wxFriendRankData';
 
 const LOCAL_RANK_KEY = 'neon_burst_wx_local_rank_v1';
 const MAX_LOCAL_ENTRIES = 10;
@@ -51,6 +53,56 @@ function compareHeat(a: LocalRankEntry, b: LocalRankEntry): number {
     || (a.turns ?? Infinity) - (b.turns ?? Infinity) || b.score - a.score;
 }
 
+function oldCount(value:unknown,min=0):number|undefined {
+  return typeof value==='number'&&Number.isSafeInteger(value)&&value>=min?value:undefined;
+}
+function oldText(value:unknown,fallback='',max=42):string {
+  if(typeof value!=='string')return fallback;
+  const cleaned=value.replace(/[\x00-\x1f\x7f-\x9f\u202a-\u202e\u2066-\u2069]/g,' ').replace(/\s+/g,' ').trim();
+  return Array.from(cleaned).slice(0,max).join('')||fallback;
+}
+/** Private storage's old raw data is read-only; never promote a corrupt row
+ * into another bucket, as a real score, or as a Crisis V unlock. */
+export function normalizePreviewRank(value:unknown,bucket:LocalMode):LocalRankEntry|null {
+  if(!value||typeof value!=='object'||Array.isArray(value))return null;
+  const raw=value as Record<string,unknown>, score=oldCount(raw.score,1),wave=oldCount(raw.wave,1);
+  const isProtocol=bucket==='protocol', hasHeat=raw.heat!==undefined&&raw.heat!==null;
+  const isAssisted=bucket==='assisted', invalidForOfficial=raw.assisted!==undefined&&raw.assisted!==false;
+  const mode:GameMode=bucket==='zen'||(isAssisted&&raw.mode==='zen')?'zen':'roguelite';
+  if(score===undefined||wave===undefined||(!isAssisted&&invalidForOfficial)||
+     (raw.mode!==undefined&&raw.mode!==mode)||(!isProtocol&&!isAssisted&&hasHeat)||
+     (isProtocol&&(!validHeat(raw.heat)||wave!==15||raw.victory!==true)))return null;
+  const tier=oldCount(raw.crisisTier,1),crisisTier=tier!==undefined&&tier<=5?tier:1;
+  const runId=oldText(raw.runId,'',100),playerName=oldText(raw.playerName),date=oldText(raw.date,'日期未知',18);
+  const core=raw.core==='fusion_core'||raw.core==='phantom_core'||raw.core==='thunder_core'?raw.core:undefined;
+  const sanitizeDate=/^(?:[0-9]{4}-)?[0-9]{2}-[0-9]{2}$/.test(date)?date:'日期未知';
+  return {
+    ...(runId?{runId}:{}), ...(playerName?{playerName}:{}), ...(core?{core}:{}),
+    ...(validHeat(raw.heat)?{heat:raw.heat}:{}),
+    ...(oldCount(raw.health)!==undefined?{health:oldCount(raw.health)}:{}),
+    ...(oldCount(raw.turns,1)!==undefined?{turns:oldCount(raw.turns,1)}:{}),
+    assisted:isAssisted, mode,score,wave,maxCombo:oldCount(raw.maxCombo)??0,crisisTier,
+    victory:raw.victory===true&&(isProtocol||(mode==='roguelite'&&wave>=15&&tier!==undefined&&tier<=5)),
+    heroName:oldText(raw.heroName,HERO_DEFS.inkling_ace.name),date:sanitizeDate,
+  };
+}
+
+/** Pending receipts restored from local JSON are not live engine snapshots.
+ * Require the critical shape before calling the normal recording/unlock path. */
+export function validPreviewPendingRank(value:unknown,runId:unknown):boolean {
+ if(typeof runId!=='string'||!runId.trim()||runId.length>100||!value||typeof value!=='object'||Array.isArray(value))return false;
+ const s=value as Partial<GameSnapshot>;
+ if(s.phase!=='GAME_OVER'||(s.mode!=='roguelite'&&s.mode!=='zen')||
+    oldCount(s.score,1)===undefined||oldCount(s.wave,1)===undefined||oldCount(s.maxCombo)===undefined||
+    oldCount(s.crisisTier,1)===undefined||s.crisisTier!>5||
+    typeof s.victoryAchieved!=='boolean'||typeof s.assisted!=='boolean'||
+    (s.victoryAchieved&&(s.mode!=='roguelite'||s.wave!<15)))return false;
+ if(s.protocol===undefined||s.protocol===null)return true;
+ if(s.mode!=='roguelite'||typeof s.protocol!=='object'||!s.protocol.config||!validHeat(s.protocol.heat))return false;
+ try{return !protocolError(s.protocol.config)&&protocolHeat(s.protocol.config)===s.protocol.heat;}
+ catch{return false;}
+}
+
 function loadLocalRanks(): StoredLocalRanks {
   const empty: StoredLocalRanks = {
     roguelite: [], zen: [], protocol: [], assisted: [], crisisVCleared: false, bestHeat: {},
@@ -61,9 +113,10 @@ function loadLocalRanks(): StoredLocalRanks {
     const parsed = JSON.parse(raw) as Partial<StoredLocalRanks>;
     const list = (mode: LocalMode): LocalRankEntry[] => {
       const rows = parsed[mode];
-      return Array.isArray(rows)
-        ? rows.filter(row => row && Number.isFinite(row.score) && Number.isInteger(row.wave)).slice(0, MAX_LOCAL_ENTRIES)
-        : [];
+      if(!Array.isArray(rows))return [];
+      if(COHESION) return rows.map(row=>normalizePreviewRank(row,mode))
+        .filter((row):row is LocalRankEntry=>row!==null).slice(0,MAX_LOCAL_ENTRIES);
+      return rows.filter(row => row && Number.isFinite(row.score) && Number.isInteger(row.wave)).slice(0, MAX_LOCAL_ENTRIES);
     };
     const roguelite = list('roguelite').filter(r => !r.assisted && r.heat == null);
     // Local history stores each individual run. Never combine a high tier
@@ -119,6 +172,17 @@ export class WxLeaderboardManager {
 
   getLocalEntries(mode: LocalMode): LocalRankEntry[] {
     return this.ranks[mode];
+  }
+
+  /** The native opt-in rank takes only the original best eligible row, with
+   * no profile, timestamps from local history, run ID or storage key. */
+  bestFriendRecord(mode: RankedMode): string | undefined {
+    const row = normalizePreviewRank(this.ranks[mode][0], mode);
+    if (!row) return;
+    const value: FriendRow = mode === 'protocol'
+      ? {score:row.heat!, wave:row.wave, health:row.health, turns:row.turns, points:row.score}
+      : {score:row.score,wave:row.wave};
+    return sealFriendRow(mode,value) ?? undefined;
   }
 
   backfillPlayerProfile(nickName: string, avatarUrl?: string): void {

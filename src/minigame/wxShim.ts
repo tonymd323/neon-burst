@@ -1,3 +1,5 @@
+import { COHESION,previewStore,privateSampleActive } from './cohesionPolicy';
+
 export interface WxTouch {
   identifier: number;
   clientX: number;
@@ -80,6 +82,7 @@ export interface WxInnerAudioContext {
   obeyMuteSwitch: boolean;
   autoplay: boolean;
   paused?: boolean;
+  currentTime?: number;
   play: () => void;
   pause: () => void;
   stop: () => void;
@@ -177,9 +180,46 @@ export interface WxApi {
   onShareTimeline?: (cb: () => { title: string; imageUrl?: string }) => void;
 }
 
+let previewSource: WxApi | null = null, previewFacade: WxApi | null = null;
+const localApi = [
+  'createCanvas','createOffscreenCanvas','createImage','createWebAudioContext','createInnerAudioContext','setInnerAudioOption',
+  'getWindowInfo','getSystemInfoSync','getMenuButtonBoundingClientRect','showToast','vibrateShort','onMemoryWarning',
+  'onTouchStart','onTouchMove','onTouchEnd','onTouchCancel','onShow','onHide','onWindowResize',
+  'onAudioInterruptionBegin','onAudioInterruptionEnd','getDeviceInfo',
+] as const;
 export function getWx(): WxApi | null {
-  const g = globalThis as { wx?: WxApi };
-  return g.wx ?? null;
+  const raw = (globalThis as { wx?: WxApi }).wx ?? null;
+  if (!COHESION || !raw) return raw;
+  if (raw===previewSource && previewFacade) return previewFacade;
+  const target: Record<string,unknown>={};
+  const src=raw as unknown as Record<string,unknown>;
+  for (const key of localApi) {
+    const value=src[key];
+    if (typeof value==='function') target[key]=value.bind(raw);
+  }
+  if (raw.getStorageSync && raw.setStorageSync) Object.assign(target,
+    previewStore(raw.getStorageSync.bind(raw),raw.setStorageSync.bind(raw)));
+  previewSource=raw;
+  previewFacade=Object.freeze(target) as unknown as WxApi;
+  return previewFacade;
+}
+
+/** Read only a bundled musical cue. Do not add a general file-system API to
+ * the private playtest facade or give it authority over user files. */
+export function readPackagedScore(id:string,success:(data:ArrayBuffer)=>void,fail:()=>void):void{
+  if(!/^(0[1-9]|10)$/.test(id)){fail();return;}
+  const raw=(globalThis as unknown as {wx?:{getFileSystemManager?:()=>{readFile:(o:{
+    filePath:string; success:(r:{data:unknown})=>void; fail:()=>void;
+  })=>void}}}).wx;
+  try{
+    const fs=raw?.getFileSystemManager?.();
+    if(!fs?.readFile){fail();return;}
+    fs.readFile({filePath:'assets/audio/nb-'+id+'.m4a',
+      success:({data})=>{
+        if(Object.prototype.toString.call(data)==='[object ArrayBuffer]')success(data as ArrayBuffer);
+        else fail();
+      },fail});
+  }catch{fail();}
 }
 
 export function getWindowMetrics(): WxWindowInfo {
@@ -230,10 +270,10 @@ export function getSafeLayoutInsets(win: WxWindowInfo): {
 }
 
 /** Bridges globalThis.localStorage to wx.*StorageSync when running in WeChat Minigame. */
-export function installWxStorageShim(): void {
+export function installWxStorageShim(): boolean {
   const wx = getWx();
-  if (!wx || typeof globalThis.localStorage !== 'undefined') return;
-  if (typeof wx.getStorageSync !== 'function' || typeof wx.setStorageSync !== 'function') return;
+  if (!wx || typeof wx.getStorageSync !== 'function' || typeof wx.setStorageSync !== 'function') return !COHESION;
+  if (!COHESION && typeof globalThis.localStorage !== 'undefined') return true;
 
   const memory = new Map<string, string>();
   const storage = {
@@ -241,15 +281,15 @@ export function installWxStorageShim(): void {
       try {
         const val = wx.getStorageSync!(key);
         if (val === '' || val === undefined || val === null) {
-          return memory.get(key) ?? null;
+          return privateSampleActive() ? null : memory.get(key) ?? null;
         }
         return String(val);
       } catch {
-        return memory.get(key) ?? null;
+        return privateSampleActive() ? null : memory.get(key) ?? null;
       }
     },
     setItem(key: string, value: string): void {
-      memory.set(key, value);
+      if(!privateSampleActive())memory.set(key, value);
       try {
         wx.setStorageSync!(key, value);
       } catch {
@@ -257,7 +297,7 @@ export function installWxStorageShim(): void {
       }
     },
     removeItem(key: string): void {
-      memory.delete(key);
+      if(!privateSampleActive())memory.delete(key);
       try {
         if (typeof wx.removeStorageSync === 'function') {
           wx.removeStorageSync(key);
@@ -278,8 +318,20 @@ export function installWxStorageShim(): void {
   };
 
   try {
-    (globalThis as { localStorage?: Storage }).localStorage = storage as Storage;
+    if(COHESION){
+      // Window.localStorage is normally a getter with no setter. A plain
+      // assignment silently leaves the formal engine writing raw storage on
+      // that host. Preserve the adapter's captured native Storage and expose
+      // our scope-checked bridge only inside this private package.
+      Object.defineProperty(globalThis,'localStorage',{
+        configurable:true,enumerable:false,writable:true,value:storage as Storage,
+      });
+    }else (globalThis as { localStorage?: Storage }).localStorage = storage as Storage;
   } catch {
-    // Ignore read-only global
+    // Some native hosts seal the global but still permit replacing its value.
+    try{(globalThis as { localStorage?: Storage }).localStorage=storage as Storage;}catch{/* unsupported host */}
   }
+  if(!COHESION)return true;
+  try{return globalThis.localStorage===(storage as Storage);}
+  catch{return false;}
 }

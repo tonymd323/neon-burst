@@ -144,7 +144,24 @@ export function drawLauncherArt(ctx: CanvasRenderingContext2D, s: GameSnapshot, 
   ctx.restore();
   // Keep the counter off the aim line, including shots close to a side rail.
   const count = s.phase === 'FIRING' ? s.ballsPendingLaunch : (s.mainVolley ?? s.totalBalls);
-  if (count > 0) {
+  const extra = heroEffects && s.phase === 'AIMING' && s.protocol ? s.mainVolleyConverted ?? 0 : 0;
+  if (extra > 0 && count > 0) {
+    // Mirror the badge, not the wording. Keep the real shot count first
+    // on either rail, without covering the aim or the seal below the muzzle.
+    const w = 160;
+    ctx.translate(x < BOARD_WIDTH / 2 ? 32 : -32 - w, 15);
+    traceRoundedRect(ctx, 0, -13, w, 26, 9);
+    ctx.fillStyle = '#14162e'; ctx.fill();
+    ctx.strokeStyle = hsl(hue, 92, 73); ctx.lineWidth = 1.4; ctx.stroke();
+    ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+    ctx.font = '900 18px sans-serif';
+    ctx.fillStyle = cream;
+    ctx.fillText(count + '发', 24, 0.6, 40);
+    ctx.fillStyle = '#665067'; ctx.fillRect(47, -8, 1.5, 16);
+    ctx.fillStyle = sun;
+    ctx.font = '800 17px sans-serif';
+    ctx.fillText('另' + extra + '颗转威力', 104, 0.6, w - 58);
+  } else if (count > 0) {
     const side = x < 68 ? 1 : x > BOARD_WIDTH - 68 || tilt >= 0 ? -1 : 1;
     const nearEdge = side * tilt > 0.52;
     const w = count >= 100 ? 40 : 33;

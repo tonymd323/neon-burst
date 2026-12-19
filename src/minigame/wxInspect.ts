@@ -16,7 +16,9 @@ import { action, box, label, type AddHit } from './wxViews';
 type Ctx = CanvasRenderingContext2D;
 
 const HOLD_MS = 300;
-const MOVE_CANCEL_PX = 14;
+// Keep normal touch noise (e.g. 3/4 px drift), but let a fine 7 px
+// correction own the gesture before the information card takes over.
+const MOVE_CANCEL_PX = 7;
 
 export class BoardInspector {
   private pending: {
@@ -130,56 +132,51 @@ export class BoardInspector {
 
     ctx.save();
     ctx.fillStyle = 'rgba(6, 10, 24, 0.42)';
-    ctx.fillRect(0, 0, BOARD_WIDTH, BOARD_HEIGHT);
-    ctx.clearRect(tx - 2, ty - 2, tw + 4, th + 4);
+    // The board and HUD share a canvas. Clearing the hole would erase
+    // the very tile being inspected, leaving a black square on devices.
+    const left = Math.max(0, tx - 2), right = Math.min(BOARD_WIDTH, tx + tw + 2);
+    const top = Math.max(0, ty - 2), bottom = Math.min(BOARD_HEIGHT, ty + th + 2);
+    ctx.fillRect(0, 0, BOARD_WIDTH, top);
+    ctx.fillRect(0, bottom, BOARD_WIDTH, BOARD_HEIGHT - bottom);
+    ctx.fillRect(0, top, left, bottom - top);
+    ctx.fillRect(right, top, BOARD_WIDTH - right, bottom - top);
     ctx.strokeStyle = info.accent;
     ctx.lineWidth = 3;
     ctx.strokeRect(tx - 2, ty - 2, tw + 4, th + 4);
     ctx.restore();
 
-    const cardW = 356;
+    const cardW = 372;
     const cardX = (BOARD_WIDTH - cardW) / 2;
     const innerW = cardW - 28;
     const hasBadges = info.badges.length > 0;
     const hasNode = Boolean(info.nodeSection);
     const extraMech = info.mechanics.slice(0, 2);
 
-    const cardH =
-      44 +
-      (hasBadges ? 24 : 0) +
-      (hasNode ? 54 : 0) +
-      extraMech.length * 18 +
-      44 +
-      40;
-
-    const tileCenterY = ty + th / 2;
-    let cardY: number;
-    if (tileCenterY < BOARD_HEIGHT * 0.46) {
-      cardY = Math.min(BOARD_HEIGHT - cardH - 22, Math.max(ty + th + 16, 220));
-    } else {
-      cardY = Math.max(28, Math.min(ty - cardH - 16, BOARD_HEIGHT - cardH - 22));
-    }
+    const cardH=48+(hasBadges?28:0)+(hasNode?60:0)+extraMech.length*21+50+78;
+    const below=ty+th+9, above=ty-cardH-9, last=BOARD_HEIGHT-cardH-8;
+    const cardY=(above<8 || ty+th/2<BOARD_HEIGHT/2)
+      ? Math.min(last,Math.max(below,208)) : Math.min(last,above);
 
     box(ctx, cardX, cardY, cardW, cardH, '#121832', info.accent, 15);
 
     // Row 1: Title + HP/Shield
-    label(ctx, info.title, cardX + 14, cardY + 21, 16, '#ffffff', 'left', 180);
+    label(ctx, info.title, cardX + 14, cardY + 23, 19, '#ffffff', 'left', 180);
     const stat = [info.hpText, info.shieldText].filter(Boolean).join(' · ') || info.subtitle;
-    label(ctx, stat, cardX + cardW - 14, cardY + 21, 12.5, '#ffd985', 'right', 155);
+    label(ctx, stat, cardX + cardW - 14, cardY + 23, 15, '#ffd985', 'right', 155);
 
-    let y = cardY + 42;
+    let y = cardY + 47;
 
     // Optional compact badges (max 4)
     if (hasBadges) {
       let bx = cardX + 14;
       for (const b of info.badges.slice(0, 4)) {
-        const bw = Math.min(78, Math.max(42, b.length * 11 + 12));
+        const bw = Math.min(78, Math.max(42, b.length * 13 + 12));
         if (bx + bw > cardX + cardW - 14) break;
-        box(ctx, bx, y - 6, bw, 18, '#232e54', '#4d6499', 6);
-        label(ctx, b, bx + bw / 2, y + 3, 10, '#dce8ff', 'center', bw - 6);
+        box(ctx, bx, y - 6, bw, 21, '#232e54', '#4d6499', 6);
+        label(ctx, b, bx + bw / 2, y + 4, 12.5, '#dce8ff', 'center', bw - 6);
         bx += bw + 5;
       }
-      y += 24;
+      y += 28;
     }
 
     // Optional Trap Strip (ultra-concise 2 lines)
@@ -187,32 +184,32 @@ export class BoardInspector {
       const ns = info.nodeSection;
       const nAccent = ns.alignment === 'friendly' ? '#58f8e0' : ns.alignment === 'inverted' ? '#e879ff' : '#ff8362';
       const nBg = ns.alignment === 'friendly' ? '#123442' : ns.alignment === 'inverted' ? '#361b47' : '#382032';
-      box(ctx, cardX + 12, y - 2, cardW - 24, 46, nBg, nAccent, 9);
-      label(ctx, ns.title, cardX + 20, y + 12, 12.5, nAccent, 'left', cardW - 40);
-      label(ctx, `${ns.trigger} → ${ns.effect}`, cardX + 20, y + 31, 12, '#ffffff', 'left', innerW - 12);
-      y += 54;
+      box(ctx, cardX + 12, y - 2, cardW - 24, 52, nBg, nAccent, 9);
+      label(ctx, ns.title, cardX + 20, y + 12, 15.5, nAccent, 'left', cardW - 40);
+      label(ctx, `${ns.trigger} → ${ns.effect}`, cardX + 20, y + 35, 15, '#ffffff', 'left', innerW - 12);
+      y += 60;
     }
 
     // Core mechanics (max 2 short lines)
     for (const m of extraMech) {
-      label(ctx, '• ' + m, cardX + 14, y + 4, 12, '#e4eeff', 'left', innerW);
-      y += 18;
+      label(ctx, '• ' + m, cardX + 14, y + 6, 15, '#e4eeff', 'left', innerW);
+      y += 21;
     }
 
     // Danger & Counterplay (1 line each, high contrast)
-    label(ctx, `⚠ ${info.consequence}`, cardX + 14, y + 8, 12, '#ff9c8a', 'left', innerW);
-    label(ctx, `✓ ${info.counterTip}`, cardX + 14, y + 27, 12.5, '#c4ff6b', 'left', innerW);
+    label(ctx, `⚠ ${info.consequence}`, cardX + 14, y + 11, 15.5, '#ff9c8a', 'left', innerW);
+    label(ctx, `✓ ${info.counterTip}`, cardX + 14, y + 33, 16, '#c4ff6b', 'left', innerW);
 
-    // Compact footer
-    const btnY = cardY + cardH - 36;
+    // Large enough to cancel or close reliably on a short phone.
+    const btnY = cardY + cardH - 73;
     if (onOpenCodex) {
-      action(ctx, addHit, cardX + 14, btnY, 96, 28, '百科图鉴', () => {
+      action(ctx, addHit, cardX + 14, btnY, 128, 62, '百科图鉴', () => {
         this.close();
         onOpenCodex();
-      }, '#233054', '#8ef6ff', 11.5);
-      action(ctx, addHit, cardX + 118, btnY, cardW - 132, 28, '关闭', () => this.close(), '#58f8e0', '#101426', 12);
+      }, '#233054', '#8ef6ff', 17);
+      action(ctx, addHit, cardX + 151, btnY, cardW - 165, 62, '关闭', () => this.close(), '#58f8e0', '#101426', 18);
     } else {
-      action(ctx, addHit, cardX + 14, btnY, cardW - 28, 28, '关闭', () => this.close(), '#58f8e0', '#101426', 12);
+      action(ctx, addHit, cardX + 14, btnY, cardW - 28, 62, '关闭', () => this.close(), '#58f8e0', '#101426', 18);
     }
   }
 }
@@ -226,6 +223,7 @@ export function drawProtocolTutorialBanner(
   addHit: AddHit,
   onDismiss: () => void,
   onSkipAll: () => void,
+  quiet=false,
 ): void {
   let cardY = 478;
   if (tip.highlightColRow) {
@@ -234,7 +232,7 @@ export function drawProtocolTutorialBanner(
     const hy = GRID_OFFSET_Y + row * CELL_SIZE;
     const hw = widthCells * CELL_SIZE;
     const hh = heightCells * CELL_SIZE;
-    const pulse = 0.55 + 0.45 * Math.sin(Date.now() / 220);
+    const pulse = quiet ? 1 : 0.55 + 0.45 * Math.sin(Date.now() / 220);
     ctx.save();
     ctx.strokeStyle = tip.accent;
     ctx.globalAlpha = pulse;
@@ -246,14 +244,16 @@ export function drawProtocolTutorialBanner(
 
   const cardW = 368;
   const cardX = (BOARD_WIDTH - cardW) / 2;
-  const cardH = 66;
+  const cardH = 76;
 
   box(ctx, cardX, cardY, cardW, cardH, 'rgba(15, 22, 46, 0.96)', tip.accent, 13);
-  box(ctx, cardX + 10, cardY + 12, 4, 42, tip.accent, undefined, 2);
+  box(ctx, cardX + 10, cardY + 12, 4, 52, tip.accent, undefined, 2);
 
-  label(ctx, tip.title, cardX + 22, cardY + 22, 13.5, tip.accent, 'left', 218);
-  label(ctx, tip.body, cardX + 22, cardY + 44, 12.5, '#ffffff', 'left', 228);
+  const body=tip.id==='boss_w15'?'先拆橙标，最后阶段用大招':
+    tip.id==='oath_intro'?'完成得本局奖励，失败受 1 伤':tip.body;
+  label(ctx, tip.title, cardX + 22, cardY + 24, 16, tip.accent, 'left', 182);
+  label(ctx, body, cardX + 22, cardY + 52, 14.5, '#ffffff', 'left', 182);
 
-  action(ctx, addHit, cardX + cardW - 118, cardY + 18, 44, 30, '跳过', onSkipAll, '#232d4e', '#9cb2dc', 11);
-  action(ctx, addHit, cardX + cardW - 68, cardY + 18, 58, 30, '懂了', onDismiss, tip.accent, '#101426', 12);
+  action(ctx,addHit,cardX+210,cardY+8,78,60,'不再提示',onSkipAll,'#232d4e','#c7d7fa',15);
+  action(ctx,addHit,cardX+296,cardY+8,63,60,'懂了',onDismiss,tip.accent,'#101426',17);
 }

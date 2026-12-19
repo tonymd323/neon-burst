@@ -528,6 +528,8 @@ export interface GameSnapshot {
   bestZenScore: number;
   totalBalls: number;
   mainVolley?: number;
+  /** Main balls converted to impact by the cap, not points of extra damage. */
+  mainVolleyConverted?: number;
   ballsInFlight: number;
   ballsPendingLaunch: number;
   combo: number;

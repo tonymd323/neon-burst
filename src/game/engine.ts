@@ -1,3 +1,4 @@
+import { ECHO_CAST, MAX_ECHO_ROLLS, MAX_ECHO_STEPS, observeVolleyBoss, VolleyClip, VolleyPlayback, type VolleyComparison } from './lastVolley';
 import {
   AimPreview,
   BALL_RADIUS,
@@ -118,8 +119,9 @@ import {
 import {
   type ProtocolConfig, type ProtocolChoice, type ProtocolState, createProtocol, protocolError,
   WX_TRIAL, protocolRoll, protocolHeat, protocolIncome, protocolEnemies, sampleProtocol, setupProtocolWave,
-  setupProtocolNodes, routeChoices, TRAPS, RELICS, OATHS,
+  setupProtocolNodes, routeChoices, TRAPS, RELICS, OATHS, PRESETS,
 } from './protocol';
+import { WX_SIEGE,SIEGE_EDITION,makeSiegePlan,siegeLimit,siegeLinkLive,validSiegePlan } from './protocolSiege';
 
 const MUTED_STORAGE_KEY = 'neon_burst_muted';
 
@@ -185,8 +187,15 @@ function tileCenter(tile: Tile): { x: number; y: number } {
   };
 }
 
+/** A presentation-only reading of the primary damage currently being dispatched.
+ * No extra game events or fields on a ball, tile, run or checkpoint. */
+export type DirectHit = Readonly<{
+  ballId: number; tileId: number; first: boolean; wallBounced: boolean; wallBoost: boolean; strike: number;
+  x: number; y: number; bank: Readonly<{ x: number; y: number }> | null;
+}>;
+
 export class GameEngine {
-  readonly board = new BoardManager();
+  readonly board: BoardManager;
   readonly ballPool: ObjectPool<Ball>;
   readonly laserPool: ObjectPool<LaserBeam>;
   readonly textPool: ObjectPool<FloatingText>;
@@ -335,7 +344,68 @@ export class GameEngine {
   private cubeEchoUsedThisTurn = false;
   private damageRemainder = 0.5;
 
-  constructor(onEvent?: (ev: GameEvent) => void, owner?: string | null) {
+  /** Only the offline private build opts in. Nothing is attached to the
+   * checkpoint or the save format, and active games cannot be inspected. */
+  private captureEnabled = false;
+  private clip: VolleyClip | null = null;
+  private readVolleyBoss?: ReturnType<typeof observeVolleyBoss>;
+  enableLastVolley(): void { if (!this.echo) this.captureEnabled = true; }
+  get canTryLastVolley(): boolean {
+    return this.phase === 'GAME_OVER' && this.mode === 'roguelite' && !this.protocol &&
+      !this.assisted && !!this.runReceipt && this.clip?.start.runId === this.runReceipt && !!this.clip.result;
+  }
+
+  tryLastVolley(onEvent?: (ev: GameEvent) => void): GameEngine | null {
+    if (!this.canTryLastVolley || !this.clip) return null;
+    const { start } = this.clip;
+    const game = new GameEngine(onEvent, undefined, new VolleyPlayback(this.clip));
+    if (!game.restoreRun(start.checkpoint, false) || game.phase !== 'AIMING' || game.protocol) return null;
+    if (this.clip.result?.boss) game.readVolleyBoss = observeVolleyBoss(game.board.tiles);
+    game.stolenShield = start.stolen;
+    game.heroReactions = this.heroReactions;
+    // Allocation order affects which ball reaches a tile first after wrap.
+    for (let n = 0; n < start.slot; n++) game.ballPool.acquire(() => false, () => {});
+    return game;
+  }
+
+  get volleyComparison(): VolleyComparison | null {
+    const clip = this.echo?.clip;
+    if (!clip?.result) return null;
+    return { angle: clip.start.angle, path: clip.start.path, before: clip.result,
+      current: this.volleyMarks(clip, this.phase === 'AIMING' ? 0 : this.combo) };
+  }
+
+  private volleyMarks(clip: VolleyClip, combo: number) {
+    const marks = clip.marks(this.turnKills, this.totalBalls + this.pendingBallsGained, combo, this.score);
+    if (!marks.balls && this.readVolleyBoss) {
+      const boss = this.readVolleyBoss(this.board.tiles);
+      if (boss) marks.boss = boss;
+    }
+    return marks;
+  }
+
+  private rememberVolley() {
+    this.clip = null;
+    if (this.mode !== 'roguelite' || this.protocol || this.assisted || !this.runReceipt) return;
+    const checkpoint = this.victoryAchieved ? this.saveCheckpoint() : this.revivePoint;
+    if (!checkpoint || checkpoint.length > 160000) return;
+    const meta = JSON.stringify(this.meta);
+    if (meta.length > 80000) return;
+    this.clip = new VolleyClip({
+      checkpoint, meta, slot: this.ballPool.nextSlot, stolen: this.stolenShield,
+      angle: this.aimPreview.angle, path: this.aimPreview.points.slice(0, 3), runId: this.runReceipt,
+      kills: this.turnKills, balls: this.totalBalls, score: this.score,
+    });
+  }
+
+  private recordStep(step: number) {
+    if (!this.clip || this.clip.result) return;
+    if (this.clip.steps.length >= MAX_ECHO_STEPS) this.clip = null;
+    else this.clip.steps.push(step);
+  }
+
+  constructor(onEvent?: (ev: GameEvent) => void, owner?: string | null, private readonly echo?: VolleyPlayback) {
+    this.board = new BoardManager(echo ? 0 : undefined);
     this.onEvent = onEvent;
 
     this.ballPool = new ObjectPool<Ball>(420, (index) => ({
@@ -392,6 +462,10 @@ export class GameEngine {
       maxLife: 0.65,
     }));
 
+    if (echo) {
+      this.meta = JSON.parse(echo.clip.start.meta);
+      return; // No account load, season rollover, migration or storage read.
+    }
     ensureSeasonStorage();
     this.useAccount(owner);
     const storedMuted = readStorage(MUTED_STORAGE_KEY);
@@ -731,7 +805,16 @@ export class GameEngine {
   private reviveXp = 0;
   private reviveKills = 0;
 
-  private readonly runRoll = (): number => this.protocol ? protocolRoll(this.protocol) : Math.random();
+  private readonly runRoll = (): number => {
+    if (this.protocol) return protocolRoll(this.protocol);
+    if (this.echo) return this.echo.roll();
+    const value = Math.random();
+    if (this.clip && !this.clip.result) {
+      if (this.clip.rolls.length >= MAX_ECHO_ROLLS) this.clip = null;
+      else this.clip.rolls.push(value);
+    }
+    return value;
+  };
 
   unlockProtocol(): void {
     if (this.protocolUnlocked) return;
@@ -740,7 +823,21 @@ export class GameEngine {
   }
 
   startProtocol(config: ProtocolConfig): boolean {
-    if ((!this.protocolUnlocked && !(WX_TRIAL && config.practice)) || protocolError(config)) return false;
+    if (!this.protocolUnlocked && !(WX_TRIAL && config.practice)) return false;
+    return this.beginProtocol(config);
+  }
+
+  /** The separately-labelled private invitation uses only the original
+   * introductory preset. It cannot alter the real unlock or take a formal config. */
+  startLockedProtocolSample(seed?: number): boolean {
+    if (this.protocolUnlocked) return false;
+    const {levels,buffs}=PRESETS[0]!.config;
+    return this.beginProtocol({levels:{...levels},buffs:[...buffs],seed,practice:true,
+      ...(WX_SIEGE&&{edition:SIEGE_EDITION})});
+  }
+
+  private beginProtocol(config: ProtocolConfig): boolean {
+    if (protocolError(config)) return false;
     const run = createProtocol(config, this.meta.selectedHero, this.meta.equippedWeapon);
     this.beginRun('roguelite', {crisisTier:5, promptStarter:true}, run);
     return true;
@@ -923,7 +1020,11 @@ export class GameEngine {
       crisisTier:5,
       suppressFreeAddBall:computePerkStats(this.perks,this.weaponRemodels).suppressFreeAddBall || rationSuppress,
     });
-    setupProtocolWave(p,this.wave,this.board.tiles,firstId);
+    setupProtocolWave(p,this.wave,this.board.tiles,firstId,p.config.edition===SIEGE_EDITION?()=>this.board.reserveTileId():undefined);
+    if(p.config.edition===SIEGE_EDITION){
+      p.siege=makeSiegePlan(p,this.wave,this.board.tiles,this.launchX);
+      this.setSiegeLimiter();
+    }
     this.phase = 'AIMING';
     if (this.board.hasBoss()) {
       const turns = this.wave === 5 ? 5 : this.wave === 10 ? 6 : 7;
@@ -931,6 +1032,11 @@ export class GameEngine {
       this.bossTurnsLeft = Math.max(minTurns,turns - (p.config.levels.clock || 0)) + Number(p.relics.includes('时间锚点')) + Number(this.wave===15 && p.oathsWon?.includes(14) === true);
       this.enrageDamage = 2;
     } else this.bossTurnsLeft = null;
+  }
+
+  private setSiegeLimiter():void {
+    this.board.siegeLimit=this.protocol?.config.edition===SIEGE_EDITION
+      ? (tile,damage)=>siegeLimit(this.protocol?.siege,tile,this.board.tiles,damage):undefined;
   }
 
   private clearProtocolWave(wasBoss:boolean):void {
@@ -972,7 +1078,9 @@ export class GameEngine {
   }
 
   private beginRun(mode:GameMode, options:StartGameOptions|undefined, protocol:ProtocolState|null):void {
+    this.clip = null;
     this.protocol = protocol;
+    this.setSiegeLimiter();
     this.assisted = this.adRerolled = this.adRevived = this.coinsDoubled = false;
     this.revivePoint = null;
     this.reviveCoins = this.reviveXp = this.reviveKills = 0;
@@ -1313,7 +1421,7 @@ export class GameEngine {
   }
 
   settleCurrentRun(): boolean {
-    if (this.phase === 'MENU' || this.phase === 'GAME_OVER') {
+    if (this.echo || this.phase === 'MENU' || this.phase === 'GAME_OVER') {
       return false;
     }
     if (this.phase === 'VICTORY_PROMPT') {
@@ -1344,6 +1452,7 @@ export class GameEngine {
   }
 
   returnToMenu(): void {
+    this.clip = null;
     this.saveBestScore();
     this.protocol = null;
     this.assisted = false;
@@ -1414,7 +1523,12 @@ export class GameEngine {
     const stats = computePerkStats(this.perks, this.weaponRemodels);
     const metaBonuses = this.getMetaBonuses();
     const p = this.protocol;
-    if (!this.adRevived && this.mode === 'roguelite' && !this.victoryAchieved && !p?.config.practice) this.revivePoint = this.saveCheckpoint();
+    if (!this.echo && !this.adRevived && this.mode === 'roguelite' && !this.victoryAchieved && !p?.config.practice) this.revivePoint = this.saveCheckpoint();
+    if (this.captureEnabled) {
+      this.rememberVolley();
+      // Blood builds can gain a ball from killing an elite, even on an empty board.
+      this.readVolleyBoss = this.clip && !stats.suppressFreeAddBall ? observeVolleyBoss(this.board.tiles) : undefined;
+    }
     if (p) p.turns++;
     const isOd = this.overdriveArmed;
     this.volleyBoost = p && isOd ? this.overdriveMultiplier(stats) : 0;
@@ -1555,6 +1669,15 @@ export class GameEngine {
       }
     }
 
+    if (this.clip) {
+      const first = this.launchQueue[0];
+      if (!first || first.spawnOffsetX || first.radius !== BALL_RADIUS || first.angle !== baseAngle)
+        this.clip.start.path = [];
+    }
+    const scheme=this.protocol?.siege;
+    if(scheme&&(this.wave===10||this.wave===15)){
+      scheme.heldMask=scheme.links.reduce((mask,link,i)=>siegeLinkLive(link,this.board.tiles)?mask|(1<<i):mask,0);
+    }
     this.launchQueueIndex = 0;
     this.spawnAccumulator = this.activeLaunchInterval;
     this.firingElapsed = 0;
@@ -1599,8 +1722,9 @@ export class GameEngine {
       this.runDurationSec += dt;
     }
 
+    if (this.clip && !this.clip.result && this.phase === 'FIRING') this.clip.frameTimes[this.clip.steps.length] = dt;
     for (const tile of this.board.tiles) {
-      if (tile.hitFlash > 0) {
+      if (tile.hitFlash > 0 && (!this.echo || this.phase === 'GAME_OVER')) {
         tile.hitFlash = Math.max(0, tile.hitFlash - dt * 6);
       }
       if (tile.squash > 0) {
@@ -1638,6 +1762,19 @@ export class GameEngine {
 
     const stats = computePerkStats(this.perks, this.weaponRemodels);
     const metaBonuses = this.getMetaBonuses();
+    if (this.echo) {
+      this.echo.play(dt, this.finishingVolley, (step, frameTime) => {
+        if (frameTime) {
+          for (const tile of this.board.tiles) {
+            if (tile.hitFlash > 0) tile.hitFlash = Math.max(0, tile.hitFlash - frameTime * 6);
+          }
+        }
+        if (step === ECHO_CAST) this.activateOverdrive();
+        else this.advanceVolley(step, stats, metaBonuses);
+        return this.phase === 'FIRING';
+      }, () => this.recallBalls());
+      return;
+    }
     const speed = this.fastForward ? 2.5 : 1;
     if (!this.finishingVolley) {
       this.advanceVolley(dt * speed, stats, metaBonuses);
@@ -1662,6 +1799,7 @@ export class GameEngine {
     stats: ReturnType<typeof computePerkStats>,
     metaBonuses: MetaBonuses,
   ): void {
+    if (this.clip) this.recordStep(effectiveDt);
     this.hitTextsThisFrame = 0;
     this.firingElapsed += effectiveDt;
 
@@ -1743,6 +1881,7 @@ export class GameEngine {
       return;
     }
 
+    this.clip = null; // A recalled volley has no natural comparator.
     if (this.nextLaunchX === null) {
       for (const ball of this.ballPool.items) {
         if (ball.active && !ball.isPhantom) {
@@ -1812,6 +1951,7 @@ export class GameEngine {
     this.hitTextsThisFrame = 0;
     const metaBonuses = this.getMetaBonuses();
     this.overdriveCharge = 0;
+    if (this.clip && this.phase === 'FIRING') this.recordStep(ECHO_CAST);
     const power = this.nextOverdrivePower;
     // Do not reset circuit milestones: each quarter can proc once per volley.
     if (this.mode === 'roguelite') this.volleyCasts++;
@@ -2052,6 +2192,12 @@ export class GameEngine {
     const activeModeBest =
       this.mode === 'roguelite' ? this.bestRogueliteScore : this.bestZenScore;
 
+    // One read-only plan for both the shot count and the ammo already folded
+    // into impact. This is downstream of weapon, remodel, curse and angle.
+    const volley = this.protocol && this.phase === 'AIMING'
+      ? this.volleyPlan(computePerkStats(this.perks, this.weaponRemodels), this.aimPreview.angle)
+      : undefined;
+
     return {
       mode: this.mode,
       phase: this.phase,
@@ -2067,9 +2213,8 @@ export class GameEngine {
       bestRogueliteScore: this.bestRogueliteScore,
       bestZenScore: this.bestZenScore,
       totalBalls: this.totalBalls,
-      mainVolley: this.protocol && this.phase === 'AIMING'
-        ? this.volleyPlan(computePerkStats(this.perks,this.weaponRemodels),this.aimPreview.angle).mainCount
-        : undefined,
+      mainVolley: volley?.mainCount,
+      mainVolleyConverted: volley && volley.requested > volley.mainCount ? volley.requested - volley.mainCount : undefined,
       ballsInFlight: this.ballPool.countActive((b) => b.active),
       ballsPendingLaunch: Math.max(
         0,
@@ -2187,6 +2332,11 @@ export class GameEngine {
     return this.ballPool.acquire(
       (b) => b.active,
       (b) => {
+        // Pool indices rotate. Follow only the first actual launch, not slot 0.
+        if (this.launchQueueIndex === 0) {
+          this.leadBall = this.mode === 'roguelite' ? b : null;
+          this.firstBank = null;
+        } else if (b === this.leadBall) this.leadBall = null;
         const vx = Math.cos(spec.angle) * spec.speed;
         const vy = Math.sin(spec.angle) * spec.speed;
         b.active = true;
@@ -2417,6 +2567,12 @@ export class GameEngine {
         ball.pierceLeft = 0;
       }
       if (hitWall) {
+        // One real side bounce only. A ceiling, a second wall or an earlier
+        // bumper/brick must not leave a fictitious shortcut on the court.
+        if (ball === this.leadBall) {
+          this.firstBank = !ball.wallBounced && !ball.engaged && ball.y > r
+            ? { x: ball.x, y: ball.y } : null;
+        }
         if (this.heroReactions) {
           ball.wallChain=(ball.wallChain ?? 0)+1;
           if (ball.wallChain===2) this.showHeroAction('inkling_ace','wall_chain',ball);
@@ -2664,6 +2820,30 @@ export class GameEngine {
     }
   }
 
+  private leadBall: Ball | null = null;
+  private firstBank: { x: number; y: number } | null = null;
+  private contactBall: Ball | null = null;
+  private contactTarget: Tile | null = null;
+  private contactBoost = false;
+
+  /** Valid only during the direct brick_hit callback, never for a nearby blast,
+   * phantom, shield subtraction, gadget or late visual echo. */
+  directHit(ev: GameEvent): DirectHit | null {
+    const ball = this.contactBall, tile = this.contactTarget;
+    if (ev.type !== 'brick_hit' || !(ev.damage > 0) || this.mode !== 'roguelite' ||
+        !ball || ball.isPhantom || !tile) return null;
+    const center = tileCenter(tile);
+    if (ev.x !== center.x || ev.y !== center.y) return null;
+    const bank = ball === this.leadBall && ball.wallBounced && !ball.engaged && !this.finishingVolley
+      ? this.firstBank : null;
+    return {
+      ballId: ball.id, tileId: tile.id, x: ball.x, y: ball.y,
+      first: !ball.engaged, wallBounced: ball.wallBounced, wallBoost: this.contactBoost,
+      strike: (this.protocol?.strike ?? 0) & (ball.wallBounced ? 3 : 1),
+      bank: bank && { ...bank },
+    };
+  }
+
   private handleSolidCollision(
     ball: Ball,
     tile: Tile,
@@ -2761,6 +2941,32 @@ export class GameEngine {
     let armorBlockedPierce = false;
     if (this.protocol) {
       const p = this.protocol;
+      const plan=p.siege;
+      const lead=ball===this.leadBall&&!ball.engaged&&!(ball.wallPenalty??0);
+      if(plan&&lead&&plan.heldMask){
+        for(const [i,seal] of plan.links.entries()){
+          if(!(plan.heldMask&(1<<i))||seal.opened)continue;
+          if(seal.relay===tile.id||(seal.target===tile.id&&ball.wallBounced&&seal.bank)){
+            seal.opened=true;
+            const at=tileCenter(tile);
+            this.spawnFloatingText(at.x,at.y,'先手破首领锁',172,.92);
+          }
+        }
+      }
+      const linked=plan?.links.find(l=>l.target===tile.id&&siegeLinkLive(l,this.board.tiles));
+      if(p.siege?.pressure&&ball===this.leadBall&&!ball.engaged&&!(ball.wallPenalty??0)&&
+          p.siege.links.some(l=>siegeLinkLive(l,this.board.tiles)&&(l.relay===tile.id||l.target===tile.id&&ball.wallBounced))){
+        p.siege.leadTag=true;
+        const at=tileCenter(tile);
+        this.spawnFloatingText(at.x,at.y,'首球断警',172,.85);
+      }
+      if(linked){
+        if(ball.wallBounced&&!(ball.wallPenalty??0)&&!plan?.heldMask){
+          linked.opened=true;
+          const opened=tileCenter(tile);
+          this.spawnFloatingText(opened.x,opened.y,'折射破锁',44,.85);
+        }else{dmgScale*=.42;armorBlockedPierce=true;}
+      }
       if (p.armor.includes(tile.id)) {
         if (!ball.wallBounced) {
           dmgScale *= 0.5;
@@ -2863,22 +3069,31 @@ export class GameEngine {
 
     const discharge = stats.arcCorrosion && isCrit && tile.corroded && tile.hp > 0 &&
       !this.shocked.has(tile.id) && (!(tile.shieldHp ?? 0) || stats.empBonusMult > 1);
-    let destroyed = this.board.damageTile(
-      tile,
-      damage + pierceDamage + this.impactDamage(pulse,dmgScale),
-      this.handleBoardEvent,
-      isCrit,
-      {
-        combo: this.combo,
-        empMult: stats.empBonusMult,
-        bossDamageBonus: stats.bossDamageBonus,
-        corrosionBonus: effectiveCorrosion,
-        applyCryo: stats.hasCryoLock && isCrit,
-        discharge,
-        burnStacks: stats.burnStacksPerHit + (ball.isMagmaShell ? 1 : 0),
-        tacticalBreacher: stats.hasTacticalBreacher,
-      },
-    );
+    this.contactBall = ball;
+    this.contactTarget = tile;
+    this.contactBoost = wallTrigActive || (ricochetActive && ball.wallBounced);
+    let destroyed: boolean;
+    try {
+      destroyed = this.board.damageTile(
+        tile,
+        damage + pierceDamage + this.impactDamage(pulse,dmgScale),
+        this.handleBoardEvent,
+        isCrit,
+        {
+          combo: this.combo,
+          empMult: stats.empBonusMult,
+          bossDamageBonus: stats.bossDamageBonus,
+          corrosionBonus: effectiveCorrosion,
+          applyCryo: stats.hasCryoLock && isCrit,
+          discharge,
+          burnStacks: stats.burnStacksPerHit + (ball.isMagmaShell ? 1 : 0),
+          tacticalBreacher: stats.hasTacticalBreacher,
+        },
+      );
+    } finally {
+      this.contactBall = this.contactTarget = null;
+      this.contactBoost = false;
+    }
     if (pulse) {
       this.resolveImpact(tile, pulse, stats.hasCryoLock);
       destroyed ||= tile.hp <= 0;
@@ -3679,6 +3894,7 @@ export class GameEngine {
     const boss = this.board.getBossTile();
     const targets = boss ? [boss,...enemies] : enemies;
     const front = enemies.slice(0,2);
+    const insulatedAtStart=p.insulated;
     let damage = 0;
     let hacked = false;
     p.extraBalls = p.extraSides = p.extraPierce = p.weak = p.strike = 0;
@@ -3773,6 +3989,16 @@ export class GameEngine {
     if (boss && this.wave === 10 && enemies.length) {
       boss.hp = Math.min(boss.maxHp, boss.hp + Math.ceil(boss.maxHp*.02*Math.min(3,enemies.length)));
     }
+    // Single telegraphed lane pressure, never stacks on a native trap hit
+    // or a just-consumed insulation. Cutting any live branch cancels it.
+    if(!boss&&p.siege?.pressure&&!p.siege.leadTag&&enemies.length){
+      if(damage===0&&!p.feedback&&!(insulatedAtStart&&!p.insulated)){
+        damage++;hazards.push('首球未断警 −1');
+      }
+      const lost=Math.min(this.overdriveCharge,25);
+      this.overdriveCharge-=lost;
+      if(lost>=1)hazards.push('链锁 · 超载 −'+Math.floor(lost));
+    }
     if (p.feedback) hazards.push('超载反噬 −'+p.feedback);
     damage += p.feedback;
     p.feedback = 0;
@@ -3801,6 +4027,16 @@ export class GameEngine {
   }
 
   private finishTurn(): void {
+    if (this.echo) {
+      // End before turn resolution. No wave, settlement, reward or game_over event.
+      this.phase = 'GAME_OVER';
+      this.quickFinishSteps = 0;
+      return;
+    }
+    if (this.clip) {
+      this.clip.result = this.volleyMarks(this.clip, this.combo);
+      this.readVolleyBoss = undefined;
+    }
     // A late tap without another physical contact must not consume a full meter.
     if (this.protocol && this.pendingImpact > 0) {
       this.overdriveCharge = 100;
@@ -3869,6 +4105,7 @@ export class GameEngine {
     );
 
     const bossStillAlive = this.board.hasBoss();
+    if(this.protocol?.siege?.heldMask)this.protocol.siege.heldMask=0;
 
     // Resolve all incoming damage together. A kill reward cannot cancel a lethal breach.
     const sources: string[] = [];
@@ -3878,7 +4115,7 @@ export class GameEngine {
     if (outcome.furyDamage) sources.push('狂怒 −' + outcome.furyDamage);
     if (outcome.bossBreached) sources.push('首领撞击 −4');
     if (outcome.chargedDamage) sources.push('闪电蓄力 −' + outcome.chargedDamage);
-    if (protocolDamage) sources.push(...hazards);
+    if (protocolDamage || this.protocol?.siege) sources.push(...hazards);
     if (oathDamage) sources.push('失约 −1');
     let incoming = outcome.shieldDamage + outcome.chargedDamage + protocolDamage + oathDamage;
     // A real hit already paid the penalty. Devices left behind never count as enemies.
@@ -3943,7 +4180,8 @@ export class GameEngine {
     if (wasBossTurn && bossStillAlive) {
       if (this.protocol) {
         this.protocol.bossTurn++;
-        setupProtocolNodes(this.protocol,this.wave,this.board.tiles);
+        setupProtocolNodes(this.protocol,this.wave,this.board.tiles,
+          this.protocol.config.edition===SIEGE_EDITION?()=>this.board.reserveTileId():undefined);
       }
       this.saveBestScore();
       this.phase = 'AIMING';
@@ -4098,7 +4336,9 @@ export class GameEngine {
       if (this.mode === 'roguelite') {
         this.shieldChargeKills += 1;
         const target = this.getShieldKillThreshold();
-        if (this.shieldChargeKills >= target && this.wave - this.lastShieldHealWave >= 2) {
+        const siege=this.protocol?.siege;
+        const rechargeOpen=!siege?.pressure||!!siege.leadTag;
+        if (this.shieldChargeKills >= target && this.wave - this.lastShieldHealWave >= 2 && rechargeOpen) {
           this.shieldChargeKills = 0;
           this.lastShieldHealWave = this.wave;
           this.restoreShield(1);
@@ -4218,6 +4458,7 @@ export class GameEngine {
   ] as const;
 
   saveCheckpoint(): string | null {
+    if (this.echo) return null;
     if (this.phase === 'MENU' || this.phase === 'FIRING' || this.phase === 'GAME_OVER') return null;
     const state: Record<string, unknown> = {};
     for (const key of GameEngine.savedFields) state[key] = this[key];
@@ -4230,7 +4471,8 @@ export class GameEngine {
   }
 
   restoreCheckpoint(payload: string): boolean {
-    return this.restoreRun(payload, false);
+    this.clip = null;
+    return !this.echo && this.restoreRun(payload, false);
   }
 
   private restoreRun(payload: string, reviving: boolean): boolean {
@@ -4251,7 +4493,9 @@ export class GameEngine {
           !Array.isArray(data.drinks) || !Array.isArray(data.synergies) ||
           (s.protocol && ((!this.protocolUnlocked && !(WX_TRIAL && s.protocol.config?.practice)) || s.wave > 15 || !s.protocol.config ||
             protocolError(s.protocol.config) || s.protocol.heat !== protocolHeat(s.protocol.config) ||
-            !Array.isArray(s.protocol.nodes) || !Array.isArray(s.protocol.choices))) ||
+            !Array.isArray(s.protocol.nodes) || !Array.isArray(s.protocol.choices) ||
+            (s.protocol.siege!==undefined&&s.protocol.config.edition!==SIEGE_EDITION) ||
+            !validSiegePlan(s.protocol.siege,s.wave))) ||
           (s.phase === 'PROTOCOL_SELECT' && !s.protocol?.choices.length) ||
           GameEngine.savedFields.some(k => !Object.prototype.hasOwnProperty.call(s, k)) ||
           !this.board.restoreCheckpoint(data.board)) return false;
@@ -4259,6 +4503,7 @@ export class GameEngine {
       const target = this as unknown as Record<string, unknown>;
       this.runReceipt = receipt;
       for (const key of GameEngine.savedFields) target[key] = s[key];
+      this.setSiegeLimiter();
       this.runDrinks = new Set(data.drinks);
       this.knownSynergies = new Set(data.synergies);
       this.ballPool.resetAll(b => { b.active = false; });

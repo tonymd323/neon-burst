@@ -130,13 +130,20 @@ export interface RoguelikeAdvanceOutcome {
 }
 
 export class BoardManager {
+  /** Optional private Protocol boss floor. Installed by the run engine only. */
+  siegeLimit?: (tile:Tile,damage:number)=>number;
   tiles: Tile[] = [];
   lastWaveMeta: WaveGenerationMeta | null = null;
   private nextTileId = 1;
-  private rng = createMulberry32(createEntropySeed());
+  private rng: ReturnType<typeof createMulberry32>;
+  constructor(initialSeed?: number) {
+    this.rng = createMulberry32(initialSeed ?? createEntropySeed());
+  }
   private waveHistory: WaveHistory = createWaveHistory();
   private lastSpawnWave = 1;
   private buffRng: ReturnType<typeof createMulberry32> | null = null;
+
+  reserveTileId():number { return this.nextTileId++; }
 
   checkpoint() {
     return {
@@ -607,10 +614,12 @@ export class BoardManager {
       const pctRaw = Math.round(tile.hp * Math.min(cap, stacks * perStack * mult));
       // Uninvested single-stack weapon burn is bounded; multi-stack burn builds unlock full %HP burn
       const singleStackCap = Math.max(4, Math.round((12 + this.lastSpawnWave * 3.5) * mult));
-      const burnDmg = Math.min(
+      const burnRaw = Math.min(
         tile.hp,
         protocol ? Math.round(stacks * (2 + this.lastSpawnWave) * mult) : Math.max(stacks * 2, stacks === 1 ? Math.min(pctRaw, singleStackCap) : pctRaw),
       );
+      const burnDmg = this.siegeLimit?.(tile,burnRaw) ?? burnRaw;
+      if(burnDmg===0){tile.burnStacks=Math.max(0,stacks-1);continue;}
       const center = tileCenter(tile);
       onEvent?.({ type: 'burn_tick', x: center.x, y: center.y, damage: burnDmg });
       tile.hp = Math.max(0, tile.hp - burnDmg);
@@ -850,7 +859,9 @@ export class BoardManager {
       if (--tile.armorHits === 0) tile.buff = undefined;
     }
     if (source?.discharge) rawDamage += tile.maxHp * (tile.kind === 'boss_core' ? 0.035 : 0.15);
-    const appliedDamage = Math.min(tile.hp, Math.max(1, Math.round(rawDamage)));
+    const rounded = Math.min(tile.hp, Math.max(1, Math.round(rawDamage)));
+    const appliedDamage = this.siegeLimit?.(tile,rounded) ?? rounded;
+    if(appliedDamage<=0)return false;
     tile.hp = Math.max(0, tile.hp - appliedDamage);
     tile.hitFlash = 1;
     tile.squash = 0.25;

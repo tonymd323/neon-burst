@@ -126,7 +126,12 @@ function ensurePngAssets() {
   }
 }
 
-ensurePngAssets();
+const cohesionBuild = process.argv.includes('--cohesion-preview') && !process.argv.includes('--trial');
+const socialBuild = process.argv.includes('--wechat-social');
+const siegeBuild = process.argv.includes('--protocol-siege');
+if (siegeBuild && !cohesionBuild) throw new Error('--protocol-siege requires --cohesion-preview.');
+if (socialBuild && !cohesionBuild) throw new Error('--wechat-social requires --cohesion-preview (no trial or live migration).');
+if (!cohesionBuild) ensurePngAssets();
 
 const audioOutDir = path.join(outDir, 'assets', 'audio');
 fs.mkdirSync(audioOutDir, { recursive: true });
@@ -378,7 +383,16 @@ function ensureAudioAssets(force) {
   }
 }
 
-ensureAudioAssets(process.argv.includes('--force-assets'));
+if (!cohesionBuild) ensureAudioAssets(process.argv.includes('--force-assets'));
+if (cohesionBuild) {
+  // Don't build a playtest that silently omits one of the original songs.
+  for(let n=1;n<=10;n++){
+    const file=path.join(audioOutDir,'nb-'+String(n).padStart(2,'0')+'.m4a');
+    if(!fs.existsSync(file)||fs.statSync(file).size<30_000)
+      throw new Error('Missing original game score asset: '+path.basename(file));
+  }
+}
+
 
 // 2. Bundle src/minigame/main.ts -> minigame/game.js (ES2018 IIFE, zero DOM/eval)
 await build({
@@ -392,6 +406,9 @@ await build({
   sourcemap: false,
   define: {
     __WX_TRIAL__: JSON.stringify(process.argv.includes('--trial')),
+    __WX_COHESION__: JSON.stringify(cohesionBuild),
+    __WX_SOCIAL__: JSON.stringify(socialBuild),
+    __WX_SIEGE__: JSON.stringify(siegeBuild),
     'process.env.NODE_ENV': '"production"',
   },
 });
@@ -399,7 +416,10 @@ await build({
 // 3. Copy WeChat openDataContext friend leaderboard script
 const openDataSrc = path.join(rootDir, 'src', 'minigame', 'openDataContext.js');
 const openDataOutDir = path.join(outDir, 'openDataContext');
-if (fs.existsSync(openDataSrc)) {
+if (socialBuild) {
+  await build({entryPoints:[path.join(rootDir,'src','minigame','openDataFriends.ts')],
+    outfile:path.join(openDataOutDir,'index.js'),bundle:true,format:'iife',target:['es2018'],platform:'browser',minify:true});
+} else if (fs.existsSync(openDataSrc)) {
   fs.mkdirSync(openDataOutDir, { recursive: true });
   fs.copyFileSync(openDataSrc, path.join(openDataOutDir, 'index.js'));
 }

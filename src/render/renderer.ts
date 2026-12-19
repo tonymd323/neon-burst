@@ -1,6 +1,11 @@
+import { COHESION } from '../minigame/cohesionPolicy';
+import { leadGuide } from './leadGuide';
+import { ZenInk } from './zenInk';
+import { courtLight, type CourtLook } from './cohesionArt';
 import { OverdriveArt, coreLight, drawChargedBall } from './overdriveArt';
 import { pendingBreach } from '../game/board';
 import { drawLauncherArt, shotHue } from './launcher';
+import { SealEcho, type SealCue } from './sealEcho';
 import { drawHitMark, drawShotGlyph, drawShotTail } from './shotArt';
 import { drawEmblem } from './emblems';
 import {
@@ -17,7 +22,8 @@ import {
   type GameSnapshot,
   type Tile,
 } from '../game/types';
-import type { GameEngine } from '../game/engine';
+import { BankEtch } from './bankEtch';
+import type { GameEngine, DirectHit } from '../game/engine';
 import { createMulberry32 } from '../game/waveGenerator';
 import { getArtImage } from './artAssets';
 import { createSpriteAtlas, type SpriteAtlas } from './sprites';
@@ -34,6 +40,13 @@ const MAX_SWEEP_BARS = 10;
 const MAX_FLARES = 40;
 const MAX_LIGHT_FLASHES = 20;
 const STAR_MOTE_COUNT = IS_WX_RUNTIME ? 18 : 36;
+
+// Keep the original pools, but replace older accents sooner in a crowded game.
+const WEB_LIMITS = { splashes: MAX_SPLASHES, sparks: MAX_PARTICLES, shards: MAX_SHARDS, rings: MAX_RINGS,
+  arcs: MAX_ARCS, flares: MAX_FLARES, lights: MAX_LIGHT_FLASHES };
+const NEON_LIMITS = { splashes: 18, sparks: 164, shards: 48, rings: 12, arcs: 11, flares: 8, lights: 8 };
+const SOFT_LIMITS = { splashes: 10, sparks: 84, shards: 24, rings: 7, arcs: 6, flares: 0, lights: 0 };
+const LITE_LIMITS = { splashes: 6, sparks: 44, shards: 12, rings: 4, arcs: 3, flares: 0, lights: 0 };
 
 const GRID_PIXEL_W = GRID_COLS * CELL_SIZE;
 const GRID_PIXEL_H = GRID_ROWS * CELL_SIZE;
@@ -157,11 +170,25 @@ export class NeonRenderer {
   private scale = 1;
   private offsetX = 0;
   private offsetY = 0;
+  private paintShakeX = 0;
+  private paintShakeY = 0;
   private padTop = 0;
   private padBottom = 0;
 
   private time = 0;
   private readonly overdriveArt = new OverdriveArt();
+  private readonly zenInk=COHESION?new ZenInk():null;
+  private readonly bankEtch = COHESION ? new BankEtch() : null;
+  resetInk():void {this.zenInk?.reset(); this.bankEtch?.reset();}
+  get inkSheetSize() {return this.zenInk?.sheetSize??{count:0,truncated:false};}
+  printInk(c:CanvasRenderingContext2D,x:number,y:number,w:number,h:number,full=false):boolean {
+    return this.zenInk?.print(c,x,y,w,h,this.reducedEffects||this.reduceFlashes,full)??false;
+  }
+  startInk(s:GameSnapshot):void {
+    this.bankEtch?.reset();
+    if(s.mode==='zen'&&!s.protocol)this.zenInk?.start(s.launchX,s.heroInkHue);
+  }
+  paintInkImpact(ev:GameEvent,engine:GameEngine):void {this.zenInk?.impact(ev,engine.balls);}
   private shake = 0;
   private flashAlpha = 0;
   private flashHue = 84;
@@ -170,23 +197,52 @@ export class NeonRenderer {
   private arcSeedCounter = 1;
   private currentHeroHue = 84;
   private heroEffects = false;
+  private readonly sealEcho = new SealEcho();
+  onSealCue?: (cue: SealCue) => void;
   private readonly cuts = Array.from({length:6},()=>({x:0,y:0,start:-1}));
   private nextCut = 0;
   private nextSignature = 0;
   private reducedEffects = false;
   private reduceFlashes = false;
-  private cinemaBanner: { title: string; subtitle: string; accent: string; life: number; maxLife: number } | null = null;
+  private cinemaBanner: { title: string; subtitle: string; accent: string; life: number; maxLife: number; y?: number } | null = null;
   private lastBossBannerKey = '';
   private lastComboMilestone = 0;
+  private railPulseAt = -1;
+  private previousEngine: GameEngine | null = null;
+  private previousPhase: GameSnapshot['phase'] | null = null;
+  private previousWave = 0;
+  private previousRunTime = 0;
+  private quietBoard = false;
+  private turnCueAt = -1;
+  private turnCue = '';
+  private impactGain = 1;
+  private limits = WEB_LIMITS;
+  private readonly retired = new Map<{active:boolean; life:number}, number>();
+  private readonly labelSlots = Array.from({ length: 10 }, () => ({ x: 0, y: 0, w: 0, h: 0 }));
   private currentWeapon: GameSnapshot['equippedWeapon'] = 'splat_nozzle';
 
   // Opt-in at the WeChat entry point. The web renderer keeps its original look.
   setHeroEffects(enabled: boolean, reduced = false, reduceFlashes = false): void {
+    const wasSoft = this.reduceFlashes;
     this.heroEffects = enabled;
     this.reducedEffects = enabled && reduced;
     this.reduceFlashes = enabled && (reduced || reduceFlashes);
-    if (this.reducedEffects) this.shake = 0;
-    if (this.reduceFlashes) {
+    this.limits = !enabled ? WEB_LIMITS : reduced ? LITE_LIMITS : reduceFlashes ? SOFT_LIMITS : NEON_LIMITS;
+    this.splashCount = Math.min(this.splashCount, this.limits.splashes);
+    this.particleCount = Math.min(this.particleCount, this.limits.sparks);
+    this.shardCount = Math.min(this.shardCount, this.limits.shards);
+    this.ringCount = Math.min(this.ringCount, this.limits.rings);
+    this.arcCount = Math.min(this.arcCount, this.limits.arcs);
+    if (this.reduceFlashes) this.shake = 0;
+    if (!enabled) {
+      this.impactGain = 1;
+      this.retired.clear();
+      this.previousEngine = null;
+      this.previousPhase = null;
+      this.quietBoard = false;
+      this.turnCueAt = -1;
+    }
+    if (this.reduceFlashes || wasSoft) {
       this.rainbowFlash = this.flashAlpha = 0;
       this.sweepBarCount = this.flareCount = this.lightFlashCount = 0;
     }
@@ -354,10 +410,11 @@ export class NeonRenderer {
     impactWeapon?: GameSnapshot['equippedWeapon'],
   ): void {
     let sp: ImpactSplash;
-    if (this.splashCount < MAX_SPLASHES) {
+    const capacity = this.limits.splashes;
+    if (this.splashCount < capacity) {
       sp = this.splashes[this.splashCount++]!;
     } else {
-      sp = this.splashes[this.splashCursor % MAX_SPLASHES]!;
+      sp = this.splashes[this.splashCursor % capacity]!;
       this.splashCursor++;
     }
     this.splatSeed += 1;
@@ -406,6 +463,8 @@ export class NeonRenderer {
     scale: number;
     offsetX: number;
     offsetY: number;
+    paintX: number;
+    paintY: number;
   } {
     return {
       cssWidth: this.cssWidth,
@@ -414,17 +473,28 @@ export class NeonRenderer {
       scale: this.scale,
       offsetX: this.offsetX,
       offsetY: this.offsetY,
+      // Only painted objects use this origin. Touch/board layout is unshaken.
+      paintX: this.offsetX + this.paintShakeX,
+      paintY: this.offsetY + this.paintShakeY,
     };
   }
 
-  handleEvent(ev: GameEvent): void {
+  handleEvent(ev: GameEvent, source?: DirectHit | Pick<DirectHit, 'strike'> | null): void {
+    if (source && 'bank' in source && source.bank) this.bankEtch?.hit(source, this.time);
+    if (this.heroEffects && ev.type === 'brick_hit' && source?.strike &&
+      this.sealEcho.answer(source.strike, this.time, ev.x, ev.y)) {
+      this.onSealCue?.('answer');
+    }
     const heroHue = this.currentHeroHue;
-    if (this.denseSwarm && (ev.type === 'brick_hit' || ev.type === 'bumper_hit' || ev.type === 'splitter_trigger')) {
+    if ((this.denseSwarm || this.heroEffects) && (ev.type === 'brick_hit' || ev.type === 'bumper_hit' || ev.type === 'splitter_trigger')) {
       const col = Math.floor((ev.x - GRID_OFFSET_X) / CELL_SIZE);
       const row = Math.floor((ev.y - GRID_OFFSET_Y) / CELL_SIZE);
       if (col >= 0 && col < GRID_COLS && row >= 0 && row < GRID_ROWS) {
         const cell = row * GRID_COLS + col;
-        if (this.time - this.lastImpact[cell]! < (this.packedSwarm ? 0.08 : 0.04)) return;
+        const interval = this.heroEffects
+          ? this.reduceFlashes || this.packedSwarm ? 0.11 : ev.type === 'brick_hit' && ev.crit ? 0.035 : 0.065
+          : this.packedSwarm ? 0.08 : 0.04;
+        if (this.time - this.lastImpact[cell]! < interval) return;
         this.lastImpact[cell] = this.time;
       }
     }
@@ -465,6 +535,11 @@ export class NeonRenderer {
         break;
       }
       case 'brick_destroy': {
+        const seal = this.heroEffects && this.sealEcho.breakHost(this.previousEngine, this.time);
+        if (seal) {
+          this.onSealCue?.(seal);
+          break;
+        }
         const isBoss = ev.kind === 'boss_core';
         if (isBoss) {
           for (let k = 0; k < 4; k++) {
@@ -626,11 +701,17 @@ export class NeonRenderer {
         break;
       }
       case 'wave_clear': {
+        if (this.heroEffects) {
+          // Keep same-step shield/life loss more prominent than a clear.
+          if (this.turnCueAt !== this.time) { this.turnCueAt = this.time; this.turnCue = '#5df5dc'; }
+          break;
+        }
         this.spawnRadialSparks(BOARD_WIDTH * 0.5, GRID_OFFSET_Y + 20, 20, heroHue, 90, 260, 2.6, 5.0, 0.28, 0.52, true);
         this.spawnLightFlash(BOARD_WIDTH * 0.5, GRID_OFFSET_Y + 40, 150, 0.36, heroHue, 0.65);
         break;
       }
       case 'shield_break': {
+        this.quietBoard = false;
         const count = ev.fullBreak ? 16 : 8;
         this.spawnRing(ev.x, ev.y, 8, ev.fullBreak ? 52 : 30, 0.3, 192, ev.fullBreak);
         this.spawnCrystalShards(ev.x, ev.y, ev.fullBreak ? 10 : 4, 192, 0.9);
@@ -640,6 +721,10 @@ export class NeonRenderer {
         break;
       }
       case 'core_damage': {
+        if (this.heroEffects && (ev.lost || ev.blocked)) {
+          this.turnCueAt = this.time;
+          this.turnCue = ev.lost ? '#ff617f' : '#77d5ff';
+        }
         const hue = ev.lost ? 350 : 194;
         const broken = ev.blocked > 0 && ev.shieldLeft === 0;
         this.flashHue = hue;
@@ -676,20 +761,82 @@ export class NeonRenderer {
     }
   }
 
+  /** Resolving a volley can emit a whole board's worth of events in one
+   * render tick. Retire only the previous court's presentation, never the
+   * physical pools or their timers. A reused slot is immediately eligible. */
+  private settleEffects(engine: GameEngine, s: GameSnapshot): void {
+    this.sealEcho.bind(s);
+    const finished = s.phase === 'VICTORY_PROMPT' || s.phase === 'GAME_OVER';
+    const leavingResult = !finished && (this.previousPhase === 'VICTORY_PROMPT' || this.previousPhase === 'GAME_OVER');
+    const reset = this.previousEngine !== null &&
+      (leavingResult || this.previousEngine !== engine || s.runDurationSec < this.previousRunTime ||
+        (s.phase === 'MENU' && this.previousPhase !== 'MENU'));
+    const nextTurn = !finished && !reset && this.previousPhase !== null &&
+      ((this.previousPhase === 'FIRING' && s.phase !== 'FIRING') || this.previousWave !== s.wave);
+    if (reset || nextTurn) {
+      this.particleCount = this.shardCount = this.arcCount = this.ringCount = this.splashCount = 0;
+      this.sweepBarCount = this.lightFlashCount = this.flareCount = 0;
+      this.shake = this.flashAlpha = this.rainbowFlash = 0;
+      this.impactGain = 1;
+      this.cinemaBanner = null;
+      this.lastComboMilestone = 0;
+      this.railPulseAt = -1;
+      if (reset) { this.bankEtch?.reset(); this.lastBossBannerKey = ''; this.turnCueAt = -1; }
+      this.lastImpact.fill(-1);
+      this.nextSignature = 0;
+      for (const cut of this.cuts) cut.start = -1;
+      this.overdriveArt.reset();
+      this.retired.clear();
+      this.quietBoard = nextTurn;
+      if (nextTurn) {
+        for (const ft of engine.floatingTexts) {
+          if (ft.active && !/(火种|^护盾 \+|抵伤|脉冲护盾)/.test(ft.text)) this.retired.set(ft, ft.life);
+        }
+        for (const beam of engine.lasers) if (beam.active) this.retired.set(beam, beam.life);
+      }
+    } else {
+      for (const [obj, life] of this.retired) {
+        if (!obj.active || obj.life > life) this.retired.delete(obj);
+        else this.retired.set(obj, obj.life);
+      }
+      // A new touch can arrive before the engine's old squash timer expires.
+      // Bring tile reactions back on a new impact, not on the launch itself.
+      if (this.hitsThisFrame > 0) this.quietBoard = false;
+    }
+    this.previousEngine = engine;
+    this.previousPhase = s.phase;
+    this.previousWave = s.wave;
+    this.previousRunTime = s.runDurationSec;
+  }
+
   render(engine: GameEngine, dtSeconds: number, precomputedSnapshot?: GameSnapshot): void {
     const ctx = this.ctx;
     if (!ctx) return;
 
     const dt = clamp(Number.isFinite(dtSeconds) ? dtSeconds : 0, 0, 0.05);
     this.time += dt;
+    const snapshot = precomputedSnapshot ?? engine.getSnapshot();
+    const ink=(!this.trainingCourt&&snapshot.mode==='zen'&&!snapshot.protocol)?this.zenInk:null;
+    if(ink){
+      if(snapshot.phase==='FIRING')ink.sample(engine.balls);
+      else if(snapshot.phase==='MENU')ink.reset();
+      else ink.settle();
+    }
+    if (this.heroEffects) this.settleEffects(engine, snapshot);
     this.hitsThisFrame = 0;
     this.arcsThisFrame = 0;
     this.updateVfx(dt);
 
-    const snapshot = precomputedSnapshot ?? engine.getSnapshot();
     this.currentWeapon = snapshot.equippedWeapon;
     this.denseSwarm = this.reducedEffects || snapshot.ballsInFlight >= (snapshot.fastForward ? 24 : 48);
     this.packedSwarm = snapshot.ballsInFlight >= 110;
+    if (this.heroEffects) {
+      // Hold onto a single vivid pop; ease out the exposure of overlapping
+      // bursts instead of adding every spark on top of an already white patch.
+      const load = this.particleCount + this.ringCount * 6 + this.splashCount * 4;
+      const cap = this.reduceFlashes ? 0.44 : this.denseSwarm ? 0.68 : 1;
+      this.impactGain = Math.min(this.impactGain + dt * 2.6, cap, clamp(1.2 - load / 135, 0.44, 1));
+    }
     this.currentHeroHue = Number.isFinite(snapshot.heroInkHue) ? snapshot.heroInkHue : 84;
 
     // Clear full backing store in cyber-void
@@ -700,6 +847,8 @@ export class NeonRenderer {
     // Apply fitted board transform + camera shake
     const shakeX = this.shake > 0.08 ? (this.random() * 2 - 1) * this.shake : 0;
     const shakeY = this.shake > 0.08 ? (this.random() * 2 - 1) * this.shake : 0;
+    this.paintShakeX = shakeX;
+    this.paintShakeY = shakeY;
     ctx.setTransform(
       this.scale * this.dpr,
       0,
@@ -716,6 +865,7 @@ export class NeonRenderer {
       ctx.clip();
 
       this.drawCourtBackdrop(ctx, snapshot);
+      if(snapshot.phase==='AIMING'||snapshot.phase==='FIRING')ink?.draw(ctx,this.reducedEffects||this.reduceFlashes,engine.aimPreview.valid);
       this.drawDynamicArenaLights(ctx);
       this.drawTiles(ctx, engine.board.tiles, snapshot);
       this.drawImpactSplashes(ctx);
@@ -724,12 +874,18 @@ export class NeonRenderer {
       this.drawAimPreview(ctx, engine, snapshot);
       const aiming = snapshot.phase === 'AIMING' && engine.aimPreview.valid;
       const angle = aiming || snapshot.phase === 'FIRING' ? engine.aimPreview.angle : -Math.PI / 2;
-      drawLauncherArt(ctx, snapshot, angle, this.time, this.atlas, this.heroEffects, this.reducedEffects);
+      drawLauncherArt(ctx, snapshot, angle, this.time, this.atlas, this.heroEffects, this.reduceFlashes);
+      if (this.heroEffects && snapshot.protocol) {
+        this.sealEcho.draw(ctx, snapshot, this.time, this.reduceFlashes || this.reducedEffects);
+      }
       this.drawAdditiveElectricLayer(ctx, engine, snapshot);
       this.overdriveArt.draw(ctx,snapshot,this.time,this.reduceFlashes);
-      this.drawFloatingTexts(ctx, engine);
-      this.updateAndDrawCinemaBanner(ctx, snapshot, dtSeconds);
+      this.drawFloatingTexts(ctx, engine, snapshot.mode === 'roguelite');
+      this.updateAndDrawCinemaBanner(ctx, snapshot, dtSeconds, engine);
       this.drawVignetteAndElectricRails(ctx, snapshot);
+      if (!this.trainingCourt && !aiming) {
+        this.bankEtch?.draw(ctx, snapshot, this.time, null, this.reducedEffects || this.reduceFlashes);
+      }
       if (!this.reduceFlashes) this.drawScreenFlash(ctx);
     } finally {
       ctx.restore();
@@ -741,7 +897,7 @@ export class NeonRenderer {
     this.cinemaBanner = { title, subtitle, accent, life: maxLife, maxLife };
   }
 
-  private updateAndDrawCinemaBanner(ctx: CanvasRenderingContext2D, snapshot: GameSnapshot, dt: number): void {
+  private updateAndDrawCinemaBanner(ctx: CanvasRenderingContext2D, snapshot: GameSnapshot, dt: number, engine: GameEngine): void {
     if (snapshot.phase === 'MENU') {
       this.cinemaBanner = null;
       this.lastBossBannerKey = '';
@@ -765,7 +921,8 @@ export class NeonRenderer {
           this.triggerBanner('首领登场 · 万象主脑', '场上护卫为其回血 · 优先清卫', '#ff6b8a', 2.3);
         } else if (snapshot.protocol && snapshot.wave === 15) {
           this.triggerBanner('终章首领 · 零界·噬星者', '一阶段先打橙标怪破减伤', '#ff5d7d', 2.4);
-        } else {
+        } else if (!engine.volleyComparison) {
+          // A new angle reuses the same fight, not a fresh boss entrance.
           this.triggerBanner(`首领登场 · ${snapshot.bossName}`, '狂暴前击破核心', '#ff6b8a', 2.0);
         }
       }
@@ -780,7 +937,8 @@ export class NeonRenderer {
       const milestone = snapshot.combo >= 200 ? 200 : snapshot.combo >= 100 ? 100 : snapshot.combo >= 50 ? 50 : 0;
       if (milestone > this.lastComboMilestone) {
         this.lastComboMilestone = milestone;
-        this.triggerBanner(`${milestone} 连击高潮！`, '弹幕火力全开', '#58f8e0', 1.35);
+        if (this.heroEffects) this.railPulseAt = this.time;
+        else this.triggerBanner(`${milestone} 连击高潮！`, '弹幕火力全开', '#58f8e0', 1.35);
       }
     }
 
@@ -795,8 +953,22 @@ export class NeonRenderer {
     const progress = 1 - b.life / b.maxLife;
     const alpha = progress < 0.14 ? progress / 0.14 : progress > 0.78 ? (1 - progress) / 0.22 : 1;
     const slideOffset = this.reducedEffects ? 0 : progress < 0.14 ? (1 - progress / 0.14) * -28 : 0;
-    const y = 132;
-    const h = 58;
+    if (this.heroEffects && snapshot.phase === 'AIMING' && engine.aimPreview.valid) return;
+    const compact = this.heroEffects;
+    const h = compact ? CELL_SIZE - 2 : 58;
+    // Use a free row, not the boss's face or the first two rows of targets.
+    if (compact && b.y === undefined) {
+      let best = Infinity;
+      for (const row of [6, 7, 5, 8, 4, 3, 2, 1, 9]) {
+        let covered = 0;
+        for (const tile of engine.board.tiles) {
+          if (tile.row <= row && row < tile.row + tile.heightCells) covered += tile.kind === 'boss_core' ? 100 : tile.widthCells;
+        }
+        if (covered < best) { b.y = GRID_OFFSET_Y + row * CELL_SIZE + 1; best = covered; }
+        if (!covered) break;
+      }
+    }
+    const y = b.y ?? 132;
 
     ctx.save();
     ctx.globalAlpha = Math.max(0, Math.min(1, alpha));
@@ -816,10 +988,10 @@ export class NeonRenderer {
     ctx.textBaseline = 'middle';
     ctx.fillStyle = '#ffffff';
     ctx.font = '900 17px sans-serif';
-    ctx.fillText(b.title, BOARD_WIDTH * 0.5 + slideOffset, y + 21, BOARD_WIDTH - 44);
+    ctx.fillText(b.title, BOARD_WIDTH * 0.5 + slideOffset, y + (compact ? 13 : 21), BOARD_WIDTH - 44);
     ctx.fillStyle = b.accent;
-    ctx.font = '800 12px sans-serif';
-    ctx.fillText(b.subtitle, BOARD_WIDTH * 0.5 - slideOffset * 0.5, y + 43, BOARD_WIDTH - 44);
+    ctx.font = compact ? '800 14px sans-serif' : '800 12px sans-serif';
+    ctx.fillText(b.subtitle, BOARD_WIDTH * 0.5 - slideOffset * 0.5, y + (compact ? 32 : 43), BOARD_WIDTH - 44);
     ctx.restore();
   }
 
@@ -840,8 +1012,13 @@ export class NeonRenderer {
   }
 
   private addShake(amount: number): void {
-    if (this.reducedEffects) return;
-    this.shake = Math.min(13.5, Math.max(this.shake, amount * 0.85) + amount * 0.28);
+    if (this.reduceFlashes) return;
+    if (this.heroEffects) {
+      // Camera offsets are CSS pixels. A small phone should not shake by
+      // twice the width of the same block on a larger screen.
+      const kick = Math.min(4.5, amount * 0.54) * Math.min(this.scale, 1);
+      this.shake = Math.max(this.shake, kick);
+    } else this.shake = Math.min(13.5, Math.max(this.shake, amount * 0.85) + amount * 0.28);
   }
 
   private spawnRadialSparks(
@@ -858,12 +1035,15 @@ export class NeonRenderer {
     streak = false,
   ): void {
     if (this.reducedEffects) count = Math.min(4, Math.floor(count / 3));
+    else if (this.reduceFlashes) count = Math.min(8, Math.ceil(count / 2));
+    else if (this.heroEffects && this.particleCount > 72) count = Math.max(2, Math.ceil(count / 2));
+    const capacity = this.limits.sparks;
     for (let i = 0; i < count; i++) {
       let p: Particle;
-      if (this.particleCount < MAX_PARTICLES) {
+      if (this.particleCount < capacity) {
         p = this.particles[this.particleCount++]!;
       } else {
-        p = this.particles[this.particleCursor % MAX_PARTICLES]!;
+        p = this.particles[this.particleCursor % capacity]!;
         this.particleCursor++;
       }
       const angle = this.random() * Math.PI * 2;
@@ -889,12 +1069,13 @@ export class NeonRenderer {
     scaleMult = 1,
   ): void {
     if (this.reducedEffects) count = Math.min(count, 3);
+    const capacity = this.limits.shards;
     for (let i = 0; i < count; i++) {
       let s: CrystalShard;
-      if (this.shardCount < MAX_SHARDS) {
+      if (this.shardCount < capacity) {
         s = this.shards[this.shardCount++]!;
       } else {
-        s = this.shards[this.shardCursor % MAX_SHARDS]!;
+        s = this.shards[this.shardCursor % capacity]!;
         this.shardCursor++;
       }
       const angle = this.random() * Math.PI * 2;
@@ -923,10 +1104,11 @@ export class NeonRenderer {
     chromatic = false,
   ): void {
     let r: ShockwaveRing;
-    if (this.ringCount < MAX_RINGS) {
+    const capacity = this.limits.rings;
+    if (this.ringCount < capacity) {
       r = this.rings[this.ringCount++]!;
     } else {
-      r = this.rings[this.ringCursor % MAX_RINGS]!;
+      r = this.rings[this.ringCursor % capacity]!;
       this.ringCursor++;
     }
     r.x = x;
@@ -936,15 +1118,16 @@ export class NeonRenderer {
     r.life = life;
     r.maxLife = life;
     r.hue = hue;
-    r.chromatic = chromatic;
+    r.chromatic = chromatic && !this.reduceFlashes;
   }
 
   private spawnArc(x1: number, y1: number, x2: number, y2: number, life: number): void {
     let a: LightningArc;
-    if (this.arcCount < MAX_ARCS) {
+    const capacity = this.limits.arcs;
+    if (this.arcCount < capacity) {
       a = this.arcs[this.arcCount++]!;
     } else {
-      a = this.arcs[this.arcCursor % MAX_ARCS]!;
+      a = this.arcs[this.arcCursor % capacity]!;
       this.arcCursor++;
     }
     a.x1 = x1;
@@ -975,10 +1158,11 @@ export class NeonRenderer {
   private spawnFlare(x: number, y: number, size: number, life: number, hue: number): void {
     if (this.reduceFlashes) return;
     let f: StarFlare;
-    if (this.flareCount < MAX_FLARES) {
+    const capacity = this.limits.flares;
+    if (this.flareCount < capacity) {
       f = this.flares[this.flareCount++]!;
     } else {
-      f = this.flares[this.flareCursor % MAX_FLARES]!;
+      f = this.flares[this.flareCursor % capacity]!;
       this.flareCursor++;
     }
     f.x = x;
@@ -1000,10 +1184,11 @@ export class NeonRenderer {
   ): void {
     if (this.reduceFlashes) return;
     let lf: LightFlash;
-    if (this.lightFlashCount < MAX_LIGHT_FLASHES) {
+    const capacity = this.limits.lights;
+    if (this.lightFlashCount < capacity) {
       lf = this.lightFlashes[this.lightFlashCount++]!;
     } else {
-      lf = this.lightFlashes[this.lightFlashCursor % MAX_LIGHT_FLASHES]!;
+      lf = this.lightFlashes[this.lightFlashCursor % capacity]!;
       this.lightFlashCursor++;
     }
     lf.x = x;
@@ -1167,9 +1352,12 @@ export class NeonRenderer {
     }
   }
 
+  private trainingCourt: CourtLook|null = null;
+  setTrainingCourt(look:CourtLook|null){this.trainingCourt=look;}
+
   private drawCourtBackdrop(ctx: CanvasRenderingContext2D, snapshot: GameSnapshot): void {
     const isBoss = snapshot.bossTurnsLeft !== null;
-    const fever = clamp((snapshot.combo - 10) / 30, 0, 1);
+    const fever = this.heroEffects && snapshot.phase !== 'FIRING' ? 0 : clamp((snapshot.combo - 10) / 30, 0, 1);
 
     // 1. Clean AAA Night-Stadium Concrete Skatepark Court (`arena_court.jpg`)
     const courtImg = getArtImage('arena_court');
@@ -1200,6 +1388,8 @@ export class NeonRenderer {
       ctx.drawImage(auroraB, bx - 165, by - 165, 330, 330);
       ctx.restore();
     }
+
+    if (COHESION) courtLight(ctx,this.trainingCourt ?? (snapshot.protocol?'protocol':snapshot.mode==='zen'?'zen':'crisis'),this.reduceFlashes);
 
     // 3. Subtle rising electric energy dust motes (batched into 2 paths to cut per-frame draw calls)
     const moteHue = isBoss ? 345 : this.currentHeroHue;
@@ -1279,7 +1469,7 @@ export class NeonRenderer {
     ctx.globalCompositeOperation = 'lighter';
     for (let i = 0; i < this.lightFlashCount; i++) {
       const lf = this.lightFlashes[i]!;
-      const alpha = clamp(lf.life / Math.max(0.001, lf.maxLife), 0, 1) * lf.intensity;
+      const alpha = clamp(lf.life / Math.max(0.001, lf.maxLife), 0, 1) * lf.intensity * this.impactGain;
       const bloom = this.atlas.getBloomSprite(lf.hue);
       if (bloom) {
         ctx.globalAlpha = alpha;
@@ -1290,6 +1480,8 @@ export class NeonRenderer {
   }
 
   private drawTiles(ctx: CanvasRenderingContext2D, tiles: Tile[], snapshot: GameSnapshot): void {
+    const settled = this.heroEffects && this.quietBoard;
+    const flash = !this.heroEffects ? 1 : settled ? 0 : this.reduceFlashes ? 0.15 : this.impactGain;
     for (let i = 0; i < tiles.length; i++) {
       const tile = tiles[i]!;
       const x = GRID_OFFSET_X + tile.col * CELL_SIZE + 2;
@@ -1298,13 +1490,13 @@ export class NeonRenderer {
       const h = tile.heightCells * CELL_SIZE - 4;
       const cx = x + w * 0.5;
       const cy = y + h * 0.5;
-      const kick = tile.squash * (this.denseSwarm ? 0.14 : 0.36);
+      const kick = settled ? 0 : tile.squash * (this.denseSwarm || this.reduceFlashes ? 0.14 : 0.36);
 
       ctx.save();
       try {
         ctx.translate(cx, cy);
         if (kick) ctx.scale(1 + kick, 1 - kick * 0.68);
-        drawTileArtwork(ctx, tile, w, h, this.time, snapshot.bossTurnsLeft, this.atlas);
+        drawTileArtwork(ctx, tile, w, h, this.reduceFlashes ? 0 : this.time, snapshot.bossTurnsLeft, this.atlas, flash);
       } finally {
         ctx.restore();
       }
@@ -1362,7 +1554,7 @@ export class NeonRenderer {
       // Fast pop-out on first 30% of lifetime, then crisp fade-out
       const easeOut = 1 - (1 - t) * (1 - t) * (1 - t);
       const r = lerp(sp.radius, sp.maxRadius, easeOut);
-      const alpha = t < 0.22 ? 0.82 : (1 - (t - 0.22) / 0.78) * 0.82;
+      const alpha = (t < 0.22 ? 0.82 : (1 - (t - 0.22) / 0.78) * 0.82) * this.impactGain;
       if (alpha <= 0.02) continue;
 
       drawInkSplat(ctx, sp.x, sp.y, r, sp.hue, sp.seed, alpha);
@@ -1371,7 +1563,7 @@ export class NeonRenderer {
       }
 
       // Juicy wet specular glint on the splash peak
-      if (t < 0.6) {
+      if (!this.reduceFlashes && t < 0.6) {
         ctx.fillStyle = `rgba(255, 255, 255, ${(alpha * 0.55).toFixed(3)})`;
         ctx.beginPath();
         ctx.arc(sp.x - r * 0.25, sp.y - r * 0.25, Math.max(1.5, r * 0.18), 0, Math.PI * 2);
@@ -1386,7 +1578,7 @@ export class NeonRenderer {
     ctx.save();
     for (let i = 0; i < this.shardCount; i++) {
       const s = this.shards[i]!;
-      const alpha = clamp(s.life / Math.max(0.001, s.maxLife), 0, 1);
+      const alpha = clamp(s.life / Math.max(0.001, s.maxLife), 0, 1) * this.impactGain;
       ctx.save();
       ctx.translate(s.x, s.y);
       ctx.rotate(s.rot);
@@ -1416,14 +1608,21 @@ export class NeonRenderer {
     snapshot: GameSnapshot,
   ): void {
     if (snapshot.phase !== 'AIMING' || !engine.aimPreview.valid) return;
-    const pts = engine.aimPreview.points;
+    const guide = COHESION ? leadGuide(engine.aimPreview, snapshot, engine.board.tiles) : undefined;
+    const pts = guide?.points ?? engine.aimPreview.points;
     if (pts.length < 2) return;
-
+    const radius = guide?.radius ?? BALL_RADIUS;
+    const time = COHESION && this.reducedEffects ? 0 : this.time;
+    const swallowed = guide?.first?.kind === 'black_hole';
     const wallLock = snapshot.protocol?.wall ?? 0;
+    // A pass-through device can terminate our honest visual forecast before
+    // a penalty wall. Never suppress the original warning in that case.
+    const wallCheck = guide?.through ?? pts[1]!;
+    if (!this.trainingCourt) this.bankEtch?.draw(ctx, snapshot, this.time, wallCheck.x, this.reducedEffects || this.reduceFlashes);
     const hitsLockedWall =
-      (wallLock < 0 && pts[1]!.x <= BALL_RADIUS + 1.5) ||
-      (wallLock > 0 && pts[1]!.x >= BOARD_WIDTH - BALL_RADIUS - 1.5);
-    const aimHue = hitsLockedWall ? 352 : snapshot.overdriveBoost ? coreLight(snapshot.starterCore).hue : snapshot.overdriveArmed ? 45 : this.currentHeroHue;
+      (wallLock < 0 && wallCheck.x <= radius + 1.5) ||
+      (wallLock > 0 && wallCheck.x >= BOARD_WIDTH - radius - 1.5);
+    const aimHue = hitsLockedWall || swallowed ? 352 : snapshot.overdriveBoost ? coreLight(snapshot.starterCore).hue : snapshot.overdriveArmed ? 45 : this.currentHeroHue;
 
     ctx.save();
     ctx.lineCap = 'round';
@@ -1450,15 +1649,29 @@ export class NeonRenderer {
     ctx.stroke();
 
     ctx.setLineDash([7, 8]);
-    ctx.lineDashOffset = -this.time * 62;
+    ctx.lineDashOffset = -time * 62;
     ctx.strokeStyle = hsla(aimHue, 100, 84, 0.94);
     ctx.lineWidth = 2.2;
     ctx.stroke();
     ctx.setLineDash([]);
 
+    if (guide?.through) {
+      // Dim continuation through pass-through devices. No second reticle:
+      // a beam or clone can clear the next brick before the lead ball does.
+      ctx.beginPath();
+      ctx.moveTo(pts[1]!.x, pts[1]!.y);
+      ctx.lineTo(guide.through.x, guide.through.y);
+      ctx.setLineDash([2, 7]);
+      ctx.lineDashOffset = 0;
+      ctx.strokeStyle = hsla(aimHue, 100, 84, 0.62);
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
     // Marching luminous energy orbs along trajectory
     const step = 22;
-    const phase = (this.time * 62) % step;
+    const phase = (time * 62) % step;
     for (let seg = 0; seg < pts.length - 1; seg++) {
       const ax = pts[seg]!.x;
       const ay = pts[seg]!.y;
@@ -1482,21 +1695,38 @@ export class NeonRenderer {
 
     // Rotating electric target lock reticle
     const hit = pts[1]!;
-    const reticleR = BALL_RADIUS + 6 + Math.sin(this.time * 8) * 1.1;
+    const reticleR = radius + 6 + (COHESION && this.reduceFlashes ? 0 : Math.sin(time * 8) * 1.1);
     ctx.save();
     ctx.translate(hit.x, hit.y);
-    ctx.rotate(this.time * 2.6);
+    if (!swallowed && !guide?.uncertainty) ctx.rotate(time * 2.6);
 
     ctx.beginPath();
-    ctx.arc(0, 0, BALL_RADIUS, 0, Math.PI * 2);
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
     ctx.fillStyle = hsla(aimHue, 100, 72, 0.45);
     ctx.fill();
 
+    if (guide?.uncertainty) ctx.setLineDash([5, 3]);
     ctx.beginPath();
     ctx.arc(0, 0, reticleR, 0, Math.PI * 2);
     ctx.strokeStyle = hsla(aimHue, 100, 76, 0.96);
     ctx.lineWidth = 1.8;
     ctx.stroke();
+
+    if (swallowed || guide?.uncertainty) {
+      // The first ball can be eaten even if later balls pass through.
+      // A broken circle on an uncertain seam is not a guaranteed rebound.
+      if (swallowed) {
+        ctx.beginPath();
+        ctx.moveTo(-5, -5); ctx.lineTo(5, 5);
+        ctx.moveTo(5, -5); ctx.lineTo(-5, 5);
+        ctx.lineWidth = 2.2;
+        ctx.strokeStyle = '#fff';
+        ctx.stroke();
+      }
+      ctx.restore();
+      ctx.restore();
+      return;
+    }
 
     ctx.beginPath();
     ctx.moveTo(-reticleR - 3.5, 0);
@@ -1662,27 +1892,17 @@ export class NeonRenderer {
         ctx.fill();
       }
     }
-    if (this.heroEffects) {
-      for (const ball of balls) {
-        if (!ball.active) continue;
-        ctx.globalAlpha = ball.isPhantom ? 0.82 : 1;
-        if (snapshot.protocol && ball.isOverdrive && !ball.isPhantom) {
-          drawChargedBall(ctx,ball,snapshot.starterCore,denseSwarm);
-          continue;
-        }
-        drawShotGlyph(ctx, snapshot.heroId, snapshot.equippedWeapon, snapshot.ballSkin,
-          ball, this.reducedEffects ? 0 : this.time, denseSwarm);
-      }
-    }
-    ctx.globalCompositeOperation = 'lighter';
-    ctx.globalAlpha = this.packedSwarm ? 0.48 : denseSwarm ? 0.75 : 1;
+    // Keep sparse glints luminous, but don't add overlapping laser cores,
+    // shock rings and bright spray all the way to flat white.
+    ctx.globalCompositeOperation = this.heroEffects ? 'source-over' : 'lighter';
+    ctx.globalAlpha = (this.packedSwarm ? 0.48 : denseSwarm ? 0.75 : 1) * this.impactGain;
 
     // 2. Triple-core plasma LaserBeams
     const lasers = engine.lasers;
     ctx.lineCap = 'round';
     for (let i = 0; i < lasers.length; i++) {
       const l = lasers[i]!;
-      if (!l.active) continue;
+      if (!l.active || this.retired.has(l)) continue;
       const alpha = clamp(l.life / Math.max(0.001, l.maxLife), 0, 1);
 
       ctx.beginPath();
@@ -1774,6 +1994,7 @@ export class NeonRenderer {
     }
 
     // 6. Velocity-stretched neon light needles & pre-baked glowing embers
+    if (!this.reduceFlashes) ctx.globalCompositeOperation = 'lighter';
     const particleStride = denseSwarm && this.particleCount > 320 ? 2 : 1;
     for (let i = 0; i < this.particleCount; i += particleStride) {
       const p = this.particles[i]!;
@@ -1786,7 +2007,7 @@ export class NeonRenderer {
         const tx = p.x - p.vx * inv * tailLen;
         const ty = p.y - p.vy * inv * tailLen;
 
-        ctx.globalAlpha = alpha;
+        ctx.globalAlpha = alpha * this.impactGain;
         ctx.strokeStyle = hsla(Math.round(p.hue), 100, 74, 0.9);
         ctx.lineWidth = Math.max(1.2, p.size * 0.65 * alpha);
         ctx.beginPath();
@@ -1794,7 +2015,7 @@ export class NeonRenderer {
         ctx.lineTo(p.x, p.y);
         ctx.stroke();
 
-        if (!denseSwarm) {
+        if (!denseSwarm && !this.reduceFlashes && this.impactGain > 0.6) {
           ctx.strokeStyle = '#ffffff';
           ctx.lineWidth = Math.max(0.8, p.size * 0.28 * alpha);
           ctx.beginPath();
@@ -1807,7 +2028,7 @@ export class NeonRenderer {
 
       const radius = p.size * (0.45 + 0.55 * alpha);
       const sprite = this.atlas.getSparkSprite(p.hue);
-      ctx.globalAlpha = alpha;
+      ctx.globalAlpha = alpha * this.impactGain;
       if (sprite) {
         const drawR = radius * 2.2;
         ctx.drawImage(sprite, p.x - drawR, p.y - drawR, drawR * 2, drawR * 2);
@@ -1830,9 +2051,24 @@ export class NeonRenderer {
         ctx.save();
         ctx.translate(f.x, f.y);
         ctx.rotate(f.rot);
-        ctx.globalAlpha = alpha;
+        ctx.globalAlpha = alpha * this.impactGain;
         ctx.drawImage(sprite, -drawSize * 0.5, -drawSize * 0.5, drawSize, drawSize);
         ctx.restore();
+      }
+    }
+    if (this.heroEffects) {
+      // Retain the physical ball silhouette above even simultaneous laser,
+      // shield and shatter effects. The trajectory never depends on the FX.
+      ctx.globalCompositeOperation = 'source-over';
+      for (const ball of balls) {
+        if (!ball.active) continue;
+        ctx.globalAlpha = ball.isPhantom ? 0.82 : 1;
+        if (snapshot.protocol && ball.isOverdrive && !ball.isPhantom) {
+          drawChargedBall(ctx,ball,snapshot.starterCore,denseSwarm);
+          continue;
+        }
+        drawShotGlyph(ctx, snapshot.heroId, snapshot.equippedWeapon, snapshot.ballSkin,
+          ball, this.reduceFlashes ? 0 : this.time, denseSwarm);
       }
     }
     ctx.globalAlpha = 1;
@@ -1841,8 +2077,9 @@ export class NeonRenderer {
 
   private drawVignetteAndElectricRails(ctx: CanvasRenderingContext2D, snapshot: GameSnapshot): void {
     const isBoss = snapshot.bossTurnsLeft !== null;
-    const fever = clamp((snapshot.combo - 10) / 30, 0, 1);
-    const railHue = snapshot.combo >= 30 ? 45 : isBoss ? 345 : this.currentHeroHue;
+    const combo = this.heroEffects && snapshot.phase !== 'FIRING' ? 0 : snapshot.combo;
+    const fever = clamp((combo - 10) / 30, 0, 1);
+    const railHue = combo >= 30 ? 45 : isBoss ? 345 : this.currentHeroHue;
 
     // Cached subtle cinematic edge vignette
     if (!this.vignetteGrad) {
@@ -1871,7 +2108,7 @@ export class NeonRenderer {
     ctx.lineTo(BOARD_WIDTH - 2, LAUNCH_Y);
     ctx.stroke();
 
-    if (fever > 0.05 || isBoss) {
+    if (!this.reduceFlashes && (fever > 0.05 || isBoss)) {
       const intensity = Math.max(fever, isBoss ? 0.48 : 0);
       const sweepY = LAUNCH_Y - ((this.time * 360) % LAUNCH_Y);
       ctx.fillStyle = hsla(railHue, 100, 72, intensity * 0.34);
@@ -1881,11 +2118,58 @@ export class NeonRenderer {
       ctx.fillRect(0, sweepY - 28, 5.5, 56);
       ctx.fillRect(BOARD_WIDTH - 5.5, sweepY - 28, 5.5, 56);
     }
+
+    // A short landing mark at the empty bottom rail keeps a turn's outcome
+    // visible after cleanup, even when a fast finish resolves in one frame.
+    const landed = (this.time - this.turnCueAt) / 0.46;
+    if (this.heroEffects && landed < 1 && snapshot.phase === 'AIMING') {
+      ctx.save();
+      ctx.fillStyle = this.turnCue;
+      ctx.globalAlpha = (this.reduceFlashes ? 0.5 : 0.85) * (1 - landed);
+      const length = this.reduceFlashes ? 70 : 42 + 70 * landed;
+      ctx.fillRect(12, LAUNCH_Y + 6, length, 3.5);
+      ctx.fillRect(BOARD_WIDTH - 12 - length, LAUNCH_Y + 6, length, 3.5);
+      ctx.restore();
+    }
+    // Keep milestone feedback off the targets. Matching chevrons climb the
+    // two 16 px margins; the actual combo is already visible in the HUD.
+    const age = (this.time - this.railPulseAt) / 0.58;
+    if (this.heroEffects && age >= 0 && age < 1 && snapshot.phase === 'FIRING') {
+      const n = this.lastComboMilestone >= 200 ? 5 : this.lastComboMilestone >= 100 ? 4 : 3;
+      const y = this.reduceFlashes ? 296 : LAUNCH_Y - 87 - (1 - (1 - age) ** 2) * 450;
+      ctx.save();
+      ctx.lineWidth = 2.5;
+      ctx.lineJoin = 'round';
+      ctx.strokeStyle = n === 5 ? '#ff76bb' : n === 4 ? '#ffe267' : '#5df5dc';
+      for (let k = 0; k < n; k++) {
+        const top = y + k * 15;
+        ctx.globalAlpha = (1 - age * age) * (1 - k / (n + 1));
+        ctx.beginPath();
+        for (let side = 0; side < 2; side++) {
+          const x = side ? BOARD_WIDTH - 9 : 9;
+          ctx.moveTo(x - 4.5, top + 6); ctx.lineTo(x, top); ctx.lineTo(x + 4.5, top + 6);
+        }
+        ctx.stroke();
+      }
+      ctx.restore();
+    }
   }
 
   private readonly skillImages = new Map<string, HTMLImageElement>();
 
-  private drawFloatingTexts(ctx: CanvasRenderingContext2D, engine: GameEngine): void {
+  private hidesChargeOrBomb(tiles: Tile[], hasThreats: boolean, x: number, y: number, w: number, h: number): boolean {
+    for (const tile of tiles) {
+      if (tile.kind !== 'bomb' && tile.kind !== 'add_ball' && !tile.chargeTurns && tile.row < GRID_ROWS - 2) continue;
+      const tx = GRID_OFFSET_X + (tile.col + tile.widthCells / 2) * CELL_SIZE;
+      if (Math.abs(tx - x) >= w + 19) continue;
+      const ty = GRID_OFFSET_Y + tile.row * CELL_SIZE;
+      if ((tile.kind === 'bomb' || tile.kind === 'add_ball') && Math.abs(ty + CELL_SIZE / 2 - y) < h + 9) return true;
+      if (hasThreats && (tile.chargeTurns || pendingBreach(tile)) && Math.abs(ty + 9 - y) < h + 9) return true;
+    }
+    return false;
+  }
+
+  private drawFloatingTexts(ctx: CanvasRenderingContext2D, engine: GameEngine, hasThreats: boolean): void {
     const texts = engine.floatingTexts;
     ctx.save();
     ctx.textAlign = 'center';
@@ -1895,38 +2179,92 @@ export class NeonRenderer {
 
     let drawn = 0;
     let lastFontSize = -1;
-    const maxVisible = this.packedSwarm ? 12 : this.denseSwarm ? 24 : 36;
-    for (let i = 0; i < texts.length && drawn < maxVisible; i++) {
-      const ft = texts[i]!;
-      if (!ft.active) continue;
-      drawn++;
+    const mobile = this.heroEffects;
+    const maxVisible = mobile ? this.reducedEffects ? 4 : this.denseSwarm ? 6 : 10
+      : this.packedSwarm ? 12 : this.denseSwarm ? 24 : 36;
 
-      const maxLife = Math.max(0.001, ft.maxLife);
-      const t = 1 - clamp(ft.life / maxLife, 0, 1);
-      const pop = t < 0.16 ? 0.65 + (t / 0.16) * 0.54 : 1.19 - (t - 0.16) * 0.24;
-      const alpha = ft.life < maxLife * 0.35 ? clamp(ft.life / (maxLife * 0.35), 0, 1) : 1;
-      const fontSize = Math.round(13.5 * ft.scale * pop);
-
-      if (fontSize !== lastFontSize) {
-        ctx.font = `900 ${fontSize}px system-ui, -apple-system, sans-serif`;
-        lastFontSize = fontSize;
+    const minSize = mobile ? Math.min(18, Math.ceil(10 / this.scale)) : 0;
+    // Important status/bonus first, then critical, then ordinary hits. Never
+    // add the displayed damage numbers together: the engine samples them.
+    for (let pass = 0; pass < (mobile ? 3 : 1) && drawn < maxVisible; pass++) {
+      for (let i = 0; i < texts.length && drawn < maxVisible; i++) {
+        const ft = texts[i]!;
+        if (!ft.active || this.retired.has(ft)) continue;
+        const hit = !mobile ? 0 : ft.text.startsWith('-') ? 2 : /^(⚡|🔥)-/.test(ft.text) ? 1 : 0;
+        if (mobile && pass !== hit) continue;
+        const maxLife = Math.max(0.001, ft.maxLife);
+        const age = maxLife - ft.life;
+        const life = mobile && hit ? Math.min(maxLife, hit === 1 ? 0.45 : 0.32) : maxLife;
+        if (age >= life) continue;
+        const t = clamp(age / life, 0, 1);
+        const pop = this.reduceFlashes ? 1 : t < 0.16 ? 0.65 + (t / 0.16) * 0.54 : 1.19 - (t - 0.16) * 0.24;
+        const alpha = clamp((1 - t) / 0.35, 0, 1);
+        // Leave the lower HP pill and the row above it alone. Travel mostly
+        // inside the struck cell; duplicate events need no native text metrics.
+        const origin = ft.y - ft.vy * age + (hit === 1 && ft.text.startsWith('🔥-') ? 8 : 0);
+        if (hit && this.sealEcho.covers(ft.x, origin, this.time)) continue;
+        const lift = hit ? origin - (this.reduceFlashes ? 9 : 7 + t * 4) : ft.y;
+        if (hit) {
+          let duplicate = false;
+          for (let n = 0; n < drawn; n++) {
+            const slot = this.labelSlots[n]!;
+            if (Math.abs(ft.x - slot.x) < slot.w && Math.abs(lift - slot.y) < slot.h) {
+              duplicate = true;
+              break;
+            }
+          }
+          if (duplicate) continue;
+        }
+        const fontSize = Math.max(minSize, Math.round(13.5 * ft.scale * pop));
+        if (fontSize !== lastFontSize) {
+          ctx.font = `900 ${fontSize}px system-ui, -apple-system, sans-serif`;
+          lastFontSize = fontSize;
+        }
+        const size = ft.emblem ? fontSize * 1.62 : 0;
+        // A platform emoji can be a blank square, a tall full-color glyph or
+        // even a different width on each frame. Keep the number native.
+        const glyph = hit === 1 ? fontSize * .72 + 2 : 0;
+        const text = glyph ? ft.text.slice(ft.text.indexOf('-')) : ft.text;
+        const width = mobile || ft.emblem ? ctx.measureText(text).width + glyph : 0;
+        let x = ft.x, y = ft.y;
+        if (mobile) {
+          const extra = size > 0 ? size + 3 : 0;
+          const halfW = (width + extra) / 2 + 3;
+          const halfH = Math.max(size, fontSize) / 2 + 2;
+          const cx = clamp(ft.x, halfW + 7, BOARD_WIDTH - halfW - 7);
+          x = cx + extra / 2;
+          y = clamp(lift, GRID_OFFSET_Y + halfH, LAUNCH_Y - halfH);
+          if (hit && this.hidesChargeOrBomb(engine.board.tiles, hasThreats, cx, y, halfW, halfH)) continue;
+          let occupied = false;
+          for (let n = 0; n < drawn; n++) {
+            const slot = this.labelSlots[n]!;
+            if (Math.abs(cx - slot.x) < halfW + slot.w && Math.abs(y - slot.y) < halfH + slot.h) {
+              occupied = true;
+              break;
+            }
+          }
+          if (occupied) continue;
+          const slot = this.labelSlots[drawn]!;
+          slot.x = cx; slot.y = y; slot.w = halfW; slot.h = halfH;
+        }
+        drawn++;
+        if (ft.emblem) {
+          ctx.globalAlpha = alpha;
+          drawEmblem(ctx, ft.emblem, x - width / 2 - size - 3, y - size / 2, size);
+          ctx.globalAlpha = 1;
+        }
+        ctx.fillStyle = hsla(ft.hue, 100, 80, alpha);
+        if (drawn <= 18) {
+          ctx.strokeStyle = `rgba(5, 7, 18, ${(0.92 * alpha).toFixed(2)})`;
+          if (glyph) {
+            drawDamageGlyph(ctx, x - width / 2 + (glyph - 2) / 2, y, fontSize, ft.text.startsWith('🔥'));
+            x += glyph / 2;
+          }
+          ctx.strokeText(text, x, y);
+        }
+        ctx.fillText(text, x, y);
       }
-      if (ft.emblem) {
-        const size = fontSize * 1.62;
-        const left = ft.x - ctx.measureText(ft.text).width / 2 - size - 3;
-        ctx.globalAlpha = alpha;
-        drawEmblem(ctx, ft.emblem, left, ft.y - size / 2, size);
-        ctx.globalAlpha = 1;
-      }
-      if (drawn <= 18) {
-        ctx.strokeStyle = `rgba(5, 7, 18, ${(0.92 * alpha).toFixed(2)})`;
-        ctx.strokeText(ft.text, ft.x, ft.y);
-      }
-
-      ctx.fillStyle = hsla(ft.hue, 100, 80, alpha);
-      ctx.fillText(ft.text, ft.x, ft.y);
     }
-
     ctx.restore();
   }
 
@@ -1934,6 +2272,7 @@ export class NeonRenderer {
     if (this.flashAlpha <= 0.005) return;
 
     ctx.save();
+    if (this.heroEffects) ctx.globalAlpha = Math.min(0.76, this.impactGain);
     if (this.rainbowFlash > 0.01) {
       const grad = ctx.createLinearGradient(0, 0, BOARD_WIDTH, BOARD_HEIGHT);
       const a = (this.flashAlpha * 0.42).toFixed(3);
@@ -1948,4 +2287,27 @@ export class NeonRenderer {
     ctx.fillRect(0, 0, BOARD_WIDTH, BOARD_HEIGHT);
     ctx.restore();
   }
+}
+
+/** Shares the floating number's ink, outline, alpha, and collision bounds. */
+function drawDamageGlyph(c: CanvasRenderingContext2D, x: number, y: number, size: number, burn: boolean): void {
+  const r = size * .5;
+  c.beginPath();
+  if (burn) {
+    c.moveTo(x, y - r);
+    c.bezierCurveTo(x + .1*r, y - .5*r, x + .77*r, y, x + .58*r, y + .52*r);
+    c.bezierCurveTo(x + .26*r, y + 1.2*r, x - .84*r, y + .88*r, x - .65*r, y - .25*r);
+    c.lineTo(x - .35*r, y + .02*r);
+    c.quadraticCurveTo(x - .07*r, y - .34*r, x, y - r);
+  } else {
+    c.moveTo(x + .56*r, y - r);
+    c.lineTo(x - .69*r, y + .1*r);
+    c.lineTo(x - .08*r, y + .1*r);
+    c.lineTo(x - .56*r, y + r);
+    c.lineTo(x + .69*r, y - .11*r);
+    c.lineTo(x + .06*r, y - .11*r);
+  }
+  c.closePath();
+  c.stroke();
+  c.fill();
 }

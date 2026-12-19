@@ -1,4 +1,4 @@
-import { PERK_DEFS, SYNERGY_DEFS } from './perks';
+import { getSynergyProgress, PERK_DEFS, SYNERGY_DEFS } from './perks';
 import { CONTRACTS, OATHS, RELICS, TRAPS, type ProtocolNode } from './protocol';
 import type { GameSnapshot, PerkId, Tile } from './types';
 
@@ -415,7 +415,7 @@ export function analyzeDefeat(snapshot: GameSnapshot): DefeatAnalysis {
     return {
       headline: p ? `逆火 ${p.heat} 热通关` : '胜利通关',
       cause: p ? `${p.turns} 发通关 · 剩 ${snapshot.coreHealth} 血 ${snapshot.coreShield} 盾` : '成功通关！',
-      tips: ['可挑战更高热力或切换核心领悬赏'],
+      tips: [p?.config.edition?'可以重打同一种子，换一路试试':'可挑战更高热力或切换核心领悬赏'],
     };
   }
 
@@ -438,6 +438,10 @@ export function analyzeDefeat(snapshot: GameSnapshot): DefeatAnalysis {
     headline = `未拆高危印 (${trapSrc})`;
     cause = '回合末机关触发扣防';
     tips.push('炸弹/熔岩必须第一顺位击碎');
+  } else if (sources.some(s => s.includes('连锁警报'))) {
+    headline = '连锁警报击穿防线';
+    cause = '本轮没断开任何链锁，损失 1 点防御';
+    tips.push('先打同字母的「线」，或借墙撞「锁」');
   } else if (sources.some(s => s.includes('超载反噬'))) {
     headline = '超载反噬致死';
     cause = '没打死带标怪抵消反噬';
@@ -467,36 +471,32 @@ export function analyzeDefeat(snapshot: GameSnapshot): DefeatAnalysis {
 
 export function getPerkSynergyHint(snapshot: GameSnapshot, perkId: PerkId): string | null {
   const current = snapshot.perks[perkId] ?? 0;
-  const next = Math.min(current + 1, PERK_DEFS[perkId].maxStacks);
-
+  const next = { ...snapshot.perks, [perkId]: Math.min(current + 1, PERK_DEFS[perkId].maxStacks) };
+  let hint: string | null = null;
   for (const syn of Object.values(SYNERGY_DEFS)) {
+    if (syn.keyPerk !== perkId && !syn.supportPerks.includes(perkId)) continue;
     if (snapshot.activeSynergies.includes(syn.id)) continue;
-    const isKey = syn.keyPerk === perkId;
-    const isSup = syn.supportPerks.includes(perkId);
-    if (!isKey && !isSup) continue;
-
-    const keyStacks = isKey ? next : (snapshot.perks[syn.keyPerk] ?? 0);
-    const supStacks = syn.supportPerks.reduce(
-      (sum, pid) => sum + (pid === perkId ? next : (snapshot.perks[pid] ?? 0)),
-      0,
-    );
-    const total = keyStacks + supStacks;
-
-    if (keyStacks >= syn.minKeyStacks && supStacks >= syn.minSupportStacks && total >= syn.minTotalStacks) {
-      return `★ 立即觉醒【${syn.name}】`;
-    }
-    if (keyStacks > 0 || supStacks > 0) {
-      const needTotal = Math.max(0, syn.minTotalStacks - total);
-      const missingKey = keyStacks < syn.minKeyStacks ? `缺${PERK_DEFS[syn.keyPerk].name}` : '';
-      const missingSup = supStacks < syn.minSupportStacks
-        ? `缺${PERK_DEFS[syn.supportPerks[0]!].name}等`
-        : '';
-      const missing = [missingKey, missingSup].filter(Boolean).join('·');
-      if (missing) return `【${syn.name}】${missing}`;
-      if (needTotal > 0) return `【${syn.name}】差 ${needTotal} 层`;
+    // The engine requires ONE support to reach its level. Two different
+    // level-one supports count towards total stacks, not a level-two support.
+    const { keyStacks, bestSupport, supportTotal, active } = getSynergyProgress(next, syn);
+    if (active) return `★ 立即觉醒【${syn.name}】`;
+    // A later route can still awaken even when the first match cannot.
+    if (hint) continue;
+    const name = `【${syn.name}】`;
+    if (!keyStacks) {
+      hint = name + '缺' + PERK_DEFS[syn.keyPerk].name;
+    } else if (keyStacks < syn.minKeyStacks) {
+      hint = name + PERK_DEFS[syn.keyPerk].name + ' ' + keyStacks + '/' + syn.minKeyStacks;
+    } else if (!bestSupport) {
+      hint = name + '可配' + PERK_DEFS[syn.supportPerks[0]!].name + '等';
+    } else if (bestSupport < syn.minSupportStacks) {
+      const support = syn.supportPerks.find(id => snapshot.perks[id] === bestSupport) ?? perkId;
+      hint = name + PERK_DEFS[support].name + ' ' + bestSupport + '/' + syn.minSupportStacks;
+    } else {
+      hint = name + '差 ' + (syn.minTotalStacks - keyStacks - supportTotal) + ' 层';
     }
   }
-  return null;
+  return hint;
 }
 
 export function getContractSummaryList(): Array<{ id: string; name: string; heat: string; desc: string }> {

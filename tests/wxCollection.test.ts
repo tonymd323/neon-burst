@@ -190,3 +190,39 @@ describe('WeChat protocol cosmetics', () => {
     expect(new WxCollection().getNextBounty('thunder_core')).toBe(16);
   });
 });
+
+describe('wallet freshness and original receipts', () => {
+  const key = 'neon_burst_wx_frames_v1';
+  const saved = { crystals: 180, owned: [0, 1], equipped: 1, rewards: [] };
+  it('keeps the newer frame and balance when an older instance claims or tries to buy', () => {
+    memory.set(key, JSON.stringify(saved));
+    const a = new WxCollection(), b = new WxCollection();
+    expect(a.balance).toBe(180);
+    expect(b.equip(2)).toBe(true);
+    expect(a.grantCareerCrystals('combo_150', 5)).toBe(true);
+    expect(a.equipped).toBe(2);
+    expect(a.balance).toBe(35);
+    expect(b.equip(1)).toBe(false);
+    expect(b.balance).toBe(35);
+    expect(b.equip(1)).toBe(true);
+    expect(b.grantCareerCrystals('combo_150', 5)).toBe(true);
+    expect(new WxCollection().balance).toBe(35);
+  });
+  it('does not replace unrecognised or unreadable balances, even on a new run', () => {
+    for (const raw of ['{', JSON.stringify({ ...saved, equipped: '1' }), JSON.stringify({ ...saved, careerClaimReceipts: {} })]) {
+      memory.set(key, raw);
+      const c = new WxCollection();
+      expect(c.grantCareerCrystals('combo_150', 5)).toBe(false);
+      expect(c.grantRun(snapshot(), 'real')).toBe(0);
+      expect(memory.get(key)).toBe(raw);
+    }
+    memory.set(key, JSON.stringify(saved));
+    vi.stubGlobal('wx', { ...wx, getStorageSync: () => { throw Error('unavailable'); } });
+    const c = new WxCollection();
+    expect(c.grantCareerCrystals('combo_150', 5)).toBe(false);
+    expect(memory.get(key)).toBe(JSON.stringify(saved));
+    vi.stubGlobal('wx', wx);
+    expect(c.grantCareerCrystals('combo_150', 5)).toBe(true);
+    expect(c.balance).toBe(185);
+  });
+});

@@ -1055,11 +1055,12 @@ export function drawTileArtwork(
   time: number,
   bossTurnsLeft: number | null,
   atlas?: SpriteAtlas | null,
+  hitFlashScale = 1,
 ): void {
   const hw = w * 0.5;
   const hh = h * 0.5;
   const hue = computeBrickHue(tile);
-  const flash = clamp(tile.hitFlash, 0, 1);
+  const flash = clamp(tile.hitFlash * hitFlashScale, 0, 1);
 
   if (tile.kind === 'square') {
     drawSquareMonsterTile(ctx, tile, hw, hh, w, h, hue, flash, time, atlas);

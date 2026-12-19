@@ -42,12 +42,13 @@ export function drawChargedBall(c: Ctx, b: Ball, core: Core, simple: boolean) {
 export class OverdriveArt {
   private burst: {x:number;y:number;core:Core;start:number}|null=null;
   private cast = -10;
+  reset() { this.burst=null; this.cast=-10; }
   prime(now:number) { this.cast=now; }
   impact(x:number,y:number,core:Core,now:number) { this.burst={x,y,core,start:now}; }
 
   draw(c:Ctx, s:GameSnapshot, now:number, simple:boolean) {
     if (!s.protocol || (s.phase!=='AIMING' && s.phase!=='FIRING')) {
-      this.burst=null; this.cast=-10; return;
+      this.reset(); return;
     }
     if (s.overdriveBoost) {
       const p=coreLight(s.starterCore);

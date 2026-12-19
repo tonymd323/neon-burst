@@ -412,7 +412,14 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
     thunderEngine.startGame('roguelite', { promptStarter: true });
     thunderEngine.selectStarterCore('thunder_core');
 
-    // Dense ceiling to quickly fill 100% Overdrive charge
+    // These are cast-effect checks, not a random survival campaign. A full
+    // meter can survive a legitimate GAME_OVER, when casting is not allowed.
+    const fullyChargeInAim = (engine: GameEngine): void => {
+      expect(engine.getSnapshot().phase).toBe('AIMING');
+      const meter = engine as unknown as { chargeOverdrive: (gain: number) => void };
+      meter.chargeOverdrive(300);
+      expect(engine.getSnapshot()).toMatchObject({phase: 'AIMING', overdriveReady: true, overdriveCharge: 100});
+    };
     thunderEngine.board.tiles.length = 0;
     let id = 800;
     for (let r = 2; r <= 4; r++) {
@@ -420,20 +427,7 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
         thunderEngine.board.tiles.push(makeTile({ id: id++, kind: 'square', col: c, row: r, hp: 500, maxHp: 500 }));
       }
     }
-    let guard = 0;
-    while (!thunderEngine.getSnapshot().overdriveReady && guard < 20) {
-      guard++;
-      const s = thunderEngine.getSnapshot();
-      thunderEngine.updateAim(s.launchX + 20, LAUNCH_Y - 140);
-      thunderEngine.launchAim();
-      let st = 0;
-      while (thunderEngine.getSnapshot().phase === 'FIRING' && st < 900) {
-        thunderEngine.update(0.016);
-        st++;
-      }
-      resolveIntermissionChoices(thunderEngine);
-    }
-    expect(thunderEngine.getSnapshot().overdriveReady).toBe(true);
+    fullyChargeInAim(thunderEngine);
     thunderEvents.length = 0;
     expect(thunderEngine.activateOverdrive()).toBe(true);
     expect(thunderEvents.filter((e) => e.type === 'laser_fire').length).toBeGreaterThanOrEqual(3);
@@ -448,20 +442,7 @@ describe('Roguelike Defeat Conditions, Boss Timer & Stepped Progression', () => 
         fusionEngine.board.tiles.push(makeTile({ id: id++, kind: 'square', col: c, row: r, hp: 500, maxHp: 500 }));
       }
     }
-    guard = 0;
-    while (!fusionEngine.getSnapshot().overdriveReady && guard < 20) {
-      guard++;
-      const s = fusionEngine.getSnapshot();
-      fusionEngine.updateAim(s.launchX - 20, LAUNCH_Y - 140);
-      fusionEngine.launchAim();
-      let st = 0;
-      while (fusionEngine.getSnapshot().phase === 'FIRING' && st < 900) {
-        fusionEngine.update(0.016);
-        st++;
-      }
-      resolveIntermissionChoices(fusionEngine);
-    }
-    expect(fusionEngine.getSnapshot().overdriveReady).toBe(true);
+    fullyChargeInAim(fusionEngine);
     // Leave 1 controlled bomb to verify detonation + 2 newly air-dropped bombs
     fusionEngine.board.tiles = fusionEngine.board.tiles.filter((t) => t.kind !== 'bomb');
     fusionEngine.board.tiles.push(makeTile({ id: id++, kind: 'bomb', col: 0, row: 1, hp: 5, maxHp: 5 }));
