@@ -5,7 +5,7 @@ import { drawNewPracticeMark, type NewPracticeMark, type SixBestReceipt } from '
 import { pendingBreach } from '../practice/p2/game/board';
 import { CELL_SIZE, GRID_COLS, GRID_OFFSET_X, GRID_OFFSET_Y,
   type GameSnapshot, type SixWavePracticeSnapshot, type Tile } from '../practice/p2/game/types';
-import { type WxHudLayout } from './wxHud';
+import type { WxHudLayout } from './wxHud';
 import { action, box, label, type AddHit } from './wxViews';
 
 /** Read-only short-run state; no account, storage or award API here. */

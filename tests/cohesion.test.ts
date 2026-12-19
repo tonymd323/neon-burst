@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import { GameEngine } from '../src/game/engine';
-import { PREVIEW_KEY, isOldGameplayKey, previewStore } from '../src/minigame/cohesionPolicy';
+import { PREVIEW_KEY, TRIAL_KEY, isOldGameplayKey, previewStore } from '../src/minigame/cohesionPolicy';
 import { GuestPress } from '../src/minigame/wxGuestPress';
 import { WxMilestones, markForResult } from '../src/minigame/wxMilestones';
 import { enablePrivateWxStorage } from '../src/minigame/wxStorage';
@@ -37,6 +37,19 @@ describe('cohesion storage and game contracts',()=>{
   expect(m.get(rank)).toEqual('SAVED_RANK');
   safe.setStorageSync(rank,'');
   expect(safe.getStorageSync(rank)).toEqual('');
+ });
+ it('isolates trial checkpoint reads, writes and deletes from both other builds', () => {
+   const key = 'neon_burst_wx_checkpoint_v1';
+   const saves = new Map([[key, 'LIVE'], [PREVIEW_KEY + key, 'PREVIEW']]);
+   const trial = previewStore(k => saves.get(k), (k, v) => saves.set(k, v), 'trial');
+   expect(trial.getStorageSync(key)).toBe('');
+   trial.setStorageSync(key, 'TRIAL');
+   expect(saves.get(TRIAL_KEY + key)).toBe('TRIAL');
+   expect(trial.getStorageSync(key)).toBe('TRIAL');
+   trial.removeStorageSync(key);
+   expect(trial.getStorageSync(key)).toBe('');
+   expect(saves.get(key)).toBe('LIVE');
+   expect(saves.get(PREVIEW_KEY + key)).toBe('PREVIEW');
  });
  it('detects silent native write rejection',()=>{
   const safe=previewStore(k=>k===rank?'OLD':'',()=>{});

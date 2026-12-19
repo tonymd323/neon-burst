@@ -3,7 +3,7 @@ import { createDefaultMetaState, EQUIP_LIST, HERO_LIST } from '../src/game/meta'
 import { CONTRACTS, PRESETS, protocolEnemies, protocolHeat, type ProtocolConfig } from '../src/game/protocol';
 import { recommendPerk, recommendRemodel } from '../src/game/recommend';
 import { isSolidTile } from '../src/game/board';
-import type { EquipId, GameEvent, HeroId, StarterCoreId } from '../src/game/types';
+import { CELL_SIZE, GRID_OFFSET_X, GRID_OFFSET_Y, type BossEventId, type EquipId, type GameEvent, type HeroId, type StarterCoreId } from '../src/game/types';
 
 const CORES: StarterCoreId[] = ['thunder_core', 'phantom_core', 'fusion_core'];
 
@@ -104,7 +104,7 @@ function simulateRun(opts: {
       hero: opts.hero ?? opts.protocolConfig?.hero ?? 'inkling_ace',
       weapon: opts.weapon ?? opts.protocolConfig?.weapon ?? 'splat_nozzle',
     };
-    e.startProtocol(cfg);
+    if (!e.startProtocol(cfg)) throw new Error('Rejected audit config ' + JSON.stringify(cfg));
     e.selectStarterCore(opts.core);
     return driveEngine(e, () => { const v = waveHitDmg; waveHitDmg = 0; return v; }, () => totalDamageTaken, damageBySource);
   }
@@ -144,7 +144,7 @@ function driveEngine(
       continue;
     }
     if (s.phase === 'EVENT_SELECT') {
-      const order = ['core_expand', 'circuit_overclock', 'forge_anvil', 'nano_repair'];
+      const order: BossEventId[] = ['core_expand', 'circuit_overclock', 'forge_anvil', 'nano_repair'];
       const pick = order.find(id => s.eventChoices.some(c => c.id === id)) ?? s.eventChoices[0]!.id;
       e.selectBossEvent(pick);
       continue;
@@ -199,8 +199,8 @@ function driveEngine(
           .sort((a, b) => b.row - a.row || b.hp - a.hp)[0] ??
         e.board.tiles[0];
 
-      let x = target ? 16 + (target.col + target.widthCells * 0.5) * 46 : 200;
-      const y = target ? 54 + (target.row + target.heightCells * 0.5) * 46 : 160;
+      let x = target ? GRID_OFFSET_X + (target.col + target.widthCells * 0.5) * CELL_SIZE : 200;
+      const y = target ? GRID_OFFSET_Y + (target.row + target.heightCells * 0.5) * CELL_SIZE : 160;
       const needBank =
         (boss && s.wave === 5 && (!s.protocol || s.protocol.bossTurn % 2 === 0)) ||
         Boolean(s.protocol && ((s.protocol.config.levels.magnet || 0) >= 2 || (target && s.protocol.armor.includes(target.id))));
@@ -211,7 +211,7 @@ function driveEngine(
       e.updateAim(x, y);
       if (!e.launchAim()) {
         e.updateAim(e.getSnapshot().launchX, 90);
-        e.launchAim();
+        if (!e.launchAim()) throw new Error('Audit bot could not launch on wave ' + w);
       }
       turns++;
       if (isBoss) bossTurns[w] = (bossTurns[w] ?? 0) + 1;
@@ -251,6 +251,9 @@ function driveEngine(
   }
 
   const end = e.getSnapshot();
+  if (!turns || !['VICTORY_PROMPT', 'GAME_OVER'].includes(end.phase)) {
+    throw new Error('Incomplete simulation at wave ' + end.wave + ' (' + end.phase + '), seed ' + end.protocol?.seed);
+  }
   return {
     victory: end.victoryAchieved,
     finalWave: end.wave,
@@ -272,6 +275,7 @@ function driveEngine(
 
 function summarizeBatch(label: string, runs: RunTelemetry[]) {
   const n = runs.length;
+  if (!n) throw new Error('No runs for ' + label);
   const wins = runs.filter(r => r.victory).length;
   const avgWave = runs.reduce((s, r) => s + r.finalWave, 0) / n;
   const avgTurns = runs.reduce((s, r) => s + r.turns, 0) / n;
@@ -294,7 +298,7 @@ function summarizeBatch(label: string, runs: RunTelemetry[]) {
   }
 
   return {
-    label,
+    label, runs: n, wins,
     winRate: +(wins / n * 100).toFixed(1),
     avgWave: +avgWave.toFixed(1),
     avgTurns: +avgTurns.toFixed(1),
@@ -311,43 +315,48 @@ function avgOf(arr: number[]): number {
   return arr.length ? arr.reduce((a, b) => a + b, 0) / arr.length : 0;
 }
 
-const SEEDS_30 = Array.from({ length: 30 }, (_, i) => (Number(process.env.AUDIT_SEED) || 101) + i * 37);
+const firstSeed = Number(process.env.AUDIT_SEED ?? 101);
+const seedCount = Number(process.env.AUDIT_SEED_COUNT ?? 30);
+const stride = 37;
+if (!Number.isInteger(seedCount) || seedCount < 1 || seedCount > 30 ||
+    !Number.isInteger(firstSeed) || firstSeed < 0 || firstSeed + stride * (seedCount - 1) > 0xffffffff) {
+  throw new Error('Expected AUDIT_SEED_COUNT 1..30 and unsigned 32-bit seeds');
+}
+const seeds = Array.from({ length: seedCount }, (_, i) => firstSeed + i * stride);
+const sample = { seeds, cores: CORES, timestep: 1 / 40, strategy: 'audit-bot-v1' };
 
-// 1. Ladder Comparison: Crisis I..V (Lv.1 & Lv.3) + Protocol Presets (0, naked 0, 8, 16, 32, 40)
+// Compare the same seeds and cores across every tier and every preset.
 const ladderResults = [];
 for (const tier of [1, 2, 3, 4, 5]) {
-  const runs = SEEDS_30.flatMap(seed => CORES.map(core => simulateRun({ isProtocol: false, crisisTier: tier, metaLv3: false, core, seed })));
+  const runs = seeds.flatMap(seed => CORES.map(core => simulateRun({ isProtocol: false, crisisTier: tier, metaLv3: false, core, seed })));
   ladderResults.push(summarizeBatch(`Crisis_${tier}_Lv1`, runs));
 }
 {
-  const runs = SEEDS_30.flatMap(seed => CORES.map(core => simulateRun({ isProtocol: false, crisisTier: 5, metaLv3: true, core, seed })));
+  const runs = seeds.flatMap(seed => CORES.map(core => simulateRun({ isProtocol: false, crisisTier: 5, metaLv3: true, core, seed })));
   ladderResults.push(summarizeBatch(`Crisis_5_Lv3`, runs));
 }
 
-const protoConfigs: Array<[string, ProtocolConfig]> = [
-  ['Proto_0_Buffed(初燃)', PRESETS[0]!.config],
-  ['Proto_0_Naked(裸0热)', { levels: {}, buffs: [] }],
-  ['Proto_8(灼热)', PRESETS[1]!.config],
-  ['Proto_16(炼狱)', PRESETS[2]!.config],
-  ['Proto_24(熔潮)', PRESETS[3]!.config],
-  ['Proto_32(奇点)', PRESETS[4]!.config],
-  ['Proto_40(极境)', PRESETS[5]!.config],
-];
+const protoConfigs: Array<[string, ProtocolConfig]> = PRESETS.map(({name, config}, i) => [
+  'Proto_' + protocolHeat(config) + (i === 0 ? '_Buffed' : '') + '(' + name + ')', config,
+]);
+protoConfigs.splice(1, 0, ['Proto_0_Naked(裸0热)', { levels: {}, buffs: [] }]);
 
 const protoRunsCache: Record<string, RunTelemetry[]> = {};
 for (const [name, cfg] of protoConfigs) {
-  const runs = SEEDS_30.flatMap(seed => CORES.map(core => simulateRun({ isProtocol: true, protocolConfig: cfg, core, seed })));
+  const runs = seeds.flatMap(seed => CORES.map(core => simulateRun({ isProtocol: true, protocolConfig: cfg, core, seed })));
   protoRunsCache[name] = runs;
   ladderResults.push(summarizeBatch(`${name}[${protocolHeat(cfg)}H]`, runs));
 }
 
-if (process.env.LADDER_ONLY) {
-  console.log(JSON.stringify({ladderResults}, null, 2));
+if (process.env.LADDER_ONLY === '1') {
+  console.log(JSON.stringify({ sample, ladderResults }, null, 2));
   process.exit(0);
 }
 
 // 2. Wave-by-wave curve on Proto_16(炼狱)
-const p16Runs = protoRunsCache['Proto_16(炼狱)']!;
+const preset16 = protoConfigs.find(([, cfg]) => protocolHeat(cfg) === 16);
+if (!preset16) throw new Error('The 16-heat audit baseline is missing');
+const p16Runs = protoRunsCache[preset16[0]]!;
 const waveCurve = [];
 for (let w = 1; w <= 15; w++) {
   const ehps = p16Runs.map(r => r.waveSpawnEhp[w]).filter((v): v is number => v !== undefined);
@@ -363,8 +372,8 @@ for (let w = 1; w <= 15; w++) {
 }
 
 // 3. Individual Contract Marginal Impact (from Naked 0-Heat baseline, 20 seeds x 3 cores = 60 runs)
-const SEEDS_20 = SEEDS_30.slice(0, 20);
-const base0Runs = SEEDS_20.flatMap(seed => CORES.map(core => simulateRun({ isProtocol: true, protocolConfig: { levels: {}, buffs: [] }, core, seed })));
+const comparisonSeeds = seeds.slice(0, 20);
+const base0Runs = comparisonSeeds.flatMap(seed => CORES.map(core => simulateRun({ isProtocol: true, protocolConfig: { levels: {}, buffs: [] }, core, seed })));
 const base0Summary = summarizeBatch('Base0', base0Runs);
 
 const contractAudits = [];
@@ -372,7 +381,7 @@ for (const c of CONTRACTS) {
   const maxLv = c.heat.length;
   const maxHeat = c.heat[maxLv - 1]!;
   const cfg: ProtocolConfig = { levels: { [c.id]: maxLv }, buffs: [] };
-  const runs = SEEDS_20.flatMap(seed => CORES.map(core => simulateRun({ isProtocol: true, protocolConfig: cfg, core, seed })));
+  const runs = comparisonSeeds.flatMap(seed => CORES.map(core => simulateRun({ isProtocol: true, protocolConfig: cfg, core, seed })));
   const sum = summarizeBatch(c.name, runs);
   const dWin = +(sum.winRate - base0Summary.winRate).toFixed(1);
   const dDmg = +(sum.avgDmgTaken - base0Summary.avgDmgTaken).toFixed(2);
@@ -392,14 +401,14 @@ for (const c of CONTRACTS) {
 
 // 4. Core / Hero / Weapon dispersion at 16 Heat (20 seeds)
 const coreAudit = CORES.map(core => {
-  const runs = SEEDS_20.map(seed => simulateRun({ isProtocol: true, protocolConfig: PRESETS[2]!.config, core, seed }));
+  const runs = comparisonSeeds.map(seed => simulateRun({ isProtocol: true, protocolConfig: preset16[1], core, seed }));
   const s = summarizeBatch(core, runs);
   return { core, winRate: s.winRate, avgDmgTaken: s.avgDmgTaken, avgTurns: s.avgTurns, boss15Turns: s.bossTurns.w15 };
 });
 
 const heroAudit = HERO_LIST.map(h => {
-  const runs = SEEDS_20.slice(0, 12).flatMap(seed => CORES.map(core =>
-    simulateRun({ isProtocol: true, protocolConfig: PRESETS[2]!.config, core, seed, hero: h.id }),
+  const runs = comparisonSeeds.slice(0, 12).flatMap(seed => CORES.map(core =>
+    simulateRun({ isProtocol: true, protocolConfig: preset16[1], core, seed, hero: h.id }),
   ));
   const s = summarizeBatch(h.name, runs);
   return { id: h.id, name: h.name, winRate: s.winRate, avgDmgTaken: s.avgDmgTaken };
@@ -407,14 +416,15 @@ const heroAudit = HERO_LIST.map(h => {
 
 const weapons = EQUIP_LIST.filter(eq => eq.slot === 'weapon');
 const weaponAudit = weapons.map(w => {
-  const runs = SEEDS_20.slice(0, 12).flatMap(seed => CORES.map(core =>
-    simulateRun({ isProtocol: true, protocolConfig: PRESETS[2]!.config, core, seed, weapon: w.id }),
+  const runs = comparisonSeeds.slice(0, 12).flatMap(seed => CORES.map(core =>
+    simulateRun({ isProtocol: true, protocolConfig: preset16[1], core, seed, weapon: w.id }),
   ));
   const s = summarizeBatch(w.name, runs);
   return { id: w.id, name: w.name, winRate: s.winRate, avgDmgTaken: s.avgDmgTaken };
 });
 
 console.log(JSON.stringify({
+  sample: { ...sample, comparisonSeeds, equipmentSeeds: comparisonSeeds.slice(0, 12) },
   ladderResults,
   waveCurve,
   base0Summary,

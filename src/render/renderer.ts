@@ -1,5 +1,5 @@
-import { COHESION } from '../minigame/cohesionPolicy';
-import { leadGuide } from './leadGuide';
+import { COHESION } from '../buildFlags';
+import type { leadGuide } from './leadGuide';
 import { ZenInk } from './zenInk';
 import { courtLight, type CourtLook } from './cohesionArt';
 import { OverdriveArt, coreLight, drawChargedBall } from './overdriveArt';
@@ -291,7 +291,7 @@ export class NeonRenderer {
 
   private readonly starMotes: StarMote[];
 
-  constructor(canvas: HTMLCanvasElement) {
+  constructor(canvas: HTMLCanvasElement, private readonly aimGuide?: typeof leadGuide) {
     this.canvas = canvas;
     this.ctx = canvas.getContext('2d', { alpha: false }) ?? canvas.getContext('2d');
     this.atlas = createSpriteAtlas();
@@ -1608,7 +1608,7 @@ export class NeonRenderer {
     snapshot: GameSnapshot,
   ): void {
     if (snapshot.phase !== 'AIMING' || !engine.aimPreview.valid) return;
-    const guide = COHESION ? leadGuide(engine.aimPreview, snapshot, engine.board.tiles) : undefined;
+    const guide = this.aimGuide?.(engine.aimPreview, snapshot, engine.board.tiles);
     const pts = guide?.points ?? engine.aimPreview.points;
     if (pts.length < 2) return;
     const radius = guide?.radius ?? BALL_RADIUS;

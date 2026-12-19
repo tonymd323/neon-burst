@@ -118,10 +118,11 @@ import {
 
 import {
   type ProtocolConfig, type ProtocolChoice, type ProtocolState, createProtocol, protocolError,
-  WX_TRIAL, protocolRoll, protocolHeat, protocolIncome, protocolEnemies, sampleProtocol, setupProtocolWave,
+  hasProtocolAccess, canRestoreProtocol, protocolIncome, protocolEnemies, setupProtocolWave,
   setupProtocolNodes, routeChoices, TRAPS, RELICS, OATHS, PRESETS,
 } from './protocol';
-import { WX_SIEGE,SIEGE_EDITION,makeSiegePlan,siegeLimit,siegeLinkLive,validSiegePlan } from './protocolSiege';
+import { protocolRoll, sampleProtocol } from './protocolRandom';
+import { WX_SIEGE,SIEGE_EDITION,makeSiegePlan,siegeLimit,siegeLinkLive } from './protocolSiege';
 
 const MUTED_STORAGE_KEY = 'neon_burst_muted';
 
@@ -823,7 +824,7 @@ export class GameEngine {
   }
 
   startProtocol(config: ProtocolConfig): boolean {
-    if (!this.protocolUnlocked && !(WX_TRIAL && config.practice)) return false;
+    if (!hasProtocolAccess(config, this.protocolUnlocked)) return false;
     return this.beginProtocol(config);
   }
 
@@ -4491,11 +4492,7 @@ export class GameEngine {
           !Number.isInteger(s.totalBalls) || s.totalBalls < 1 || !s.perks ||
           !Array.isArray(s.circuitSlots) || s.circuitSlots.length !== 3 ||
           !Array.isArray(data.drinks) || !Array.isArray(data.synergies) ||
-          (s.protocol && ((!this.protocolUnlocked && !(WX_TRIAL && s.protocol.config?.practice)) || s.wave > 15 || !s.protocol.config ||
-            protocolError(s.protocol.config) || s.protocol.heat !== protocolHeat(s.protocol.config) ||
-            !Array.isArray(s.protocol.nodes) || !Array.isArray(s.protocol.choices) ||
-            (s.protocol.siege!==undefined&&s.protocol.config.edition!==SIEGE_EDITION) ||
-            !validSiegePlan(s.protocol.siege,s.wave))) ||
+          (s.protocol && !canRestoreProtocol(s.protocol, s.wave, this.protocolUnlocked)) ||
           (s.phase === 'PROTOCOL_SELECT' && !s.protocol?.choices.length) ||
           GameEngine.savedFields.some(k => !Object.prototype.hasOwnProperty.call(s, k)) ||
           !this.board.restoreCheckpoint(data.board)) return false;

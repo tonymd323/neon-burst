@@ -1,4 +1,5 @@
-import { COHESION,previewStore,privateSampleActive } from './cohesionPolicy';
+import { ISOLATED_STORAGE, WX_TRIAL } from '../buildFlags';
+import { previewStore, privateSampleActive } from './cohesionPolicy';
 
 export interface WxTouch {
   identifier: number;
@@ -189,7 +190,7 @@ const localApi = [
 ] as const;
 export function getWx(): WxApi | null {
   const raw = (globalThis as { wx?: WxApi }).wx ?? null;
-  if (!COHESION || !raw) return raw;
+  if (!ISOLATED_STORAGE || !raw) return raw;
   if (raw===previewSource && previewFacade) return previewFacade;
   const target: Record<string,unknown>={};
   const src=raw as unknown as Record<string,unknown>;
@@ -198,7 +199,7 @@ export function getWx(): WxApi | null {
     if (typeof value==='function') target[key]=value.bind(raw);
   }
   if (raw.getStorageSync && raw.setStorageSync) Object.assign(target,
-    previewStore(raw.getStorageSync.bind(raw),raw.setStorageSync.bind(raw)));
+    previewStore(raw.getStorageSync.bind(raw),raw.setStorageSync.bind(raw), WX_TRIAL ? 'trial' : 'preview'));
   previewSource=raw;
   previewFacade=Object.freeze(target) as unknown as WxApi;
   return previewFacade;
@@ -272,8 +273,8 @@ export function getSafeLayoutInsets(win: WxWindowInfo): {
 /** Bridges globalThis.localStorage to wx.*StorageSync when running in WeChat Minigame. */
 export function installWxStorageShim(): boolean {
   const wx = getWx();
-  if (!wx || typeof wx.getStorageSync !== 'function' || typeof wx.setStorageSync !== 'function') return !COHESION;
-  if (!COHESION && typeof globalThis.localStorage !== 'undefined') return true;
+  if (!wx || typeof wx.getStorageSync !== 'function' || typeof wx.setStorageSync !== 'function') return !ISOLATED_STORAGE;
+  if (!ISOLATED_STORAGE && typeof globalThis.localStorage !== 'undefined') return true;
 
   const memory = new Map<string, string>();
   const storage = {
@@ -318,7 +319,7 @@ export function installWxStorageShim(): boolean {
   };
 
   try {
-    if(COHESION){
+    if(ISOLATED_STORAGE){
       // Window.localStorage is normally a getter with no setter. A plain
       // assignment silently leaves the formal engine writing raw storage on
       // that host. Preserve the adapter's captured native Storage and expose
@@ -331,7 +332,7 @@ export function installWxStorageShim(): boolean {
     // Some native hosts seal the global but still permit replacing its value.
     try{(globalThis as { localStorage?: Storage }).localStorage=storage as Storage;}catch{/* unsupported host */}
   }
-  if(!COHESION)return true;
+  if(!ISOLATED_STORAGE)return true;
   try{return globalThis.localStorage===(storage as Storage);}
   catch{return false;}
 }

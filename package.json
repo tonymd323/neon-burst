@@ -10,11 +10,24 @@
     "build:minigame:trial": "node scripts/build-minigame.mjs --trial",
     "preview": "vite preview",
     "test": "vitest run",
-    "deploy": "npm run build && bash scripts/deploy-pages.sh"
+    "deploy": "npm run build && bash scripts/deploy-pages.sh",
+    "check": "node scripts/factory.mjs check",
+    "build:minigame:siege": "node scripts/build-minigame.mjs --cohesion-preview --protocol-siege",
+    "audit:balance": "vite-node scripts/audit-balance.ts",
+    "factory": "node scripts/factory.mjs build",
+    "factory:verify": "node scripts/factory.mjs verify",
+    "factory:review": "node scripts/factory.mjs review",
+    "build:minigame:preview": "node scripts/build-minigame.mjs --cohesion-preview",
+    "build:minigame:social": "node scripts/build-minigame.mjs --cohesion-preview --wechat-social",
+    "build:minigame:siege-social": "node scripts/build-minigame.mjs --cohesion-preview --protocol-siege --wechat-social",
+    "factory:plan": "node scripts/factory-plan.mjs"
   },
   "devDependencies": {
+    "@types/node": "^24.19.5",
+    "esbuild": "^0.21.5",
     "typescript": "^5.6.3",
     "vite": "^5.4.10",
+    "vite-node": "2.1.9",
     "vitest": "^2.1.4"
   }
 }

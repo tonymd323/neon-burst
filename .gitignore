@@ -14,3 +14,6 @@ worker/.wrangler/
 /.agents/
 /minigame/project*.config.json
 /wechat-filing-materials/
+
+# Local WeChat builds and verification reports
+/.factory/

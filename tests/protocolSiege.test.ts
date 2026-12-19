@@ -124,6 +124,14 @@ describe('boss guards and restored in-flight boundaries',()=>{
   b.advanceRoguelikeTurn(undefined,false,false,0,true);
   expect(boss.hp).toBe(70);expect(boss.burnStacks).toBe(3);
  });
+ it.each([{levels: []}, {levels: 'bad'}, {practice: 'false'}, {practice: 1}])(
+  'rejects malformed settings at startup and restore %j', patch => {
+   const engine = prototype(old);
+   const saved = JSON.parse(engine.saveCheckpoint()!);
+   Object.assign(saved.state.protocol.config, patch);
+   expect(engine.startProtocol(saved.state.protocol.config)).toBe(false);
+   expect(engine.restoreCheckpoint(JSON.stringify(saved))).toBe(false);
+  });
  it('cold-restores one live boss threshold, never adds it to a classical checkpoint',()=>{
   const a=prototype(advanced), r=prototype(advanced);
   const edited=JSON.parse(a.saveCheckpoint()!);

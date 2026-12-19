@@ -1068,8 +1068,8 @@ export class WxCanvasHud {
       ctx.textBaseline = 'middle';
       ctx.fillStyle = '#7dffb3';
       ctx.font = `800 12px ${FONT_UI}`;
-      ctx.fillText(COHESION?'本机私测 · 旧存档只读':'微信登录', 89, topBarMid + 0.5);
-      if (!COHESION) setLogicalAuthRect(16, topBarY, 146, topBarH);
+      ctx.fillText(WX_TRIAL ? '本机试玩' : '微信登录', 89, topBarMid + 0.5);
+      if (!WX_TRIAL) setLogicalAuthRect(16, topBarY, 146, topBarH);
     }
 
     traceRoundedRect(ctx, 168, topBarY, 80, topBarH, 15);

@@ -1,0 +1,192 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import test from 'node:test';
+import { bundleOptions, parseBuild, profiles } from './minigame-build.mjs';
+import { checkGraph, compilePackage, reviewFiles, writePackage } from './factory/package.mjs';
+import { inventory, latestRun, publishRun, sourceInventory, verifyPackage, verifySource } from './factory/evidence.mjs';
+import { validateAsset } from './factory/assets.mjs';
+import { launch } from './factory/runtime.mjs';
+import { impact } from './factory/impact.mjs';
+
+const preview = '--cohesion-preview';
+const siege = '--protocol-siege';
+const social = '--wechat-social';
+const trial = '--trial';
+const matrix = {
+  release: [], trial: [trial], preview: [preview], siege: [preview, siege],
+  social: [preview, social], 'siege-social': [preview, siege, social],
+};
+
+function scratch(t) {
+  const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'neon-')));
+  t.after(() => fs.rmSync(dir, { recursive: true }));
+  return dir;
+}
+
+test('only supported profiles can be selected', () => {
+  assert.deepEqual(profiles.map(item => item.name), Object.keys(matrix));
+  for (const args of [[trial, preview], [social], [siege], [trial, siege],
+    [preview, '--force-assets'], [trial, '--force-assets'], ['--protcol-siege'], ['--trial=false'], ['release']]) {
+    assert.throws(() => parseBuild(args), args.join(' '));
+  }
+});
+
+for (const [name, args] of Object.entries(matrix)) {
+  test('entry and flags: ' + name, () => {
+    const profile = parseBuild(args.toReversed());
+    assert.equal(profile.name, name);
+    const options = bundleOptions(profile);
+    assert.deepEqual(options.define, {
+      __WX_TRIAL__: String(args.includes(trial)),
+      __WX_COHESION__: String(args.includes(preview)),
+      __WX_SIEGE__: String(args.includes(siege)),
+      __WX_SOCIAL__: String(args.includes(social)),
+      'process.env.NODE_ENV': '"production"',
+    });
+    assert.equal(options.entryPoints.game, 'src/minigame/' + (args.includes(preview) ? 'preview' : 'main') + '.ts');
+    assert.equal(!!options.entryPoints['openDataContext/index'], args.includes(social));
+  });
+}
+
+test('rejects forbidden runtime dependencies', () => {
+  const release = parseBuild([]);
+  const edge = (from, to) => ({ ['src/' + from]: { imports: [{ path: 'src/' + to }] } });
+  assert.throws(() => checkGraph(edge('game/engine.ts', 'minigame/wxShim.ts'), release));
+  assert.throws(() => checkGraph(edge('render/renderer.ts', 'minigame/wxHud.ts'), release));
+  assert.throws(() => checkGraph(edge('minigame/wxHud.ts', 'game/protocolRandom.ts'), release));
+  assert.throws(() => checkGraph(edge('game/protocolTutorial.ts', 'game/protocolRandom.ts'), release));
+  assert.throws(() => checkGraph(edge('practice/p2/game/board.ts', 'game/board.ts'), release));
+  assert.throws(() => checkGraph(edge('net/api.ts', 'game/types.ts'), release));
+});
+
+test('impact distinguishes live, practice, open data and shared dependencies', async () => {
+  const practice = await impact(['src/practice/p2/game/engine.ts']);
+  assert.deepEqual(practice.builds, ['preview', 'siege', 'social', 'siege-social']);
+  assert(practice.tests.includes('tests/wxPracticeDeck.test.ts'));
+  const friends = await impact(['src/minigame/openDataFriends.ts']);
+  assert.deepEqual(friends.builds, ['social', 'siege-social']);
+  const legacy = await impact(['src/minigame/openDataContext.js']);
+  assert.deepEqual(legacy.builds, ['release', 'trial', 'preview', 'siege']);
+  const audio = await impact(['./src/minigame/wxAudio.ts']);
+  assert.deepEqual(audio.builds, Object.keys(matrix));
+  assert(audio.tests.includes('tests/wxAudio.test.ts'));
+  assert(audio.manual.some(task => task.includes('静音')));
+});
+
+test('rejects truncated art, sound effects and music', () => {
+  for (const file of ['equip.png', 'court.jpg', 'hit.wav', 'bgm.m4a']) {
+    assert.throws(() => validateAsset(file, Buffer.alloc(64)));
+  }
+});
+
+test('rejects an altered, incomplete, linked or contaminated package', t => {
+  const dir = scratch(t);
+  const files = new Map([['game.js', Buffer.from('original')]]);
+  writePackage(dir, files);
+  verifyPackage(dir, files);
+  const target = path.join(dir, 'game.js');
+  fs.writeFileSync(target, 'modified');
+  assert.throws(() => verifyPackage(dir, files), /mismatch/);
+  fs.unlinkSync(target);
+  assert.throws(() => verifyPackage(dir, files), /missing/);
+  writePackage(dir, files);
+  fs.writeFileSync(path.join(dir, 'private.key'), 'fixture');
+  assert.throws(() => verifyPackage(dir, files), /Unexpected/);
+  fs.symlinkSync(target, path.join(dir, 'shortcut'));
+  assert.throws(() => verifyPackage(dir, files), /link/);
+});
+
+test('input inventory reports drift without including local credentials or generated projects', () => {
+  const source = sourceInventory();
+  verifySource(source);
+  const paths = Object.keys(source.files);
+  assert(paths.includes('src/minigame/main.ts') && paths.includes('tests/fixtures/d484d8d-weekly.json'));
+  assert(paths.includes('worker/src/validation.ts'));
+  assert(!paths.some(file => file.startsWith('.factory/') || file.endsWith('.key') || file.includes('project.config.json')));
+  assert(!paths.includes('minigame/game.js'));
+  delete source.files['src/game/engine.ts'];
+  source.sha256 = 'previous';
+  assert.throws(() => verifySource(source), /Inputs changed \(1\).*\n.*src\/game\/engine\.ts/);
+});
+
+test('publication preserves the previous run and detects report tampering', t => {
+  const root = scratch(t);
+  const stage = () => fs.mkdtempSync(path.join(root, '.stage-1-'));
+  const report = {
+    schema: 2, createdAt: new Date().toISOString(), node: process.version,
+    source: { revision: null, sha256: 'input' }, packages: {},
+    checks: { testFiles: 1, tests: 1, tooling: 1, simulation: { ladderResults: [{ runs: 3 }] } },
+  };
+  const previous = publishRun(stage(), report, root);
+  const bad = stage();
+  fs.writeFileSync(path.join(bad, 'report.json'), 'partial');
+  assert.throws(() => publishRun(bad, {}, root));
+  assert.equal(latestRun(root).dir, previous);
+  const next = publishRun(stage(), report, root);
+  assert.equal(latestRun(root).dir, next);
+  assert(fs.existsSync(previous));
+  const markdown = path.join(next, 'report.md');
+  const summary = fs.readFileSync(markdown);
+  fs.appendFileSync(markdown, 'changed');
+  assert.throws(() => latestRun(root), /Summary integrity/);
+  fs.writeFileSync(markdown, summary);
+  fs.appendFileSync(path.join(next, 'report.json'), ' ');
+  assert.throws(() => latestRun(root), /integrity/);
+});
+
+test('trial cannot replace a playable live checkpoint on the same device', async () => {
+  const storage = new Map();
+  const liveFiles = await compilePackage(parseBuild([]));
+  const live = launch(liveFiles, 375, 812, storage);
+  live.frame();
+  live.tap('禅意泼墨');
+  const before = new Map(storage);
+  assert(before.has('neon_burst_wx_checkpoint_v1'));
+  const trialFiles = await compilePackage(parseBuild([trial]));
+  const trialGame = launch(trialFiles, 375, 812, storage);
+  assert(trialGame.frame().includes('本机试玩'));
+  const start = trialGame.tap('逆火协议').find(text => text.startsWith('开始挑战'));
+  trialGame.tap(start);
+  trialGame.tap('雷霆超导核');
+  trialGame.events.Hide();
+  for (const [k, value] of before) assert.equal(storage.get(k), value, k);
+  for (const [files, mode] of [[liveFiles, '禅意泼墨'], [trialFiles, '逆火协议']]) {
+    const pause = launch(files, 375, 812, storage).frame();
+    assert(pause.includes('继续战斗') && pause.includes(mode));
+  }
+  assert.notEqual(inventory(liveFiles).sha256, inventory(trialFiles).sha256);
+});
+
+test('isolated builds cannot launch without an isolated store', async () => {
+  for (const args of [[trial], [preview]]) {
+    const files = await compilePackage(parseBuild(args));
+    const game = launch(files, 320, 620, new Map(), { noStorage: true });
+    assert(game.initialText.includes('此打开方式无法隔离存档'));
+    assert.equal(game.events.TouchStart, undefined);
+    assert.deepEqual(game.writes, []);
+  }
+});
+
+test('only a review copy can receive the AppID of a bound Mini Game', async t => {
+  const profile = parseBuild([trial]);
+  const files = await compilePackage(profile);
+  const source = scratch(t);
+  const config = 'project.config.json';
+  const bound = { compileType: 'game', appid: 'wx' + '0'.repeat(16), privateSetting: 'fixture' };
+  const project = path.join(source, config);
+  fs.writeFileSync(project, JSON.stringify(bound));
+  const unbound = reviewFiles(files, profile);
+  const copy = reviewFiles(files, profile, source);
+  assert.equal(JSON.parse(unbound.get(config)).appid, undefined);
+  assert.equal(JSON.parse(copy.get(config)).appid, bound.appid);
+  assert.equal(JSON.parse(copy.get(config)).privateSetting, undefined);
+  assert.equal(JSON.parse(files.get(config)).appid, 'touristappid');
+  for (const [file, data] of files) if (file !== config) assert(copy.get(file).equals(data));
+  assert.equal(fs.readFileSync(project, 'utf8'), JSON.stringify(bound));
+  for (const patch of [{ compileType: 'miniprogram' }, { appid: 'touristappid' }]) {
+    fs.writeFileSync(project, JSON.stringify({ ...bound, ...patch }));
+    assert.throws(() => reviewFiles(files, profile, source), /bound Mini Game/);
+  }
+});

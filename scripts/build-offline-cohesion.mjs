@@ -3,7 +3,7 @@ import { join, resolve } from 'node:path';
 import { createHash } from 'node:crypto';
 
 // One audited game.js. No second game loop or web-mode balance fork.
-const [input='minigame', output='Neon-Burst-Cohesion-Offline.html'] = process.argv.slice(2);
+const [input='.factory/dev/preview', output='Neon-Burst-Cohesion-Offline.html'] = process.argv.slice(2);
 const folder=resolve(input);
 const source=fs.readFileSync(join(folder,'game.js'),'utf8');
 const sha256=createHash('sha256').update(source).digest('hex');

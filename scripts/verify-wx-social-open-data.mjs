@@ -4,7 +4,7 @@ import vm from 'node:vm';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 
-const folder=path.resolve(process.argv[2]??'minigame');
+const folder=path.resolve(process.argv[2]??'.factory/dev/social');
 const js=fs.readFileSync(path.join(folder,'openDataContext/index.js'),'utf8');
 const sig=createHash('sha256').update(js).digest('hex');
 const modeKey={zen:'nb_best_zen',protocol:'nb_best_protocol',roguelite:'nb_best_roguelite'};

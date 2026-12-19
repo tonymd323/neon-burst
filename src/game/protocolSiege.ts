@@ -1,10 +1,10 @@
 /** Opt-in Reverse Fire rules. None of this rewrites ordinary/weekly runs.
  * "Siege" picks existing tiles, never adds HP, enemies or random draws. */
+import { WX_SIEGE } from '../buildFlags';
 import { BOARD_WIDTH, LAUNCH_Y, BALL_RADIUS, GRID_OFFSET_X, GRID_OFFSET_Y, CELL_SIZE, type Tile } from './types';
 import type { ProtocolState } from './protocol';
 
-declare const __WX_SIEGE__: boolean;
-export const WX_SIEGE = typeof __WX_SIEGE__ !== 'undefined' && __WX_SIEGE__;
+export { WX_SIEGE };
 export const SIEGE_EDITION = 'siege-v1' as const;
 type Side=-1|0|1;
 export type SiegeLink={target:number;relay:number;bank:Side;opened?:boolean};

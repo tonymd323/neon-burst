@@ -1,8 +1,29 @@
 import { describe, expect, it } from 'vitest';
 import { GameEngine } from '../src/game/engine';
 import { clearCheckpoint, loadCheckpoint, saveCheckpoint } from '../src/minigame/wxCheckpoint';
+import { isWeeklyConfig } from '../src/minigame/wxWeekly';
+import previousWeekly from './fixtures/d484d8d-weekly.json';
 
 describe('WeChat engine resume checkpoints', () => {
+  it('continues a weekly save produced by d484d8d without bypassing its unlock or rerolling combat', () => {
+    // Synthetic opening week, phantom core. The reference shot was played on d484d8d.
+    const payload = JSON.stringify(previousWeekly);
+    const engine = new GameEngine();
+    expect(engine.restoreCheckpoint(payload)).toBe(false);
+    engine.unlockProtocol();
+    expect(engine.restoreCheckpoint(payload)).toBe(true);
+    const before = engine.getSnapshot();
+    expect(isWeeklyConfig(before.protocol!.config, Date.UTC(2026, 11, 17))).toBe(true);
+    expect(before.protocol!.rng).toBe(3105938910);
+    engine.updateAim(179, 241);
+    expect(engine.launchAim()).toBe(true);
+    for (let i = 0; i < 1800 && engine.getSnapshot().phase === 'FIRING'; i++) engine.update(1 / 60);
+    expect(engine.getSnapshot()).toMatchObject({
+      phase: 'PROTOCOL_SELECT', wave: 1, score: 269, starterCore: 'phantom_core',
+      protocol: { seed: 1459, heat: 8, turns: 1, rng: 3669512178 },
+    });
+  });
+
   it.each([
     ['ordinary crisis', 'roguelite' as const],
     ['zen', 'zen' as const],

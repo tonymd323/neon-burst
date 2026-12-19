@@ -1,6 +1,7 @@
-declare const __WX_COHESION__: boolean;
-export const COHESION = typeof __WX_COHESION__ !== 'undefined' && __WX_COHESION__;
+import { COHESION } from '../buildFlags';
+export { COHESION };
 export const PREVIEW_KEY = 'nb_cohesion_preview_v1:';
+export const TRIAL_KEY = 'nb_trial_v1:';
 export const LEGACY_PRACTICE = 'nb_private_fixed-step-v2:';
 const removed='NB_PREVIEW_DELETED:1';
 // A locked-mode invitation is a disposable visit, even within the private
@@ -43,26 +44,30 @@ function safeRead(key:string,value:unknown):unknown {
  return value;
 }
 
-export function previewStore(read:(key:string)=>unknown,write:(key:string,text:string)=>void) {
+export function previewStore(
+  read: (key: string) => unknown,
+  write: (key: string, text: string) => void,
+  mode: 'preview' | 'trial' = 'preview',
+) {
+  // Never resume a live run in the performance trial. Cohesion previews keep
+  // their existing read-through for selected old gameplay keys only.
+  const prefix = mode === 'trial' ? TRIAL_KEY : PREVIEW_KEY;
+  function put(key: string, value: string) {
+    if (temporary) {
+      temporary.set(key, value);
+      return;
+    }
+    write(prefix + key, value);
+    if (read(prefix + key) !== value) throw new Error('Preview save unavailable');
+  }
   return {
-    getStorageSync(key:string) {
-      const temp=temporary?.get(key);
-      if (temp!==undefined) return temp===removed?'':safeRead(key,temp);
-      const own=read(PREVIEW_KEY+key);
-      if (own===removed) return '';
-      return safeRead(key,own!=='' && own!==undefined && own!==null ? own : isOldGameplayKey(key)?read(key):'');
+    getStorageSync(key: string) {
+      const own = temporary?.get(key) ?? read(prefix + key);
+      if (own === removed) return '';
+      if (own !== '' && own != null) return safeRead(key, own);
+      return mode === 'preview' && isOldGameplayKey(key) ? safeRead(key, read(key)) : '';
     },
-    setStorageSync(key:string,v:string) {
-      const raw=String(v)||removed;
-      if(temporary){temporary.set(key,raw);return;}
-      write(PREVIEW_KEY+key,raw);
-      if(read(PREVIEW_KEY+key)!==raw)throw new Error('Preview save unavailable');
-    },
-    removeStorageSync(key:string) {
-      // Hide the old value on a deliberate preview reset, but don't delete it.
-      if(temporary){temporary.set(key,removed);return;}
-      write(PREVIEW_KEY+key,removed);
-      if(read(PREVIEW_KEY+key)!==removed)throw new Error('Preview save unavailable');
-    },
+    setStorageSync(key: string, value: string) { put(key, String(value) || removed); },
+    removeStorageSync(key: string) { put(key, removed); },
   };
 }

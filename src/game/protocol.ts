@@ -1,6 +1,10 @@
+import { WX_TRIAL } from '../buildFlags';
 import type { EquipId, HeroId, MetaBonuses, Tile } from './types';
-import {SIEGE_EDITION,type SiegePlan} from './protocolSiege';
+import { protocolRoll, sampleProtocol } from './protocolRandom';
+import { SIEGE_EDITION, validSiegePlan, type SiegePlan } from './protocolSiege';
 import { computeMetaBonuses, createDefaultMetaState, EQUIP_DEFS, HERO_DEFS } from './meta';
+
+export { WX_TRIAL };
 
 export interface ProtocolConfig {
   levels: Record<string, number>;
@@ -151,8 +155,23 @@ export const RELICS: Record<string,string> = {
   '应急电容':'打死橙标怪后受伤，耗 40 能量抵消 1 点伤害',
 };
 
+export function hasProtocolAccess(config: ProtocolConfig, unlocked: boolean): boolean {
+  return unlocked || (WX_TRIAL && config?.practice === true);
+}
+
+export function canRestoreProtocol(p: ProtocolState, wave: number, unlocked: boolean): boolean {
+  return Number.isInteger(wave) && wave >= 1 && wave <= 15 &&
+    !!p.config && hasProtocolAccess(p.config, unlocked) && !protocolError(p.config) &&
+    p.heat === protocolHeat(p.config) &&
+    Array.isArray(p.nodes) && Array.isArray(p.choices) &&
+    (p.siege === undefined || p.config.edition === SIEGE_EDITION) &&
+    validSiegePlan(p.siege, wave);
+}
+
 export function protocolError(config: ProtocolConfig): string | null {
-  if (!config?.levels || !Array.isArray(config.buffs)) return '配置无效';
+  if (!config?.levels || typeof config.levels !== 'object' || Array.isArray(config.levels) ||
+      (config.practice !== undefined && typeof config.practice !== 'boolean') ||
+      !Array.isArray(config.buffs)) return '配置无效';
   if (config.edition!==undefined&&(config.edition!==SIEGE_EDITION||config.practice!==true)) return '进阶规则须用独立试打';
   for (const [id, level] of Object.entries(config.levels)) {
     const def = CONTRACTS.find(c => c.id === id);
@@ -169,19 +188,6 @@ export function protocolError(config: ProtocolConfig): string | null {
 export function protocolHeat(config: ProtocolConfig): number {
   const positive = CONTRACTS.reduce((sum,c) => sum + (c.heat[config.levels[c.id] - 1] ?? 0),0);
   return Math.max(0, positive - BUFFS.reduce((sum,b) => sum + (config.buffs.includes(b.id) ? b.cost : 0),0));
-}
-
-// Separate run stream from board layout, effects and save/account RNG.
-export function protocolRoll(p: ProtocolState): number {
-  p.rng = (Math.imul(1664525,p.rng) + 1013904223) >>> 0;
-  return p.rng / 4294967296;
-}
-
-export function sampleProtocol<T>(p: ProtocolState, items:T[], count:number):T[] {
-  const pool = items.slice();
-  const picks:T[] = [];
-  while (pool.length && picks.length < count) picks.push(pool.splice(Math.floor(protocolRoll(p)*pool.length),1)[0]!);
-  return picks;
 }
 
 export function createProtocol(input:ProtocolConfig, hero:HeroId, weapon:EquipId):ProtocolState {
@@ -462,7 +468,3 @@ export function routeChoices(p:ProtocolState, shield:number, nextWave?:number):P
   if (oath) choices.push({id:'oath',name:'险约 · '+oath.name,tag:'失败受 1 伤害',desc:oath.goal+'，成功后'+oath.reward+'。'});
   return choices;
 }
-
-// Only the isolated preview bundle includes the unranked test entrance.
-declare const __WX_TRIAL__: boolean;
-export const WX_TRIAL = typeof __WX_TRIAL__ !== 'undefined' && __WX_TRIAL__;

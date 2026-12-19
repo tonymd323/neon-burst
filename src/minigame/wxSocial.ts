@@ -1,8 +1,9 @@
+import { WX_SOCIAL } from '../buildFlags';
 import type { FriendMode } from './wxFriendRankData';
 import { privateSampleActive } from './cohesionPolicy';
 
-declare const __WX_SOCIAL__: boolean;
-export const WX_SOCIAL = typeof __WX_SOCIAL__ !== 'undefined' && __WX_SOCIAL__;
+export { WX_SOCIAL };
+
 const scope = 'scope.WxFriendInteraction';
 type NativeError = {errMsg?:string; errno?:number};
 type Native<T> = (callbacks:{success:(res:T)=>void; fail:(err?:NativeError)=>void})=>void;
