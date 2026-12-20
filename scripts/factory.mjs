@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import { run as runTests } from 'node:test';
+import { fileURLToPath } from 'node:url';
 import { profiles } from './minigame-build.mjs';
 import { compilePackage, reviewFiles, writePackage } from './factory/package.mjs';
 import { inventory, latestRun, publishRun, sourceInventory, verifyPackage, verifySource } from './factory/evidence.mjs';
@@ -36,7 +37,7 @@ async function checkSource(stage) {
   fs.unlinkSync(results);
   assert(suite.success && suite.numPassedTests > 0 && suite.numPassedTests === suite.numTotalTests, 'Incomplete Vitest run');
   const tooling = await checkTooling();
-  const balance = capture(['node_modules/vite-node/vite-node.mjs', 'scripts/audit-balance.ts'], {
+  const balance = capture([fileURLToPath(import.meta.resolve('vite-node/cli')), 'scripts/audit-balance.ts'], {
     ...process.env, AUDIT_SEED: '101', AUDIT_SEED_COUNT: '1', LADDER_ONLY: '1',
   });
   const { ladderResults, sample } = balance;
@@ -65,7 +66,7 @@ async function packageMatrix(stage, previous) {
     }
     if (previous) assert.deepEqual(info, previous[profile.name], 'Inconsistent report: ' + profile.name);
     packages[profile.name] = info;
-    console.log(profile.name.padEnd(13), info.bytes, 'bytes', info.sha256.slice(0, 12), 'OK');
+    console.log(profile.name.padEnd(13), info.bytes, 'bytes', info.sha256, 'OK');
   }
   assert.equal(new Set(Object.values(packages).map(item => item.files['game.js'])).size, profiles.length,
     'Build variants produced identical game.js files');

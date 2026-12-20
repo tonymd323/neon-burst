@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import {
   CELL_SIZE,
   GRID_OFFSET_X,
@@ -814,6 +814,7 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
       writable: true,
     });
 
+    const clock = vi.spyOn(Date, 'now').mockReturnValue(s1Open);
     try {
       store.set('neon_burst_best_score', '980000');
       store.set('neon_burst_best_roguelite', '980000');
@@ -836,6 +837,7 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
       );
 
       const activeSeason = ensureSeasonStorage();
+      expect(activeSeason).toBe('s1');
       expect(store.get('neon_burst_season_id')).toBe(activeSeason);
       expect(store.has('neon_burst_best_roguelite')).toBe(false);
       expect(store.has('neon_burst_unlocked_tier')).toBe(false);
@@ -868,7 +870,8 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
       expect(store.get(keys.bestZen)).toBe('6789');
 
       // Rolling forward into S2 cleans S1 local scores while keeping identity intact
-      const nextSeason = ensureSeasonStorage(s2Open);
+      clock.mockReturnValue(s2Open);
+      const nextSeason = ensureSeasonStorage();
       expect(nextSeason).toBe('s2');
       expect(store.has(keys.bestRoguelite)).toBe(false);
       expect(JSON.parse(store.get(getSeasonStorageKeys('s2').authUser) ?? '{}')).toEqual({
@@ -878,6 +881,7 @@ describe('Meta Progression: Heroes, Starting Equipment & Ink Coins', () => {
         bestScores: { roguelite: 0, zen: 0 },
       });
     } finally {
+      clock.mockRestore();
       if (prevLocalStorage === undefined) {
         delete (globalThis as { localStorage?: unknown }).localStorage;
       } else {
