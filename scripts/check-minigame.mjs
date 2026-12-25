@@ -190,3 +190,36 @@ test('only a review copy can receive the AppID of a bound Mini Game', async t =>
     assert.throws(() => reviewFiles(files, profile, source), /bound Mini Game/);
   }
 });
+
+import { checkBinding, chooseVersion, verifyUpload } from './wechat-release.mjs';
+
+test('WeChat version ordering uses numeric components and local history', () => {
+  const data = { list: [{user_version:'1.10.3'}, {user_version:'1.9.99'}] };
+  assert.equal(chooseVersion(data), '1.10.4');
+  assert.equal(chooseVersion(data, undefined, '2.0.0'), '2.0.1');
+  assert.equal(chooseVersion(data, '2.1.0'), '2.1.0');
+  for (const version of ['1.10.3','1.9.999','01.11.1','2.0','2.1.x','']) {
+    assert.throws(() => chooseVersion(data, version));
+  }
+});
+
+test('WeChat requires a verified game and readable version list', () => {
+  for (const data of [{ list: [] }, { list: [{}] }, { list: [{user_version:'v1'}] },
+    { authRequired:true, list:[{user_version:'1.2.34'}] }]) assert.throws(() => chooseVersion(data));
+  const game = { appid:'wx99ac3a0c35e4c998', compileType:'game' };
+  checkBinding(game);
+  assert.throws(() => checkBinding(game, 'wx0000000000000000'));
+  assert.throws(() => checkBinding({...game, appid:'touristappid'}));
+  assert.throws(() => checkBinding({...game, compileType:'miniprogram'}));
+});
+
+test('WeChat requires matching IPv4 upload evidence and successful exit', () => {
+  const stdout = 'https://servicewechat.com/wxa/ci/upload?type=miniGame&appid=wx99ac3a0c35e4c998&version=1.2.35\n[log] done';
+  const receipt = { stdout, stderr:'CLI connection: IPv4', status:0 };
+  verifyUpload(receipt, '1.2.35');
+  for (const patch of [{status:1}, {stderr:''}, {stderr:'CLI connection: IPv6'},
+    {stdout:stdout.replace('done','failed')}, {stdout:stdout.replace('wx99','wx00')}]) {
+    assert.throws(() => verifyUpload({...receipt,...patch}, '1.2.35'));
+  }
+  assert.throws(() => verifyUpload(receipt, '1.2.36'));
+});

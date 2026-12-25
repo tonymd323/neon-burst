@@ -10,28 +10,9 @@
 
 ## 微信开发版发布
 
-仅在用户要求上传时执行。发布前再次获取远端，确认工作树干净、HEAD 与最新 origin/main 一致且包含 C34。核对微信后台最新开发版和本次版本号，递增且不复用。1.2.34 是 C34 首次上传记录，不是固定版本号。
+仅在用户明确要求上传微信开发版时运行 `npm run release:wechat`。不自动提审或上线。只做演练时运行 `npm run release:wechat -- --dry-run`，仍会检查 Git 远端、项目绑定、密钥路径、构建和 CLI，跳过微信后台查询和上传。
 
-1. 在仓库根目录执行 `npm run check && npm run build:minigame:siege-social`。任何检查失败都停止。只上传 `.factory/dev/siege-social`，禁止使用旧的 `minigame/`、其他变体或历史缓存包。
-2. 核对 `game.js`、`game.json`、`openDataContext/index.js` 和资源，确认登录、好友授权、好友云成绩读写均已打包。将产物 `project.config.json` 的 `appid` 设为已核实的本地项目 AppID，拒绝 `touristappid`。签名密钥留在上传目录之外，不提交、不打印。
-3. 使用微信 `miniprogram-ci` CLI。设置 `WX_APPID`、`WX_KEY_PATH`（本地密钥绝对路径）、`WX_VERSION`、`WX_DESC` 后执行以下命令。上传进程必须加载仓库内的 IPv4 限制脚本，仅设置 DNS 优先级不够。
-
-```sh
-(
-  set -eu
-  project="$PWD/.factory/dev/siege-social"
-  ci="$(npm root -g)/@weadmin/minigame-helper/node_modules/.bin/miniprogram-ci"
-  test -x "$ci" && test -r "${WX_KEY_PATH:?}" || exit 1
-  test -z "$(git status --porcelain)"
-  git fetch origin main
-  test "$(git rev-parse HEAD)" = "$(git rev-parse origin/main)"
-  git merge-base --is-ancestor 85df350 HEAD
-  test "$(node -p "require('$project/project.config.json').appid")" = "${WX_APPID:?}"
-  printf '%s\n' "$WX_APPID" | grep -Eq '^wx[0-9a-fA-F]{16}$'
-  NODE_OPTIONS="--require=\"$PWD/scripts/wechat-ipv4.cjs\" --dns-result-order=ipv4first" \
-    "$ci" upload --appid "$WX_APPID" --pp "$project" --pkp "$WX_KEY_PATH" \
-    --pt miniGame --uv "${WX_VERSION:?}" --ud "${WX_DESC:?}" --robot 1 --threads 2 --verbose=false
-)
-```
-
-4. 核对连接日志 `CLI connection: IPv4`、目标 AppID、版本、退出码 0 和上传完成回执。遇到白名单错误立即停止，核对实际 IPv4 出口，不切换 IPv6、不擅改网络或白名单。回执不明确时先查询后台再决定是否重试。上传、真机登录与好友榜验证、提审和正式发布分别报告，不自动提审或上线。
+- 使用 Node 24、已安装的项目依赖和全局 `@weadmin/minigame-helper`。微信助手须登录，当前小游戏选择主工作区的 `minigame/`。脚本从主工作区读取本地项目配置和匹配的密钥，可用 `WX_KEY_PATH` 指定密钥绝对路径。密钥不得提交或打印。
+- 先把代码同步到 GitHub main。脚本要求工作树干净、HEAD 与最新 origin/main 一致且包含 C34。运行 `npm run check` 后从源码重新构建独立的 `siege-social` 包，只上传本次产物。
+- 从微信开发版列表、本地成功记录和历史版本 1.2.34 取最高值，默认补丁号加一。可用 `npm run release:wechat -- --version X.Y.Z --desc "更新说明"` 指定更高版本和说明，也支持 WX_VERSION、WX_DESC。无法确认后台版本、AppID 不符或检查失败时停止。
+- 上传必须通过脚本加载 `scripts/wechat-ipv4.cjs`，禁止回退到 IPv6 或绕过检查。核对 IPv4 连接、上传回执和后台列表。回执不明时先查后台，禁止盲目重试。白名单错误时核对 IPv4 出口，不擅改网络或白名单。真机登录和好友榜另行验证。

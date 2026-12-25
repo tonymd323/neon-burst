@@ -20,6 +20,7 @@
     "build:minigame:preview": "node scripts/build-minigame.mjs --cohesion-preview",
     "build:minigame:social": "node scripts/build-minigame.mjs --cohesion-preview --wechat-social",
     "build:minigame:siege-social": "node scripts/build-minigame.mjs --cohesion-preview --protocol-siege --wechat-social",
+    "release:wechat": "node scripts/wechat-release.mjs",
     "factory:plan": "node scripts/factory-plan.mjs"
   },
   "devDependencies": {
