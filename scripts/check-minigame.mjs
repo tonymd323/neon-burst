@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict';
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -249,6 +250,41 @@ test('only a review copy can receive the AppID of a bound Mini Game', async t =>
 });
 
 import { checkBinding, chooseVersion, verifyUpload } from './wechat-release.mjs';
+
+test('WeChat IPv4 override is process-local and limited to the exact CI hostname', () => {
+  // Exercise the actual preload in a separate process, without making requests.
+  const script = `
+    const dns = require('node:dns');
+    const assert = require('node:assert/strict');
+    dns.lookup = (host, options, cb) => {
+      assert.equal(options.family, 4);
+      cb(null, '127.0.0.1', 4);
+    };
+    require('./scripts/wechat-ipv4.cjs');
+    const host = 'servicewechat.com';
+    const addr = process.env.WX_CI_IPV4;
+    let calls = 0;
+    dns.lookup(host, (err, ip, family) => {
+      assert.ifError(err); assert.equal(ip, addr); assert.equal(family, 4); calls++;
+    });
+    dns.lookup(host, {all:true}, (err, records) => {
+      assert.ifError(err); assert.deepEqual(records, [{address:addr, family:4}]); calls++;
+    });
+    dns.lookup(host + '.example.org', (err, ip) => {
+      assert.ifError(err); assert.equal(ip, '127.0.0.1'); calls++;
+    });
+    process.on('exit', () => assert.equal(calls, 3));
+  `;
+  const check = WX_CI_IPV4 => spawnSync(process.execPath, ['-e', script],
+    {encoding: 'utf8', env: {...process.env, WX_CI_IPV4}});
+  const ok = check('1.1.1.1');
+  assert.equal(ok.status, 0, ok.stderr);
+  for (const ip of ['::1', '127.0.0.1', '10.1.1.2', '198.18.0.1', '198.19.255.254', 'invalid']) {
+    const bad = check(ip);
+    assert.notEqual(bad.status, 0);
+    assert.match(bad.stderr, /WX_CI_IPV4 must be a routable IPv4/);
+  }
+});
 
 test('WeChat version ordering uses numeric components and local history', () => {
   const data = { list: [{user_version:'1.10.3'}, {user_version:'1.9.99'}] };
