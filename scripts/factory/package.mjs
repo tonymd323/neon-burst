@@ -60,6 +60,15 @@ export function checkGraph(inputs, profile) {
   }
 }
 
+// Conservative raw-byte budget for the whole local candidate, including
+// configuration and the separately executed friend canvas. No compression credit.
+export const PACKAGE_BUDGET = 4 * 1024 * 1024;
+export function checkPackageBudget(files) {
+  const bytes = [...files.values()].reduce((total, data) => total + data.byteLength, 0);
+  assert(bytes <= PACKAGE_BUDGET, 'Mini Game exceeds local budget by ' + (bytes - PACKAGE_BUDGET) + ' bytes');
+  return bytes;
+}
+
 // Build into memory before touching the destination, including the selected friend leaderboard.
 export async function compilePackage(profile) {
   const result = await build({
@@ -74,7 +83,8 @@ export async function compilePackage(profile) {
   assert.deepEqual([...files.keys()].sort(), ['game.js', 'openDataContext/index.js']);
   files.set('game.json', json(gameJson));
   files.set('project.config.json', json(projectConfig));
-  for (const [file, data] of assetsFor(profile)) files.set(file, data);
+  for (const [file, data] of assetsFor()) files.set(file, data);
+  checkPackageBudget(files);
   return files;
 }
 

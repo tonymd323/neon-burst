@@ -13,6 +13,8 @@
 | 存档与奖励 | `wxCheckpoint.ts`、`wxShim.ts`、`cohesionPolicy.ts`、`wxRank.ts` | 冷启动、拒绝写入、已结算回执、跨版本恢复 |
 | 练习与复盘 | `wxPracticeDeck.ts`、`src/practice/p2/`、`src/game/lastVolley.ts` | 历史规则独立，练习不覆盖正式进度或排名 |
 | 教学与表现 | `src/game/mechanics.ts`、`wxHud.ts`、`wxInspect.ts`、`src/render/` | 图鉴与机制一致，长按不误发，显示与音效不消耗战斗随机数 |
+| [大厅与动效](WECHAT-VISUAL-POLISH.md) | `wxHub.ts`、`wxChrome.ts`、`wxSkyline.ts`、`wxPause.ts` | 微信胶囊避让、触摸取消、低特效与窄屏、登录和断线重试 |
+| [分层配乐](../soundtrack/README.md) | `wxScore.ts`、`wxPulse.ts`、`wxAudio.ts` | 连击与超载、场景切换、内存警告、静音和后台恢复 |
 | 微信能力 | `wxAudio.ts`、`wxSocial.ts`、`openDataFriends.ts`、`wxAd.ts`、`wxPassiveAds.ts` | 首触与中断恢复、拒绝授权、好友榜、真实广告默认关闭 |
 
 微信模块都在 `src/minigame/`。两个入口共用 `bootstrap.ts`。私测入口注入练习引擎、先导瞄准和可选社交组件。构建读取 esbuild 的实际依赖图，阻止正式包引入练习实现、渲染反向依赖微信层，以及教学或界面直接推进逆火随机数。

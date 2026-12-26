@@ -809,7 +809,7 @@ export class NeonRenderer {
     this.previousRunTime = s.runDurationSec;
   }
 
-  render(engine: GameEngine, dtSeconds: number, precomputedSnapshot?: GameSnapshot): void {
+  render(engine: GameEngine, dtSeconds: number, precomputedSnapshot?: GameSnapshot, covered = false): void {
     const ctx = this.ctx;
     if (!ctx) return;
 
@@ -825,6 +825,17 @@ export class NeonRenderer {
     if (this.heroEffects) this.settleEffects(engine, snapshot);
     this.hitsThisFrame = 0;
     this.arcsThisFrame = 0;
+    // WeChat paints an opaque lobby. Keep run-to-run bookkeeping above,
+    // without building atlases, drawing tiles or shaking a hidden court.
+    if (covered) {
+      this.paintShakeX = this.paintShakeY = 0;
+      this.cinemaBanner = null;
+      if (snapshot.phase === 'MENU') {
+        this.lastBossBannerKey = '';
+        this.lastComboMilestone = 0;
+      }
+      return;
+    }
     this.updateVfx(dt);
 
     this.currentWeapon = snapshot.equippedWeapon;
@@ -843,6 +854,7 @@ export class NeonRenderer {
     ctx.setTransform(1, 0, 0, 1, 0, 0);
     ctx.fillStyle = '#070a16';
     ctx.fillRect(0, 0, this.canvas.width, this.canvas.height);
+    if (this.heroEffects) this.drawCourtSurround(ctx);
 
     // Apply fitted board transform + camera shake
     const shakeX = this.shake > 0.08 ? (this.random() * 2 - 1) * this.shake : 0;
@@ -864,15 +876,16 @@ export class NeonRenderer {
       ctx.rect(0, 0, BOARD_WIDTH, BOARD_HEIGHT);
       ctx.clip();
 
-      this.drawCourtBackdrop(ctx, snapshot);
+      const aiming = snapshot.phase === 'AIMING' && engine.aimPreview.valid;
+      const focused = this.heroEffects && (aiming || this.denseSwarm || this.reduceFlashes);
+      this.drawCourtBackdrop(ctx, snapshot, focused);
       if(snapshot.phase==='AIMING'||snapshot.phase==='FIRING')ink?.draw(ctx,this.reducedEffects||this.reduceFlashes,engine.aimPreview.valid);
-      this.drawDynamicArenaLights(ctx);
+      if (!focused) this.drawDynamicArenaLights(ctx);
       this.drawTiles(ctx, engine.board.tiles, snapshot);
       this.drawImpactSplashes(ctx);
       if (this.heroEffects && !this.reducedEffects) this.drawPierceCuts(ctx);
       this.drawCrystalShards(ctx);
       this.drawAimPreview(ctx, engine, snapshot);
-      const aiming = snapshot.phase === 'AIMING' && engine.aimPreview.valid;
       const angle = aiming || snapshot.phase === 'FIRING' ? engine.aimPreview.angle : -Math.PI / 2;
       drawLauncherArt(ctx, snapshot, angle, this.time, this.atlas, this.heroEffects, this.reduceFlashes);
       if (this.heroEffects && snapshot.protocol) {
@@ -1355,7 +1368,30 @@ export class NeonRenderer {
   private trainingCourt: CourtLook|null = null;
   setTrainingCourt(look:CourtLook|null){this.trainingCourt=look;}
 
-  private drawCourtBackdrop(ctx: CanvasRenderingContext2D, snapshot: GameSnapshot): void {
+  // The entrance continues up behind the native capsule. Nothing here is
+  // projected onto the collision grid. On short phones the lateral margins
+  // inherit the same glass color, with no moving target-like details.
+  private drawCourtSurround(ctx: CanvasRenderingContext2D): void {
+    const w=this.canvas.width, h=this.canvas.height, top=Math.ceil(this.offsetY*this.dpr);
+    const side=Math.max(0,Math.ceil(this.offsetX*this.dpr));
+    const base=Math.floor((this.offsetY+BOARD_HEIGHT*this.scale)*this.dpr);
+    ctx.fillStyle='#101a34';
+    ctx.fillRect(0,0,w,top);
+    if(side>0){
+      ctx.fillRect(0,top,side,base-top);
+      ctx.fillRect(w-side,top,side,base-top);
+    }
+    ctx.fillRect(0,base,w,h-base);
+    if(this.reducedEffects || top<4)return;
+    const photo=getArtImage('skyline');
+    if(!photo)return;
+    const sh=Math.min(photo.height,photo.width*top/w);
+    ctx.save();ctx.globalAlpha=.38;
+    ctx.drawImage(photo,0,Math.min(photo.height-sh,photo.height*.70-sh*.52),photo.width,sh,0,0,w,top);
+    ctx.restore();
+  }
+
+  private drawCourtBackdrop(ctx: CanvasRenderingContext2D, snapshot: GameSnapshot, focused: boolean): void {
     const isBoss = snapshot.bossTurnsLeft !== null;
     const fever = this.heroEffects && snapshot.phase !== 'FIRING' ? 0 : clamp((snapshot.combo - 10) / 30, 0, 1);
 
@@ -1371,9 +1407,19 @@ export class NeonRenderer {
       ctx.fillRect(0, 0, BOARD_WIDTH, BOARD_HEIGHT);
     }
 
-    // Subtle atmospheric Splatfest stadium aurora glow drifting softly over the concrete
-    const auroraA = this.atlas.getBloomSprite(isBoss ? 345 : this.currentHeroHue);
-    const auroraB = this.atlas.getBloomSprite(isBoss ? 270 : 185);
+    // A distant city through the lower glass. Keep it stationary, behind the
+    // ink, grid, pickups and aim guide. Never modulate it as a player drags.
+    if (this.heroEffects && !this.reducedEffects) {
+      const glass=getArtImage('skyline');
+      if(glass){
+        const height=BOARD_WIDTH*glass.height/glass.width;
+        ctx.save();ctx.globalAlpha=.115;
+        ctx.drawImage(glass,0,BOARD_HEIGHT-height,BOARD_WIDTH,height);
+        ctx.restore();
+      }
+    }
+    const auroraA = !focused && this.atlas.getBloomSprite(isBoss ? 345 : this.currentHeroHue);
+    const auroraB = !focused && this.atlas.getBloomSprite(isBoss ? 270 : 185);
     if (auroraA && auroraB) {
       ctx.save();
       ctx.globalCompositeOperation = 'lighter';
@@ -1389,27 +1435,29 @@ export class NeonRenderer {
       ctx.restore();
     }
 
-    if (COHESION) courtLight(ctx,this.trainingCourt ?? (snapshot.protocol?'protocol':snapshot.mode==='zen'?'zen':'crisis'),this.reduceFlashes);
+    if (this.heroEffects) courtLight(ctx,this.trainingCourt ?? (snapshot.protocol?'protocol':snapshot.mode==='zen'?'zen':'crisis'),focused);
 
     // 3. Subtle rising electric energy dust motes (batched into 2 paths to cut per-frame draw calls)
-    const moteHue = isBoss ? 345 : this.currentHeroHue;
-    const pulse = 0.5 + 0.5 * Math.sin(this.time * 3);
-    ctx.fillStyle = hsla(moteHue, 100, 78, 0.22 + 0.22 * pulse);
-    ctx.beginPath();
-    for (let i = 0; i < this.starMotes.length; i += 2) {
-      const m = this.starMotes[i]!;
-      ctx.moveTo(m.x + m.radius, m.y);
-      ctx.arc(m.x, m.y, m.radius, 0, Math.PI * 2);
+    if (!focused) {
+      const moteHue = isBoss ? 345 : this.currentHeroHue;
+      const pulse = 0.5 + 0.5 * Math.sin(this.time * 3);
+      ctx.fillStyle = hsla(moteHue, 100, 78, 0.22 + 0.22 * pulse);
+      ctx.beginPath();
+      for (let i = 0; i < this.starMotes.length; i += 2) {
+        const m = this.starMotes[i]!;
+        ctx.moveTo(m.x + m.radius, m.y);
+        ctx.arc(m.x, m.y, m.radius, 0, Math.PI * 2);
+      }
+      ctx.fill();
+      ctx.fillStyle = hsla(moteHue, 100, 78, 0.44 - 0.22 * pulse);
+      ctx.beginPath();
+      for (let i = 1; i < this.starMotes.length; i += 2) {
+        const m = this.starMotes[i]!;
+        ctx.moveTo(m.x + m.radius, m.y);
+        ctx.arc(m.x, m.y, m.radius, 0, Math.PI * 2);
+      }
+      ctx.fill();
     }
-    ctx.fill();
-    ctx.fillStyle = hsla(moteHue, 100, 78, 0.44 - 0.22 * pulse);
-    ctx.beginPath();
-    for (let i = 1; i < this.starMotes.length; i += 2) {
-      const m = this.starMotes[i]!;
-      ctx.moveTo(m.x + m.radius, m.y);
-      ctx.arc(m.x, m.y, m.radius, 0, Math.PI * 2);
-    }
-    ctx.fill();
 
     // 4. Crisp faint tactical tile grid guide
     const gridRight = GRID_OFFSET_X + GRID_PIXEL_W;

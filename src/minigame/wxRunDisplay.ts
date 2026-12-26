@@ -1,5 +1,12 @@
 import type { GameSnapshot } from '../game/types';
 
+/** Clockwise from straight up. The shot still uses the unrounded ray. */
+export function aimBearing(angle:number):string {
+  const degrees=Math.round((angle+Math.PI/2)*180/Math.PI);
+  if (!degrees) return '正上 0°';
+  return (degrees<0?'左偏 ':'右偏 ')+Math.abs(degrees)+'°';
+}
+
 type WaveRead = Pick<GameSnapshot,'wave'|'mode'|'phase'|'protocol'|'victoryAchieved'|'endlessAbyss'>;
 
 /** The original engine materializes wave 16 before offering a continue-or-end

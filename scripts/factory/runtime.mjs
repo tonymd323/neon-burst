@@ -138,6 +138,17 @@ export function smokeGame(profile, files) {
   }
   assert.equal(menu.includes('私测'), profile.preview);
   assert.equal(menu.includes('试玩 · 不计排名'), profile.trial);
+  assert.equal(menu.includes('好友榜'), profile.social);
+  if (profile.social) {
+    assert(menu.includes('微信登录') && menu.includes('游客'));
+    const direct = game.tap('好友榜');
+    assert(direct.includes('授权并查看') && direct.includes('微信好友榜'));
+    // launch() deliberately fails the smoke test on any unexpected auth,
+    // user profile, open domain or cloud API before explicit consent.
+    game.tap('×');
+  }
+  for (const id of ['11','12','13']) assert(files.has('assets/audio/nb-' + id + '.m4a'));
+  assert(!files.has('assets/audio/bgm.m4a'), 'Unused legacy music in ' + profile.name);
   if (profile.preview) {
     game.tap('排行榜');
     const friends = game.tap('微信好友榜');
@@ -146,8 +157,17 @@ export function smokeGame(profile, files) {
   }
   const conditions = game.tap('逆火协议');
   if (profile.preview) {
-    assert(conditions.includes('解锁条件与试玩'));
+    assert(conditions.includes('试玩 · 不计榜'));
     assert.equal(conditions.some(text => text.includes('第三波起破阵')), profile.siege);
+    const visitor = launch(files, 320, 568, new Map(), host);
+    visitor.frame();
+    const terms = visitor.tap('逆火协议');
+    assert(terms.some(t => t.includes('不领奖')) && terms.some(t => t.includes('不保留进度')));
+    const before = visitor.writes.length;
+    assert(visitor.tap('试玩 · 不计榜').includes('选择初始流派'));
+    visitor.tap('雷霆超导核');
+    visitor.events.Hide();
+    assert.deepEqual(visitor.writes.slice(before), [], 'Guest practice must not persist gameplay');
     game.tap('×');
     game.tap('涂地肉鸽挑战');
     assert(game.tap('六波练习').includes('第 1 / 6 波'));

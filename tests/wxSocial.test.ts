@@ -1,5 +1,6 @@
 import {afterEach,describe,expect,it,vi} from 'vitest';
 import {WxSocial,type WxSocialHost} from '../src/minigame/wxSocial';
+import * as policy from '../src/minigame/cohesionPolicy';
 import {compareFriendRows,existingFriendValue,friendKey,readFriendRow,sealFriendRow} from '../src/minigame/wxFriendRankData';
 
 const synthetic=(overrides:Partial<WxSocialHost>={})=>{
@@ -18,6 +19,72 @@ const synthetic=(overrides:Partial<WxSocialHost>={})=>{
 const size={width:553,height:521};
 afterEach(()=>vi.useRealTimers());
 describe('WeChat hosted mini-game session and isolated transport',()=>{
+ it('only rechecks a previously verified session on return, never renews or opens the board',async()=>{
+  const login=vi.fn(),authorize=vi.fn(),getOpenDataContext=vi.fn(),getSetting=vi.fn();
+  const check=vi.fn<NonNullable<WxSocialHost['checkSession']>>()
+   .mockImplementationOnce(({success})=>success(null))
+   .mockImplementationOnce(({success})=>success(null))
+   .mockImplementationOnce(({fail})=>fail({errMsg:'expired'}));
+  const {social}=synthetic({checkSession:check,login,authorize,getOpenDataContext,getSetting});
+  social.hide();
+  expect(await social.resume()).toBe(false);
+  expect(check).not.toHaveBeenCalled();
+  expect(await social.login()).toBe(true);
+  social.hide();
+  expect(social.view.session).toBe('guest');
+  const returning=social.resume();
+  expect(social.view.session).toBe('checking');
+  expect(await returning).toBe(true);
+  expect(social.view.session).toBe('ready');
+  social.hide();
+  expect(await social.resume()).toBe(false);
+  expect(social.view.session).toBe('unverified');
+  social.hide();await social.resume();
+  expect(check).toHaveBeenCalledTimes(3);
+  for(const f of [login,authorize,getOpenDataContext,getSetting])expect(f).not.toHaveBeenCalled();
+ });
+ it('discards a superseded foreground check, coalesces callers and defers checks in a private trial',async()=>{
+  const isolated=vi.spyOn(policy,'privateSampleActive').mockReturnValue(false);
+  try{
+   let done!:()=>void;
+   const check=vi.fn<NonNullable<WxSocialHost['checkSession']>>()
+    .mockImplementationOnce(({success})=>success(null))
+    .mockImplementationOnce(({success})=>{done=()=>success(null);})
+    .mockImplementationOnce(({success})=>success(null));
+   const {social,post}=synthetic({checkSession:check});
+   expect(await social.login()).toBe(true);
+   social.hide();
+   const a=social.resume(),b=social.resume();
+   expect(check).toHaveBeenCalledTimes(2);
+   social.hide();done();
+   expect(await Promise.all([a,b])).toEqual([false,false]);
+   expect(social.view.session).toBe('guest');
+   isolated.mockReturnValue(true);
+   expect(await social.resume()).toBe(false);
+   expect(check).toHaveBeenCalledTimes(2);
+   isolated.mockReturnValue(false);
+   expect(await social.resume()).toBe(true);
+   expect(check).toHaveBeenCalledTimes(3);
+   expect(social.view.session).toBe('ready');
+   expect(post).not.toHaveBeenCalled();
+  }finally{isolated.mockRestore();}
+ });
+ it('re-enables the lobby action when a session check completes inside private practice',async()=>{
+  const isolated=vi.spyOn(policy,'privateSampleActive').mockReturnValue(false);
+  try{
+   const {social,post}=synthetic();
+   const attempt=social.login();
+   expect(social.view.session).toBe('checking');
+   isolated.mockReturnValue(true);
+   expect(await attempt).toBe(false);
+   expect(social.view.session).toBe('guest');
+   expect(await social.login()).toBe(false);
+   isolated.mockReturnValue(false);
+   expect(await social.login()).toBe(true);
+   expect(social.view.session).toBe('ready');
+   expect(post).not.toHaveBeenCalled();
+  }finally{isolated.mockRestore();}
+ });
  it('is unavailable without a native host rather than authenticating in an offline preview',async()=>{
   const s=new WxSocial(null);
   expect(s.view).toMatchObject({session:'unavailable',available:false,login:false});

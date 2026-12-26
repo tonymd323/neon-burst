@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
 import { bundleOptions, parseBuild, profiles } from './minigame-build.mjs';
-import { checkGraph, compilePackage, reviewFiles, writePackage } from './factory/package.mjs';
+import { checkGraph, checkPackageBudget, PACKAGE_BUDGET, compilePackage, reviewFiles, writePackage } from './factory/package.mjs';
 import { inventory, latestRun, publishRun, sourceInventory, verifyPackage, verifySource } from './factory/evidence.mjs';
 import { validateAsset } from './factory/assets.mjs';
 import { launch } from './factory/runtime.mjs';
@@ -73,6 +73,15 @@ test('impact distinguishes live, practice, open data and shared dependencies', a
   assert.deepEqual(audio.builds, Object.keys(matrix));
   assert(audio.tests.includes('tests/wxAudio.test.ts'));
   assert(audio.manual.some(task => task.includes('静音')));
+  assert.deepEqual((await impact(['minigame/assets/audio/nb-13.m4a'])).builds, Object.keys(matrix));
+  assert.deepEqual((await impact(['minigame/assets/art/districts.jpg'])).builds, Object.keys(matrix));
+});
+
+test('accounts for every raw package byte, including a second execution context', () => {
+  const mock = new Map([['game.js', Buffer.alloc(PACKAGE_BUDGET - 1)], ['openDataContext/index.js', Buffer.alloc(1)]]);
+  assert.equal(checkPackageBudget(mock), PACKAGE_BUDGET);
+  mock.set('game.json',Buffer.from('{}'));
+  assert.throws(() => checkPackageBudget(mock), /exceeds local budget by 2 bytes/);
 });
 
 test('rejects truncated art, sound effects and music', () => {
@@ -157,6 +166,54 @@ test('trial cannot replace a playable live checkpoint on the same device', async
     assert(pause.includes('继续战斗') && pause.includes(mode));
   }
   assert.notEqual(inventory(liveFiles).sha256, inventory(trialFiles).sha256);
+});
+
+test('a parked run blocks locked practice and remains playable after the compact lobby', async () => {
+  const files = await compilePackage(parseBuild([preview, siege, social]));
+  const storage = new Map();
+  const start = () => launch(files, 320, 568, storage, { isolated: true });
+  const game = start();
+  game.frame();
+  game.tap('禅意泼墨');
+  if (game.tap('开始 禅意泼墨').includes('跳过引导')) game.tap('跳过引导');
+  game.events.Hide();
+  const restored = start();
+  assert(restored.frame().includes('继续战斗'));
+  assert(restored.tap('暂存回大厅').includes('暂存 · 第 1 波'));
+  const before = new Map(storage);
+  const mode = restored.tap('逆火协议');
+  assert(!mode.includes('试玩 · 不计榜'));
+  assert.deepEqual(restored.tap('请先继续或结算暂存局'), mode);
+  assert.deepEqual(storage, before);
+  restored.tap('×');
+  assert(restored.tap('继续').includes('拖动瞄准'));
+  assert.deepEqual(storage, before);
+});
+
+test('memory warnings quiet the current session without persisting an effects or audio preference', async () => {
+  const files = await compilePackage(parseBuild([preview, siege, social]));
+  const storage = new Map();
+  const run = () => launch(files, 320, 568, storage, { isolated: true });
+  const client = run();
+  client.frame();
+  const before = new Map(storage);
+  client.events.MemoryWarning({ level: 10 });
+  assert(client.frame(1).includes('微信登录'));
+  assert.deepEqual(client.frame(49), []);
+  assert(client.frame(35).includes('好友榜'));
+  assert(client.tap('设置').includes('精简特效已自动减弱闪烁'));
+  assert.deepEqual(storage, before);
+  const restarted = run();
+  restarted.frame();
+  assert(!restarted.tap('设置').includes('精简特效已自动减弱闪烁'));
+});
+
+test('WeChat ES6 conversion must not import outside the social open data domain', async () => {
+  const files = await compilePackage(parseBuild([preview, siege, social]));
+  const source = files.get('openDataContext/index.js').toString();
+  // These constructs cause the WeChat compiler to inject @babel/runtime
+  // imports after bundling. A VM-only smoke test cannot observe that step.
+  assert.doesNotMatch(source, /\b(?:require|import)\s*\(|\.\.\.|\bfor\s*\([^)]*\sof\s|\btypeof\b[^;{}]{0,60}[!=]==?["']object["']/);
 });
 
 test('isolated builds cannot launch without an isolated store', async () => {

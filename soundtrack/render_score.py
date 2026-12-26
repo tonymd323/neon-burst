@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Neon Burst — original note scores and deterministic subtractive/FM instruments.
 No recordings, loops, melody libraries or samples are used. Render gets all music
-from the ten written forms, then prints both a listening master and game mix.
+from the written forms, then prints both a listening master and game mix.
 """
 from dataclasses import dataclass, asdict
 from pathlib import Path
@@ -93,6 +93,41 @@ SCORES=(
   (((0,12,1.05),(1.75,14,.63),(3,16,.7)),((.25,15,.72),(1.5,13,.55),(2.75,12,.93)),
    ((0,10,.63),(1.25,9,.66),(2.25,11,.55),(3.25,8,.6)),((0,7,1.2),(2.25,6,1.34))),
   'horizon','razor','strings','magnet','boss','#ffbf65','B 和声小调；低弦、远处的信号与三连脉冲，把空间留给首领提示音。'),
+ # These three forms each last an integral number of 1024-sample AAC frames
+ # at 32 kHz. A quarter note spans 16,000, 15,360 and 21,333 1/3 frames.
+ Score('11','天际弹道','Skyline Slingshot','lobby','大厅 · 启程',120,4,51,LYD,(4,8,4),
+  ((0,A6),(2,A6),(7,M9),(9,m9)),((4,m7),(9,m9),(2,D7),(7,M9),(11,m7),(4,m9),(2,SUS),(7,A6)),
+  (((.25,4,.38),(.75,8,.58),(1.5,9,.54),(2.5,11,.83),(3.62,8,.25)),
+   ((0,10,.76),(1.25,8,.42),(2.25,6,.46),(3,5,.66)),
+   ((.5,4,.3),(.88,6,.26),(1.25,8,.82),(2.75,11,.37),(3.25,13,.5)),
+   ((0,12,.9),(1.5,9,.32),(2,8,.48),(2.75,7,.97))),
+  (((0,9,1.04),(1.5,11,.45),(2.25,13,.85),(3.25,11,.43)),
+   ((.25,12,.42),(.75,9,.45),(1.75,7,.86),(3,5,.68)),
+   ((0,3,.55),(.75,5,.45),(1.75,8,.51),(2.5,10,1.14)),
+   ((0,11,.38),(.75,8,.42),(1.5,6,.83),(3.25,4,.45))),
+  'comet','electric','air','rubber','lift','#69f6ef','E♭ 利底亚。短促的玻璃拨弦沿升四级滑进副歌，电钢与低音以反拍接力。'),
+ Score('12','裂隙鼓阵','Faultline Parade','siege','破阵进阶 · 链锁与首领',125,4,49,MIN,(4,4,4),
+  ((0,m7),(8,M9),(5,m9),(7,SUS)),((3,M9),(10,A6),(8,M9),(7,D7)),
+  (((0,7,.43),(.75,4,.31),(1.5,7,.52),(2.25,9,.42),(3.5,8,.34)),
+   ((0,5,.52),(.75,7,.37),(1.75,9,.38),(2.5,12,.93)),
+   ((.25,10,.54),(1,9,.35),(1.5,7,.37),(2.25,5,.46),(3,3,.69)),
+   ((0,4,.59),(.75,6,.41),(1.5,8,1.11),(3.25,6,.48))),
+  (((.5,11,.52),(1.25,9,.46),(2,13,.8),(3,11,.63)),
+   ((0,13,.61),(.75,11,.4),(1.75,8,1.11),(3.25,6,.51)),
+   ((.25,5,.37),(1,9,.4),(1.75,12,.4),(2.5,14,.74),(3.5,12,.35)),
+   ((0,11,1.1),(1.5,8,.36),(2.25,6,.71),(3.25,4,.6))),
+  'alloy','quartz','dark','magnet','fault','#ff9665','C♯ 小调。脉冲铜管与低音按 3+3+2 分组，留出金属敲击的回答和短暂空拍。'),
+ Score('13','星屑回信','Postcard in Starlight','results','战报 · 收束',90,3,56,MAJ,(4,4,4),
+  ((0,M9),(9,m9),(5,A6),(7,SUS)),((4,m7),(9,m7),(2,m9),(7,D7)),
+  (((0,9,.88),(1.33,11,.41),(2,12,.68)),
+   ((.33,11,.69),(1.33,9,.35),(2,7,.92)),
+   ((0,5,.47),(.66,7,.29),(1,10,1.31)),
+   ((.33,8,.95),(1.66,6,.45),(2.33,4,.47))),
+  (((0,11,.44),(.67,9,.36),(1.33,6,.46),(2,4,.8)),
+   ((.33,5,.61),(1.33,7,1.35)),
+   ((0,8,.97),(1.33,10,.53),(2,12,.77)),
+   ((.33,11,.85),(1.66,8,.4),(2.33,6,.54))),
+  'velvet','glass','felt','soft','postcard','#ffdc81','A♭ 大调三拍子。柔软簧片与远处的玻璃钟交替，最后的长音回落至主和弦。'),
 )
 
 TAU=2*np.pi
@@ -112,6 +147,20 @@ def tone(patch,t,hz,d,rng):
     p=TAU*hz*t; n=len(t)
     e=lambda a,r:soft_env(t,d,a,r)
     harm=lambda k: np.sin(k*p)
+    if patch=='comet':
+        # Quick pick, a falling FM index, and a slow stereo-friendly unison.
+        sig=.64*np.sin(p+.82*np.exp(-13*t)*harm(3.002))+.26*harm(.998)
+        sig+=.21*harm(2.001)*np.exp(-6*t)+.10*harm(5.004)*np.exp(-19*t)
+        return sig*e(.006,min(.18,d*.34))*np.exp(-1.68*t)
+    if patch=='alloy':
+        sweep=.91*np.exp(-16*t)+.22
+        sig=.75*np.sin(p+sweep*harm(1.997))+.23*oscillator(t,hz*1.003,'square',8)
+        sig+=.14*harm(.5)*np.exp(-2*t)
+        return np.tanh(sig*1.16)*e(.013,min(.13,d*.35))*np.exp(-.97*t)
+    if patch=='velvet':
+        vibrato=.13*np.sin(TAU*5.3*t)*np.minimum(t*2.3,1)
+        sig=.84*np.sin(p+vibrato)+.13*harm(3.001)+.11*harm(1.998)*np.exp(-3*t)
+        return sig*e(.046,min(.23,d*.4))*np.exp(-.69*t)
     if patch in ('electric','electrichigh','felt'):
         if patch=='felt':
             sig=.81*harm(1)+.16*harm(2.001)*np.exp(-3*t)+.09*harm(3.005)*np.exp(-9*t)
@@ -235,6 +284,9 @@ def safe_tone(n,root,intervals,downbeat):
     return min(near,key=lambda x:(abs(n-x),x!=n,x)) if near else n
 
 PATTERNS={
+ 'lift':([0,1.25,2.5],[1,3],[.5,1.75,2,2.75,3.5]),
+ 'fault':([0,.75,1.5,2.5,3],[1.5,3.5],[.25,1,1.75,2.25,2.75,3.75]),
+ 'postcard':([0],[2],[.66,1.66,2.66]),
  'arcade':([0,1.5,2,3.5],[1,3],[.5,1.5,2.5,3.5]),
  'drive':([0,1.5,2,2.75,3.5],[1,3],[.5,1.5,2.5,3.5]),
  'break':([0,1.75,2.5,3.25],[1,3],[.5,1.25,1.75,2.5,3.5,3.75]),
@@ -247,6 +299,9 @@ PATTERNS={
  'waltz':([0],[1.75],[.5,1,2,2.5]),
 }
 PROGRESS={
+ 'lift':[(0,0,.47),(.75,1,.32),(1.25,0,.36),(2,2,.35),(2.5,0,.67),(3.5,1,.36)],
+ 'fault':[(0,0,.57),(.75,2,.33),(1.5,0,.52),(2.25,1,.39),(3,0,.40),(3.5,2,.26)],
+ 'postcard':[(0,0,1.23),(1.67,1,.58),(2.5,2,.33)],
  'arcade':[(0,0,.61),(.75,0,.34),(1.5,1,.46),(2.25,0,.42),(3.0,2,.48),(3.75,0,.21)],
  'drive':[(0,0,.42),(.75,0,.39),(1.5,1,.46),(2,0,.39),(2.75,0,.34),(3.25,2,.42)],
  'break':[(0,0,.49),(.75,1,.43),(1.5,0,.42),(2.25,2,.38),(3,0,.56)],
@@ -259,7 +314,7 @@ PROGRESS={
 }
 def score(s):
     e=Engine(s,20261217+int(s.id)*371)
-    calm=s.mode=='zen'
+    calm=s.mode in ('zen','results')
     total=sum(s.form)
     prev=None
     for b in range(total):
@@ -299,8 +354,18 @@ def score(s):
         # answer, soft anticipation and selected register swaps in the coda.
         motif=s.motif_b if sec==1 else s.motif_a
         row=motif[local%4]
+        if s.id=='11' and sec==1 and local>=4:
+            # The last half of the bridge opens out into sustained answers.
+            row=(((0,13,.83),(1.5,15,.75),(2.75,11,1.02)),
+                 ((.25,9,.49),(1,11,.35),(1.75,13,1.28)),
+                 ((0,12,1.1),(1.75,8,.45),(2.5,6,1.21)),
+                 ((.5,4,.78),(1.75,6,.59),(2.75,8,.69),(3.5,6,.25)))[local-4]
+        if sec==2 and local==3 and s.id in ('11','12','13'):
+            row={'11':((0,11,.75),(1.25,8,.59),(2,7,1.35)),
+                 '12':((0,7,.45),(.75,4,.55),(1.5,2,.40),(2.25,0,1.14)),
+                 '13':((0,8,.59),(.67,7,1.86))}[s.id]
         for i,(h,delta,d) in enumerate(row):
-            if (calm and b%8==7 and i==len(row)-1 and s.id!='04') or (sec==1 and local==0 and i==0 and s.id in ('05','06','09')):continue
+            if (calm and b%8==7 and i==len(row)-1 and s.id not in ('04','13')) or (sec==1 and local==0 and i==0 and s.id in ('05','06','09')):continue
             n=degree(s.key,s.scale,delta)
             if n>91:n-=12
             if sec==2 and local in (3,6) and i==0:n-=12
@@ -311,8 +376,9 @@ def score(s):
                 e.note(at+h+.023,n+12,min(.32,d),s.counter,.035,.59)
         if sec==1 or local%2:
             # The answer borrows guide tones from the current harmony, not the lead melody;
-            # placement and register are scored differently for the ten rhythms.
+            # placement and register are scored differently for each rhythm.
             counter_steps={
+             'lift':(.06,2.12),'fault':(.48,2.96),'postcard':(.91,2.58),
              'arcade':(.25,2.8),'breath':(1.43,3.12),'waltz':(.46,2.23),'rain':(.12,2.17),
              'drive':(.25,2.22),'break':(.19,2.76),'half':(.75,3.12),'odd':(.31,2.94),
              'tech':(.34,2.87),'boss':(.56,3.44),
@@ -363,7 +429,8 @@ def render_one(s,dest):
     mix=stats(raw)
     album=dest/(s.id+'-'+s.en.lower().replace(' ','-')+'.mp3')
     game=dest/('nb-'+s.id+'.m4a')
-    ff(album,raw,['-c:a','libmp3lame','-q:a','2','-metadata','title='+s.title+' / '+s.en,'-metadata','album=Neon Burst / 霓虹爆裂·十景','-metadata','track='+s.id+'/10'])
+    extra=int(s.id)>10
+    ff(album,raw,['-c:a','libmp3lame','-q:a','2','-metadata','title='+s.title+' / '+s.en,'-metadata','album=Neon Burst / 霓虹爆裂·'+('天际线' if extra else '十景'),'-metadata','track='+s.id+('/13' if extra else '/10')])
     ff(game,raw,['-af','lowpass=f=13300','-ar','32000','-c:a','aac','-aac_coder','twoloop','-b:a','35k' if s.id in ('05','06','09') else '31k','-movflags','+faststart','-map_metadata','-1'])
     data=run(['ffmpeg','-v','error','-i',str(game),'-f','f32le','-ac','2','-']).stdout
     decode=np.frombuffer(data,dtype='<f4').reshape(-1,2)

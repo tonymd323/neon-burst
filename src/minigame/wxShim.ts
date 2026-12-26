@@ -208,7 +208,7 @@ export function getWx(): WxApi | null {
 /** Read only a bundled musical cue. Do not add a general file-system API to
  * the private playtest facade or give it authority over user files. */
 export function readPackagedScore(id:string,success:(data:ArrayBuffer)=>void,fail:()=>void):void{
-  if(!/^(0[1-9]|10)$/.test(id)){fail();return;}
+  if(!/^(0[1-9]|1[0-3])$/.test(id)){fail();return;}
   const raw=(globalThis as unknown as {wx?:{getFileSystemManager?:()=>{readFile:(o:{
     filePath:string; success:(r:{data:unknown})=>void; fail:()=>void;
   })=>void}}}).wx;

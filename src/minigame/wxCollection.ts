@@ -1,4 +1,6 @@
-import {body,DECK,hitButton,panel,text as deckText,type Deck} from './wxPanelKit';
+import {body,DECK,fit,hitButton,panel,text as deckText,type Deck} from './wxPanelKit';
+import { icon, surface } from './wxChrome';
+import { getArtImage } from '../render/artAssets';
 import { HERO_DEFS, HERO_LIST } from '../game/meta';
 import { protocolError, protocolHeat } from '../game/protocol';
 import type { GameSnapshot, HeroId, StarterCoreId } from '../game/types';
@@ -312,21 +314,33 @@ export class WxCollection {
   }
 
   drawResponsive(d:Deck,close:()=>void,ads:WxRewardedAdManager,
-    heroId:HeroId,reduced:boolean,openCareer:()=>void,careerBadge:number,openMarks?:()=>void,nextProtocol?:()=>void) {
+    heroId:HeroId,reduced:boolean,openCareer:()=>void,careerBadge:number,openMarks?:()=>void,nextProtocol?:()=>void,time=0) {
     const {c,w,h,add}=d;
     const id=this.model??heroId, index=this.selected??this.equipped;
     const f=frames[index], owns=this.state.owned.includes(index), active=index===this.equipped;
     const finish=()=>{ this.selected=undefined;this.model=undefined;close(); };
     panel(d,'逆火收藏',finish,f.light);
-    deckText(c,'晶核 '+this.balance,15,65,14,DECK.gold);
+    icon(c,'stars',26,73,23,DECK.gold,true);
+    fit(c,'晶核 '+this.balance,45,73,w-179,15,DECK.gold);
     hitButton(d,w-124,52,112,44,careerBadge?'成就 ('+careerBadge+')':'生涯成就',openCareer,DECK.tile,DECK.aqua,13);
     const canTrial=!owns&&!active&&ads.canShow('skin_trial');
     const pz=Math.max(56,Math.min(126,h-350)), py=103;
     const px=(w-pz)/2;
-    box(c,12,py,w-24,pz+13,'#182441',DECK.border,13);
+    const sky=getArtImage('skyline');
+    c.save();traceRoundedRect(c,12,py,w-24,pz+13,13);c.clip();
+    c.fillStyle=f.dark;c.fillRect(12,py,w-24,pz+13);
+    if(sky){
+      c.globalAlpha=.58;
+      const width=w-10, height=width*sky.height/sky.width;
+      c.drawImage(sky,5+Math.sin(time*.58)*5,py+pz+13-height,width,height);
+    }
+    c.globalAlpha=.55;
+    const rim=c.createRadialGradient(w/2,py+pz/2,4,w/2,py+pz/2,w*.55);
+    rim.addColorStop(0,f.light);rim.addColorStop(.65,f.dark);rim.addColorStop(1,'#09152d');
+    c.fillStyle=rim;c.fillRect(12,py,w-24,pz+13);c.restore();
     const portrait=(type:number,x:number,y:number,size:number)=>{
       c.save();traceRoundedRect(c,x,y,size,size,size*.18);c.fillStyle='#171e3c';c.fill();c.clip();
-      drawHeroPortrait(c,id,x,y,size,{mood:'proud',reduced,closeUp:true});
+      drawHeroPortrait(c,id,x,y,size,{mood:'proud',time:size>44?time:0,reduced:reduced||size<=44,closeUp:true});
       c.restore();paintFrame(c,type,id,x,y,size,reduced);
     };
     portrait(index,px,py+6,pz);
@@ -340,7 +354,8 @@ export class WxCollection {
     const y=py+pz+25,cw=(w-42)/4;
     frames.forEach((car,i)=>{
       const x=12+i*(cw+6), held=this.state.owned.includes(i), here=i===this.equipped;
-      box(c,x,y,cw,76,index===i?'#35405e':DECK.tile,index===i?car.light:DECK.border,9);
+      surface(c,x,y,cw,76,10,index===i?'#35405e':DECK.tile,index===i?car.light:DECK.border,index===i?1.7:1);
+      if(index===i)surface(c,x+cw*.33,y-1,cw*.34,2.5,1,car.light);
       portrait(i,x+(cw-28)/2,y+5,28);
       deckText(c,car.name,x+cw/2,y+44,12,DECK.text,'center');
       deckText(c,here?(held?'已佩戴':'试用中'):held?'已拥有':car.price+' 晶核',x+cw/2,y+64,11.5,car.light,'center');
@@ -351,10 +366,15 @@ export class WxCollection {
     const hint=this.blocked?'未能读取收藏，原记录已保留':this.noteUntil>Date.now()?
       this.changed?'余额已更新，请重新确认':'暂时无法保存，请稍后重试':reach?'可兑换「'+reach.name+'」':
       active&&!owns&&this.state.trial?'试用剩余 '+Math.ceil((this.state.trial.until-Date.now())/60000)+' 分钟':
-      !owns&&short?'还差 '+short+' 晶核':f.name;
-    body(c,hint,14,y+92,w-28,13,f.light,2);
-    if(h>470)body(c,nextProtocol?'正式逆火到第 6 波起，结算得晶核':'通关危机 V 解锁逆火，打到第 6 波可得晶核',
-      14,h-147,w-28,12,DECK.muted,2);
+      !owns&&short?'还差 '+short+' 晶核':'';
+    if(!owns&&short){
+      const width=Math.min((w-28)*.34,112);
+      surface(c,w-14-width,y+90,width,5,2,'#344975');
+      if(this.balance)surface(c,w-14-width,y+90,width*this.balance/f.price,5,2,f.light);
+      fit(c,hint,14,y+93,w-36-width,13,f.light);
+    }else fit(c,hint,14,y+93,w-28,13,f.light);
+    if(h-137>y+111||(!hint&&h-y>=211))body(c,nextProtocol?'正式逆火到第 6 波起，结算得晶核':'通关危机 V 解锁逆火，打到第 6 波可得晶核',
+      14,h-137,w-28,12,DECK.muted,2);
     const buy=owns?active?'已佩戴':'佩戴':'兑换并佩戴 · '+f.price+' 晶核';
     hitButton(d,13,h-100,w-26,44,buy,!ads.isShowing()&&(owns?!active:!short)?()=>{this.equip(index);}:null,
       f.light,DECK.ink,14);

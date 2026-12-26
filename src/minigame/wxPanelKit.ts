@@ -1,18 +1,24 @@
 import type {WxHudLayout} from './wxHud';
 import type {AddHit} from './wxViews';
-import {box} from './wxViews';
+import {icon, keycap, palette, sheetSurface, surface, type Mark} from './wxChrome';
 
-export const DECK={bg:'#11182e',panel:'#19213e',tile:'#222e50',border:'#465981',text:'#f6f8ff',
- muted:'#c2d0ed',aqua:'#70ffe4',lime:'#c4ff28',pink:'#ff94bd',orange:'#ffa07a',gold:'#ffdf7c',ink:'#101627'};
+export const DECK=palette;
 export type Deck = { c:CanvasRenderingContext2D; add:AddHit; w:number; h:number };
 export function deckFrame(l:WxHudLayout,topRoom=0){
  const top=Math.max(l.safeTop,l.menuBottom)+7+topRoom;
  const w=Math.min(440,Math.max(1,l.cssWidth-32));
  return {x:Math.round((l.cssWidth-w)/2),y:top,w,h:Math.max(1,l.cssHeight-l.safeBottom-8-top)};
 }
-export function cssDeck(c:CanvasRenderingContext2D,l:WxHudLayout,hit:AddHit,draw:(deck:Deck)=>void,topRoom=0){
+export function cssDeck(c:CanvasRenderingContext2D,l:WxHudLayout,hit:AddHit,draw:(deck:Deck)=>void,topRoom=0,enter=1){
  const f=deckFrame(l,topRoom);
  c.save();c.setTransform(l.dpr,0,0,l.dpr,f.x*l.dpr,f.y*l.dpr);
+ // Lift an incoming sheet from just below its centre. The visual inset is
+ // capped on tablets. Input uses the resting rect throughout the transition.
+ if(enter<1){
+   const inset=(1-enter)*Math.min(.019,10/f.h);
+   c.translate(f.w*inset*.5,f.h*inset*.78);
+   c.scale(1-inset,1-inset);
+ }
  draw({c,w:f.w,h:f.h,add:(x,y,w,h,fn)=>hit(f.x+x,f.y+y,w,h,fn)});
  c.restore();
 }
@@ -44,20 +50,32 @@ export function body(c:CanvasRenderingContext2D,value:string,x:number,y:number,w
 export function hitButton(d:Deck,x:number,y:number,w:number,h:number,value:string,fn:(()=>void)|null,
  fill=DECK.tile,tone=DECK.text,size=14){
  const {c,add}=d;
- box(c,x,y,w,h,fn?fill:'#182139',fn?DECK.border:'#303951',10);
+ if(fn)keycap(c,x,y,w,h,fill,tone===DECK.ink?fill:DECK.border,11,tone===DECK.ink);
+ else surface(c,x,y,w,h,11,'#121e39','#2c405d');
  text(c,value,x+w/2,y+h/2,size,fn?tone:'#adbad8','center');
  if(fn)add(x,y,w,h,fn);
 }
+/** Keep the switch direction and label identical in settings and during play.
+ * Hit the entire row. The thumb position remains meaningful without colour. */
+export function settingSwitch(d:Deck,x:number,y:number,w:number,h:number,mark:Mark,title:string,
+ enabled:boolean,fn:(()=>void)|null){
+ const {c}=d, mid=y+h/2, end=x+w-8;
+ const tone=!fn?'#8ca5c6':enabled?DECK.aqua:DECK.muted;
+ icon(c,mark,x+19,mid,22,tone);
+ text(c,title,x+(w<200?36:42),mid,w<200?16:15,fn?DECK.text:DECK.muted);
+ surface(c,end-46,mid-13,46,26,13,!fn?'#293858':enabled?DECK.aqua:'#425474');
+ surface(c,end-(enabled?23:43),mid-10,20,20,10,!fn?'#91a7ca':enabled?DECK.ink:'#e0eefb');
+ if(fn)d.add(x,y,w,h,fn);
+}
 /** Draw a real cross while retaining a text label for canvas/high-contrast hosts. */
 export function closeDeck(d:Deck,fn:()=>void,x=d.w-48,y=4){
- const {c,add}=d;box(c,x,y,44,44,DECK.tile,DECK.border,10);
- text(c,'×',x+22,y+22,22,DECK.text,'center');
+ const {c,add}=d;surface(c,x+5,y+5,34,34,17,'#0a1734aa','#486082');
+ text(c,'×',x+22,y+21,22,DECK.text,'center');
  add(x,y,44,44,fn);
 }
 export function panel(d:Deck,title:string,close:()=>void,hue=DECK.aqua){
- box(d.c,0,0,d.w,d.h,DECK.panel,DECK.border,16);
- box(d.c,12,13,3,24,hue,undefined,2);
- text(d.c,title,23,26,19);
+ sheetSurface(d.c,0,0,d.w,d.h,hue);
+ text(d.c,title,16,27,20);
  closeDeck(d,close);
 }
 export function paging(d:Deck,y:number,page:number,pages:number,select:(page:number)=>void){
@@ -99,19 +117,8 @@ export function rule(c:CanvasRenderingContext2D,x:number,y:number,w:number,color
 }
 
 export function stage(d:Deck,accent:string,close?:()=>void){
- const {c,w,h}=d, g=c.createLinearGradient(0,0,w,h);
- g.addColorStop(0,'#1b2943');g.addColorStop(.52,'#111b2f');g.addColorStop(1,'#12192c');
- box(c,0,0,w,h,g,'#384968',17);
- c.save();c.strokeStyle=accent+'99';c.lineWidth=1.2;c.beginPath();
- c.moveTo(19,1);c.lineTo(Math.min(71,w*.27),1);
- c.moveTo(w-28,h-2);c.lineTo(w-19,h-2);c.lineTo(w-2,h-19);c.stroke();c.restore();
- if(close){
-  c.save();c.strokeStyle='#d7e5fe';c.lineWidth=2;c.lineCap='round';c.beginPath();
-  c.moveTo(w-31,16);c.lineTo(w-21,26);c.moveTo(w-21,16);c.lineTo(w-31,26);c.stroke();c.restore();
-  // Keep the familiar accessibility/touch locator without drawing two crosses.
-  c.save();c.globalAlpha=0;text(c,'×',w-26,21,16,DECK.text,'center');c.restore();
-  d.add(w-48,0,44,44,close);
- }
+ sheetSurface(d.c,0,0,d.w,d.h,accent);
+ if(close)closeDeck(d,close);
 }
 
 export function quiet(d:Deck,x:number,y:number,w:number,label:string,fn:(()=>void)|null,
@@ -122,7 +129,8 @@ export function quiet(d:Deck,x:number,y:number,w:number,label:string,fn:(()=>voi
 
 export function primary(d:Deck,x:number,y:number,w:number,label:string,fn:(()=>void)|null,
  accent:string=DECK.aqua,h=46){
- box(d.c,x,y,w,h,fn?accent:'#263149',undefined,9);
+ if(fn)keycap(d.c,x,y,w,h,accent,accent,12,true);
+ else surface(d.c,x,y,w,h,12,'#263149');
  text(d.c,label,x+w/2,y+h/2,15.5,fn?DECK.ink:'#9baac3','center');
  if(fn)d.add(x,y,w,h,fn);
 }
@@ -130,6 +138,15 @@ export function primary(d:Deck,x:number,y:number,w:number,label:string,fn:(()=>v
 /** Fit single-line compact labels by font size, not browser-dependent horizontal squeezing. */
 export function fit(c:CanvasRenderingContext2D,s:string,x:number,y:number,width:number,size:number,
  tone:string=DECK.text,align:CanvasTextAlign='left',min=11){
- while(size>min){c.font='800 '+size+'px sans-serif';if(c.measureText(s).width<=width)break;size-=.5;}
+ if(width<=0)return;
+ while(size>min){c.font='800 '+size+'px sans-serif';if(c.measureText(s).width<=width)break;size=Math.max(min,size-.5);}
+ if(size<=min){
+   c.font='800 '+size+'px sans-serif';
+   if(c.measureText(s).width>width){
+     const chars=Array.from(s);
+     do {chars.pop();s=chars.join('')+'…';} while(chars.length && c.measureText(s).width>width);
+     if(!chars.length && c.measureText(s).width>width)return;
+   }
+ }
  text(c,s,x,y,size,tone,align);
 }

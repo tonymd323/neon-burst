@@ -33,7 +33,7 @@ function typescriptInputs() {
 
 export function sourceInventory() {
   const names = [
-    'package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts', 'soundtrack/track-manifest.json',
+    'package.json', 'package-lock.json', 'tsconfig.json', 'vite.config.ts', 'soundtrack/track-manifest.json', 'soundtrack/render_score.py',
     ...typescriptInputs(),
     ...[...baseAssets, ...tracks].map(file => 'minigame/' + file),
     ...['src', 'tests', 'scripts'].flatMap(dir => listFiles(dir)

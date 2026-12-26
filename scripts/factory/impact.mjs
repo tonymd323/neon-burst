@@ -19,7 +19,7 @@ const reviews = [
   [/^src\/(?:minigame|render|ui)\//, '窄屏和全面屏上的触控、遮挡、教学提示'],
   [/(?:[Ss]torage|[Pp]rogress|[Cc]heckpoint|[Ss]him|[Pp]olicy|bootstrap|engine)\.ts$/, '旧档续局、切后台和冷启动'],
   [/(?:[Ss]ocial|[Rr]ank|openData|[Pp]rofile)/, '双账号授权、拒绝授权与好友榜'],
-  [/(?:[Aa]udio|wxScore|soundtrack)/, '首触开声、中断恢复和静音'],
+  [/(?:[Aa]udio|wxScore|wxPulse|soundtrack)/, '首触开声、中断恢复和静音'],
 ];
 
 // This is an editing aid. A missing runtime edge (for example a type-only
@@ -42,7 +42,7 @@ export async function impact(files) {
     return all || inputs.some(file => affected.has(file)) ||
       (!profile.social && changed.has('src/minigame/openDataContext.js')) ||
       hits(baseAssets.map(file => 'minigame/' + file)) ||
-      (profile.preview && hits(['soundtrack/track-manifest.json', ...tracks.map(file => 'minigame/' + file)]));
+      hits(['soundtrack/track-manifest.json', 'soundtrack/render_score.py', ...tracks.map(file => 'minigame/' + file)]);
   }).map(p => p.name);
   return {
     changes: changed.size, builds,

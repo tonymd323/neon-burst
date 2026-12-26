@@ -1,6 +1,7 @@
 import type { EquipId, HeroId } from '../game/types';
 
 export type ArtAssetKey =
+  | 'skyline' | 'districts' | 'wordmark'
   | 'arena_court'
   | 'mob_slime_lime'
   | 'mob_slime'
@@ -50,7 +51,7 @@ function loadImage(key: ArtAssetKey): void {
       failedKeys.set(key, detail);
       console.warn('[artAssets] wx image load error:', key, detail);
     };
-    img.src = `assets/art/${key}${key === 'arena_court' ? '.jpg' : '.png'}`;
+    img.src = `assets/art/${key}${key === 'arena_court' || key === 'skyline' || key === 'districts' ? '.jpg' : '.png'}`;
     return;
   }
   if (typeof Image === 'undefined') return;

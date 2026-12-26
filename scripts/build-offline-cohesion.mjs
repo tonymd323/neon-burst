@@ -17,7 +17,7 @@ for(const name of fs.readdirSync(join(folder,'assets/art')).sort()) {
 }
 const sounds={};
 for (const f of fs.readdirSync(join(folder,'assets/audio')).sort()){
-  if(!/^(?:nb-(?:0[1-9]|10)\.m4a|sonata_[a-z]+\.mp3|tone_[a-z]+\.wav|sfx_[a-z_0-9]+\.wav|bgm\.(?:m4a|wav))$/.test(f)) continue;
+  if(!/^(?:nb-(?:0[1-9]|1[0-3])\.m4a|sonata_[a-z]+\.mp3|tone_[a-z]+\.wav|sfx_[a-z_0-9]+\.wav|bgm\.(?:m4a|wav))$/.test(f)) continue;
   const path='assets/audio/'+f;
   sounds[path]='data:audio/'+(f.endsWith('wav')?'wav':f.endsWith('m4a')?'mp4':'mpeg')+';base64,'+fs.readFileSync(join(folder,path)).toString('base64');
 }
@@ -60,7 +60,7 @@ function adapter(art,sounds) {
     },
     getFileSystemManager(){
       return {readFile({filePath,success,fail}){
-        if(!/^assets\/audio\/nb-(0[1-9]|10)\.m4a$/.test(filePath)||!sounds[filePath]){fail?.();return;}
+        if(!/^assets\/audio\/nb-(0[1-9]|1[0-3])\.m4a$/.test(filePath)||!sounds[filePath]){fail?.();return;}
         try{
           const b=atob(sounds[filePath].split(',')[1]);const a=new Uint8Array(b.length);
           for(let j=0;j<b.length;j++)a[j]=b.charCodeAt(j);

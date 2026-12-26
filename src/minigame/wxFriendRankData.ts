@@ -17,18 +17,21 @@ function count(value: unknown, min = 0): number | null {
   const n = typeof value === 'string' && /^[0-9]{1,16}$/.test(value) ? Number(value) : value;
   return typeof n === 'number' && Number.isSafeInteger(n) && n >= min ? n : null;
 }
-function fields(v: unknown): Record<string, unknown> | null {
-  return v !== null && typeof v === 'object' && !Array.isArray(v) ? v as Record<string, unknown> : null;
+// WeChat transpiles this module inside the isolated friend canvas. Comparing
+// typeof to "object", object spread and for-of all inject forbidden external
+// Babel helpers there. Keep the entire data path self-contained.
+export function friendFields(v: unknown): Record<string, unknown> | null {
+  return Object(v) === v && typeof v !== 'function' && !Array.isArray(v) ? v as Record<string, unknown> : null;
 }
 /** Read the old score-alone fallback, but enforce the original rule for 0-heat
  * valid victories rather than treating zero heat as an empty or assisted row. */
 export function readFriendRow(mode: FriendMode, encoded: unknown): FriendRow | null {
   if (typeof encoded !== 'string' || encoded.length === 0 || encoded.length > 1024) return null;
   try {
-    const data = fields(JSON.parse(encoded));
+    const data = friendFields(JSON.parse(encoded));
     if (!data || (data.assisted !== undefined && data.assisted !== false) ||
         (data.practice !== undefined && data.practice !== false)) return null;
-    const wxgame = fields(data.wxgame);
+    const wxgame = friendFields(data.wxgame);
     const wave = count(data.wave) ?? 0;
     if (mode !== 'protocol') {
       const score = count(wxgame?.score ?? data.score, 1);
@@ -47,19 +50,21 @@ export function compareFriendRows(mode: FriendMode, a: FriendRow, b: FriendRow):
     : b.wave - a.wave);
 }
 export function sealFriendRow(mode: FriendMode, row: FriendRow, now = Date.now()): string | null {
-  const text = JSON.stringify({
+  const base = {
     wxgame: { score: row.score, update_time: Math.floor(now / 1000) },
     wave: row.wave,
-    ...(mode === 'protocol' && { cleared: true, health: row.health, turns: row.turns, points: row.points }),
-  });
+  };
+  const text = JSON.stringify(mode === 'protocol' ? Object.assign(base, {
+    cleared: true, health: row.health, turns: row.turns, points: row.points,
+  }) : base);
   return readFriendRow(mode, text) ? text : null;
 }
 export function existingFriendValue(rows: unknown, key: string): { state: 'missing' | 'invalid' } | {state:'present'; value:string} {
   if (!Array.isArray(rows)) return { state: 'invalid' };
   // A malformed platform reply is not permission to overwrite cloud history.
   let found: string | undefined;
-  for (const item of rows) {
-    const kv = fields(item);
+  for (let i = 0; i < rows.length; i++) {
+    const kv = friendFields(rows[i]);
     if (!kv || typeof kv.key !== 'string' || typeof kv.value !== 'string') return { state: 'invalid' };
     if (kv.key !== key) continue;
     if (found !== undefined) return { state: 'invalid' };

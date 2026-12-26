@@ -5,53 +5,85 @@ import {drawHeroPortrait} from '../render/heroArt';
 import {cutLight} from '../render/cohesionArt';
 import {body,compactDeck,DECK,fit,primary,quiet,rule,stage,text,type Deck} from './wxPanelKit';
 import {box} from './wxViews';
+import {icon,surface} from './wxChrome';
+import {coreSample} from './wxFirstRun';
+import {district,type MotionFrame} from './wxSkyline';
 
-const cores:Record<StarterCoreId,{line:string;color:string;verb:string}>={
- thunder_core:{line:'暴击时闪电跳到旁边的怪',color:'#a0e7ff',verb:'连锁'},
- phantom_core:{line:'击碎后穿过，接着打后排',color:'#cec0ff',verb:'穿透'},
- fusion_core:{line:'弹珠更重，开局多 15% 超载',color:'#ffb290',verb:'重击'},
+const cores:Record<StarterCoreId,{line:string;color:string}>={
+ thunder_core:{line:'暴击时闪电跳到旁边的怪',color:'#a0e7ff'},
+ phantom_core:{line:'击碎后穿过，接着打后排',color:'#cec0ff'},
+ fusion_core:{line:'弹珠更重，开局多 15% 超载',color:'#ffb290'},
 };
-type StarterOptions={detail:StarterCoreId|null;recommend:StarterCoreId|null;learned:StarterCoreId|null;
+type StarterOptions={motion:MotionFrame;detail:StarterCoreId|null;recommend:StarterCoreId|null;learned:StarterCoreId|null;
  explain:(id:StarterCoreId|null)=>void;choose:(id:StarterCoreId)=>void;skip?:()=>void;
  passive:(id:StarterCoreId)=>string;ultimate:(id:StarterCoreId)=>string;reward:(id:StarterCoreId)=>string;};
 export function drawStarterStage(outer:Deck,s:GameSnapshot,o:StarterOptions){
  const skin=s.protocol?'protocol':'crisis';
  const accent=s.protocol?DECK.orange:DECK.pink;
+ const beat=o.motion.quiet ? .78 : Math.min(1,(o.motion.time*.46%1)*1.4);
  if(o.detail){
   const id=o.detail,a=cores[id],core=STARTER_CORES[id];
-  compactDeck(outer,350,d=>{
+  compactDeck(outer,388,d=>{
    const {c,w,h}=d;stage(d,a.color,()=>o.explain(null));cutLight(c,1,1,w-2,106,skin);
    drawEmblem(c,id,15,21,53);
    text(c,core.name,78,40,22);
-   text(c,a.verb+' · 开局 +1 球',78,68,13,a.color);
-   rule(c,16,87,w-32);
-   text(c,'开局特性',16,110,13,a.color);
-   body(c,o.passive(id),16,134,w-32,13,DECK.text,3);
-   text(c,core.ultimateName,16,199,14,a.color);
-   body(c,o.ultimate(id),16,221,w-32,13,DECK.muted,3);
-   const reward=o.reward(id);if(reward)fit(c,reward,16,h-67,w-32,12,DECK.gold);
-   primary(d,16,h-52,w-32,'选择'+core.name,()=>o.choose(id),a.color);
+   text(c,core.subtitle,78,68,13,a.color);
+   // On narrow phones the choice rows have no room for the animated sample.
+   // Keep it alongside the passive description on every detail sheet.
+   const compact=w<326, scale=compact ? .64 : .89, right=compact?99:132;
+   const boxH=Math.min(112,h-267);
+   surface(c,13,93,w-26,boxH,14,'#09152f',a.color+'59');
+   text(c,'开局特性',25,114,13,a.color);
+   body(c,o.passive(id),25,138,w-25-right,compact?12:13,DECK.text,4);
+   c.save();c.translate(w-right+5,93+boxH/2);c.scale(scale,scale);
+   coreSample(c,id,0,0,beat);
+   c.restore();
+   icon(c,'bolt',25,120+boxH,18,a.color,true);
+   text(c,core.ultimateName,43,120+boxH,15,a.color);
+   body(c,o.ultimate(id),17,145+boxH,w-34,13,DECK.muted,3);
+   const reward=o.reward(id);if(reward)fit(c,reward,16,h-75,w-32,12,DECK.gold);
+   primary(d,16,h-60,w-32,'选择'+core.name,()=>o.choose(id),a.color);
   });
   return;
  }
- compactDeck(outer,356,d=>{
-  const {c,w,h}=d;stage(d,accent);cutLight(c,1,1,w-2,80,skin);
-  text(c,'选择初始流派',16,27,22);
-  text(c,'三种打法都从 +1 球起步',16,56,13,DECK.muted);
-  if(o.skip)quiet(d,w-94,7,78,'跳过引导',o.skip,DECK.muted,'right',12);
-  const top=77,stride=70;
+ compactDeck(outer,471,d=>{
+  const {c,w,h}=d;stage(d,accent);
+  district(c,skin,1,1,w-2,77,17);
+  text(c,'选择初始流派',16,27,w<320?18:21);
+  fit(c,'三种打法都从 +1 球起步',16,55,w*.56,12.5,DECK.text);
+  if(o.skip){
+    surface(c,w-86,14,75,30,15,'#071327de','#527197');
+    quiet(d,w-92,7,87,'跳过引导',o.skip,DECK.text,'center',12);
+  }
+  const top=86,stride=Math.floor((h-top-48)/3);
   s.starterChoices.forEach((choice,i)=>{
    const id=choice.id,a=cores[id],y=top+i*stride, recommend=id===o.recommend;
-   if(recommend)box(c,12,y+1,w-24,stride-3,'#213147',undefined,9);
-   else rule(c,16,y+1,w-32);
-   drawEmblem(c,id,19,y+15,38);
-   fit(c,choice.name,64,y+25,w-140,16,DECK.text);
-   fit(c,a.line,64,y+49,w-130,12.5,a.color);
-   if(id===o.learned||recommend)
-    text(c,id===o.learned?'六波同款':'推荐',w-18,y+14,10.5,a.color,'right');
-   // Wide choice hit and separate full-width details hit share no interior.
-   d.add(13,y+3,w-81,stride-7,()=>o.choose(id));
-   quiet(d,w-65,y+22,51,'详情 ›',()=>o.explain(id),DECK.muted,'center',12);
+   const roomy=stride>=91, mid=y+(stride-8)/2, title=roomy?mid-14:mid-11;
+   const bg=c.createLinearGradient(13,y,w-12,y+stride);
+   bg.addColorStop(0,a.color+(recommend?'33':'21'));bg.addColorStop(1,'#162343');
+   surface(c,12,y,w-24,stride-8,13,bg,recommend?a.color:'#3b4c6d');
+   const size=roomy?43:36, left=22+size+5;
+   drawEmblem(c,id,19,title-size/2+1,size);
+   const right=w-74, end=w-19;
+   const tag=id===o.learned?'六波同款':recommend?'推荐':'', tw=tag?tag.length*11+12:0;
+   const showSample=roomy&&w-left-105-tw>=74;
+   const tagX=showSample?w-105-tw:end-tw;
+   fit(c,choice.name,left,title,tagX-left-5,roomy?17:15,DECK.text);
+   fit(c,a.line,roomy?23:left,roomy?mid+22:mid+11,right-(roomy?23:left)-2,roomy?13:12,a.color);
+   if(showSample){
+     c.save();c.translate(w-97,title);c.scale(.60,.60);
+     coreSample(c,id,0,0,beat);
+     c.restore();
+   }
+   if(tag){
+     surface(c,tagX,title-10,tw,20,9,a.color);
+     text(c,tag,tagX+tw/2,title,10.5,DECK.ink,'center');
+   }
+   const yDetail=y+stride-52;
+   icon(c,'next',end-5,yDetail+22,13,DECK.muted);
+   d.add(13,y,right-14,stride-8,()=>o.choose(id));
+   text(c,'详情',right+22,yDetail+22,12,DECK.muted,'center');
+   d.add(right,y,61,stride-8,()=>o.explain(id));
   });
   const summary=o.learned?'六波练过的打法，可带入这局':s.protocol?
     s.protocol.config.practice?'试玩不计榜、不领奖':'流派有独立热力悬赏，可点详情查看':
@@ -71,7 +103,7 @@ export function drawZenReport(outer:Deck,s:GameSnapshot,o:ZenReportSpec){
   cutLight(c,1,1,w-2,97,'zen');
   text(c,'禅意泼墨',16,25,22);
   fit(c,o.status,16,54,w*.50,12.5,DECK.muted);
-  text(c,o.score,w-16,40,36,DECK.text,'right');
+  fit(c,o.score,w-16,40,w*.54-15,36,DECK.text,'right');
   fit(c,'第 '+o.wave+' 波 · 连击 ×'+o.chain,w-16,73,w-32,13,DECK.muted,'right');
   rule(c,16,84,w-32);
   const inkH=Math.max(96,h-270),inkY=91;
@@ -87,8 +119,8 @@ export function drawZenReport(outer:Deck,s:GameSnapshot,o:ZenReportSpec){
    text(c,'这局还没有留下墨迹',w/2,inkY+inkH-16,12.5,DECK.muted,'center');
   }
   const receipt=inkY+inkH+16;
-  fit(c,o.reward,16,receipt,w*.6,13,DECK.gold);
-  if(o.newMark)fit(c,'新纪念 · '+o.newMark,w-16,receipt,w*.49,11.5,tone,'right');
+  fit(c,o.reward,16,receipt,o.newMark?w*.50-18:w-32,13,DECK.gold);
+  if(o.newMark)fit(c,'新纪念 · '+o.newMark,w-16,receipt,w*.50-18,11.5,tone,'right');
   const yy=receipt+12;
   const across=(w-39)*.61;
   primary(d,16,yy,across,'再开整局',o.replay,tone,44);

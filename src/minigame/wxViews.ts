@@ -1,4 +1,6 @@
+import {district} from './wxSkyline';
 import {body,compactDeck,DECK,fit,hitButton,lines,paging,panel,primary,quiet,rule,stage,text,type Deck} from './wxPanelKit';
+import { icon, keycap, segments, sheetSurface, surface } from './wxChrome';
 import { getWeeklyConfig, weeklyBest, weeklyTitle } from './wxWeekly';
 import { BALL_SKIN_LIST, EQUIP_LIST, HERO_LIST, HERO_DEFS, EQUIP_DEFS } from '../game/meta';
 import { analyzeDefeat, getActiveRelicSynergies, getRelicSynergyHint, TRAP_DETAILS } from '../game/mechanics';
@@ -37,15 +39,14 @@ export function label(c: Ctx, value: string, x: number, y: number, size = 13,
 
 export function action(c: Ctx, add: AddHit, x: number, y: number, w: number, h: number,
                        value: string, fn: (() => void) | null, fill = '#263154', color = '#f1f6ff', size = 13) {
-  box(c, x, y, w, h, fn ? fill : '#1b223b', fn ? '#101528' : '#343b58', 10);
+  if(fn)keycap(c,x,y,w,h,fill,'#41557b',Math.min(12,h/3),color.startsWith('#1')||color.startsWith('#0'));
+  else surface(c,x,y,w,h,10,'#151e35','#343f5b');
   label(c, value, x + w / 2, y + h / 2, size, fn ? color : '#8894b4', 'center', w - 8);
   if (fn) add(x, y, w, h, fn);
 }
 
 function sheet(c: Ctx, add: AddHit, title: string, close: () => void, accent: string) {
-  const bg = c.createLinearGradient(8, 10, 390, 620);
-  bg.addColorStop(0, '#24294b'); bg.addColorStop(.42, '#141a32'); bg.addColorStop(1, '#10152d');
-  box(c, 7, 8, 386, 624, bg, '#42507b', 22);
+  sheetSurface(c,7,8,386,624,accent);
   box(c, 22, 27, 5, 21, accent, undefined, 2);
   label(c, title, 36, 38, 20);
   action(c, add, 338, 19, 38, 36, '×', close, '#313956', '#fff', 21);
@@ -134,7 +135,8 @@ export class ProtocolSetup {
       const {c,w,h}=d;stage(d,DECK.orange,close);
       text(c,'逆火协议',16,25,21);
       const deckX=w-16, hot=heat>=32?'#f0a7ff':DECK.orange;
-      text(c,heat+' 热 · 15 波',16,56,20,hot);
+      icon(c,'fire',25,55,22,hot,true);
+      fit(c,heat+' 热 · 15 波',42,56,w*.53-45,18,hot);
       fit(c,this.advanced?'第 3 波起新布阵':best===null?'尚未征服':'最高 '+best+' 热',deckX,56,w*.47,12,DECK.muted,'right');
       // Actual portrait and gun lead the small loadout strip; 44px row hits.
       rule(c,16,77,w-32);
@@ -167,7 +169,7 @@ export class ProtocolSetup {
           fit(c,(v?'当前 +'+row.heat[v-1]:'+ '+row.heat.join('/'))+' 热 · 详情 ›',16,midY+13,rx-22,12,v?DECK.orange:DECK.muted);
           d.add(16,rowTop-4,rx-20,44,()=>explain(row.name,row.desc));
           box(c,rx,midY-20,106,40,'#202d42',undefined,8);
-          rule(c,rx+44,midY+19,18,'#3b4b65');
+          segments(c,rx+40,midY+12,26,3,row.heat.length,v,DECK.orange);
           quiet(d,rx,midY-22,44,'−',v?()=>{if(v>1)cfg.levels[row.id]=v-1;else delete cfg.levels[row.id];}:null,DECK.muted,'center',18);
           text(c,String(v),rx+53,midY,13,v?DECK.orange:DECK.text,'center');
           quiet(d,rx+62,midY-22,44,'+',v<row.heat.length?()=>{cfg.levels[row.id]=v+1;}:null,DECK.orange,'center',18);
@@ -547,42 +549,61 @@ export function routeFact(s:GameSnapshot,item:ProtocolChoice):RouteFact {
      risk:item.id.startsWith('relic:')?(getRelicSynergyHint(p.relics,item.id.slice(6))??undefined):undefined};
 }
 
-export function drawResponsiveProtocolChoices(d:Deck,s:GameSnapshot,choose:(id:string)=>void,status?:string,skip?:()=>void) {
-  const {c,w,h,add}=d,p=s.protocol!, choices=p.choices;
+export function drawResponsiveProtocolChoices(outer:Deck,s:GameSnapshot,choose:(id:string)=>void,status?:string,skip?:()=>void) {
+  const p=s.protocol!,choices=p.choices;
   if(!choices.length)return;
-  const taking=choices[0]?.id.startsWith('take:'),ordinary=choices.some(v=>['elite','forge','market','chaos','supply','oath'].includes(v.id));
-  box(c,0,0,w,h,DECK.panel,DECK.border,17);
-  box(c,12,13,3,23,DECK.orange,undefined,2);
-  text(c,taking?'收编机关':p.title,22,25,19,DECK.orange);
-  if(skip)hitButton(d,w-99,7,87,44,'跳过引导',skip,DECK.tile,DECK.muted,12);
-  const seal=p.oathResult?.text;
-  if(taking)text(c,'另一枚由终章首领继承',16,51,12,DECK.muted);
-  else text(c,status||(seal&&s.wave===2?seal:p.heat+' 热 · '+p.embers+' 火种 · '+s.coreHealth+' 生命 · '+s.coreShield+' 护盾'),16,51,12,DECK.muted);
-  const start=71,gap=7, rowH=Math.min(choices.length<=2?138:106,Math.floor((h-start-12-gap*(choices.length-1))/choices.length));
-  choices.forEach((item,i)=>{
-    const f=routeFact(s,item), y=start+i*(rowH+gap);
-    const danger=item.id==='oath'||item.id==='chaos'||item.id==='elite'||item.id==='buy:blood_pact';
-    const color=danger?DECK.orange:DECK.aqua;
-    const x=w>=356?57:49;
-    box(c,11,y,w-22,rowH,danger?'#2e2944':DECK.tile,danger?'#87556c':DECK.border,12);
-    box(c,11,y+9,3,rowH-18,color,undefined,2);
-    const ico=(item.id==='oath'?OATHS[s.wave+1]?.icon:choiceIcon[item.id])??(taking?TRAPS[item.id.slice(5)]?.icon:'spark');
-    drawEmblem(c,ico??'spark',18,y+(rowH-25)/2,w>=356?29:24);
-    text(c,item.name,x,y+16,15,DECK.text);
-    const leftBudget=w-24-x;
-    const isPair=ordinary||taking||item.id==='oath'||item.id==='buy:blood_pact'||!f.plain;
-    if(isPair){
-      const head = item.id==='oath'?'条件：':taking?'我方：':item.id==='chaos'||item.id==='buy:blood_pact'?'代价：':'';
-      const tail = item.id==='oath'?'成功：':'';
-      body(c,head+f.left,x,y+35,leftBudget,12,danger?DECK.orange:DECK.muted,taking?2:1);
-      body(c,tail+f.right,x,y+(taking?75:52),leftBudget,12,DECK.aqua,1);
-      if(f.risk)body(c,f.risk,x,y+(taking?94:69),leftBudget,12,DECK.orange,taking?2:1);
-    } else {
-      body(c,[f.left,f.right].filter(Boolean).join('，'),x,y+38,leftBudget,13,DECK.text,rowH>=88?3:2);
-      if(f.risk)body(c,f.risk,x,y+76,leftBudget,12,DECK.gold,1);
-    }
-    add(11,y,w-22,Math.max(44,rowH),()=>choose(item.id));
-  });
+  const taking=choices[0]?.id.startsWith('take:');
+  const start=outer.h<470?75:88,gap=8,n=choices.length;
+  const natural=taking?142:n===4?100:112;
+  compactDeck(outer,start+n*natural+(n-1)*gap+13,d=>{
+    const {c,w,h,add}=d;
+    sheetSurface(c,0,0,w,h,DECK.orange);
+    district(c,'protocol',1,1,w-2,start-10,16);
+    const title=taking?'收编机关':p.title;
+    fit(c,title,16,start*.30,w-(skip?125:40),19,DECK.text);
+    if(skip)hitButton(d,w-99,6,87,44,'跳过引导',skip,'#111d3ee8',DECK.text,12);
+    const seal=p.oathResult?.text;
+    const note=taking?'另一枚由终章首领继承':status||(seal&&s.wave===2?seal:
+      p.heat+' 热 · '+p.embers+' 火种 · '+s.coreHealth+' 生命 · '+s.coreShield+' 护盾');
+    fit(c,note,16,start*.64,w-32,12,DECK.text);
+    const rowH=Math.floor((h-start-13-gap*(n-1))/n);
+    choices.forEach((item,i)=>{
+      const f=routeFact(s,item), y=start+i*(rowH+gap);
+      const oath=item.id==='oath',cost=item.id==='chaos'||item.id==='buy:blood_pact';
+      const danger=oath||cost||item.id==='elite', color=danger?DECK.orange:DECK.aqua;
+      const narrow=w<326, x=narrow?59:74, budget=w-24-x;
+      const size=narrow?30:38, cx=x-(narrow?24:31), cy=y+rowH/2;
+      const fill=c.createLinearGradient(11,y,w-11,cy);
+      fill.addColorStop(0,danger?'#4b3045':'#21465e');
+      fill.addColorStop(.5,danger?'#30243f':'#182947');fill.addColorStop(1,'#14203b');
+      surface(c,11,y,w-22,rowH,13,fill,danger?'#93596b':'#36567b');
+      const ico=(oath?OATHS[s.wave+1]?.icon:choiceIcon[item.id])??(taking?TRAPS[item.id.slice(5)]?.icon:'spark');
+      surface(c,cx-size/2-3,cy-size/2-3,size+6,size+6,12,'#09152fb0',color+'6b');
+      drawEmblem(c,ico??'spark',cx-size/2,cy-size/2,size);
+
+      // Centre the actual line count. Keep the price, condition and failure
+      // rule visible before tapping, even on a four-route, 320 px phone.
+      const rows:{copy:string;tone:string}[]=[];
+      const wrap=(value:string,tone:string)=>{
+        c.font='800 12.5px sans-serif';
+        for(const copy of lines(value,budget,t=>c.measureText(t).width))rows.push({copy,tone});
+      };
+      if(f.plain)wrap([f.left,f.right].filter(Boolean).join('，'),DECK.muted);
+      else {
+        const head=oath?'条件：':taking?'我方：':cost?'代价：':'';
+        if(taking)wrap(head+f.left,DECK.muted);
+        else rows.push({copy:head+f.left,tone:danger?DECK.orange:DECK.muted});
+        rows.push({copy:(oath?'成功：':'')+f.right,tone:DECK.aqua});
+      }
+      if(f.risk)wrap(f.risk,f.plain?DECK.gold:DECK.orange);
+      const step=Math.min(20,(rowH-27)/Math.max(1,rows.length));
+      const base=cy-(step*rows.length+3)/2;
+      fit(c,item.name,x,base,budget-17,16,DECK.text);
+      icon(c,'next',w-29,base,14,color);
+      rows.forEach(({copy,tone},j)=>fit(c,copy,x,base+3+(j+1)*step,budget,12.5,tone));
+      add(11,y,w-22,rowH,()=>choose(item.id));
+    });
+  },{width:390});
 }
 
 export function drawProtocolChoices(c:Ctx,s:GameSnapshot,add:AddHit,choose:(id:string)=>void) {

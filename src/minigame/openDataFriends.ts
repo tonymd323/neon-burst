@@ -1,6 +1,6 @@
 /* Runs only in WeChat's isolated open-data context. Never sends identity,
  * nickname, scores, or failure raw data back to the main game or a server. */
-import { compareFriendRows, existingFriendValue, friendKey, isFriendMode, readFriendRow, sealFriendRow,
+import { compareFriendRows, existingFriendValue, friendFields as raw, friendKey, isFriendMode, readFriendRow, sealFriendRow,
   type FriendMode, type FriendRow } from './wxFriendRankData';
 
 interface OdcHost{
@@ -16,9 +16,6 @@ const c=canvas.getContext('2d');
 let revision=0;
 const syncing=new Set<FriendMode>();
 
-function raw(x:unknown):Record<string,unknown>|null{
- return x&&typeof x==='object'&&!Array.isArray(x)?x as Record<string,unknown>:null;
-}
 function detail(e:unknown):string{
  const err=raw(e);
  const msg=String(err?.errMsg??'').toLowerCase();
@@ -34,7 +31,12 @@ function name(s:unknown):string{
 function fit(label:string,max:number):string{
  if(!c||c.measureText(label).width<=max)return label;
  let s='';
- for(const ch of Array.from(label)){if(c.measureText(s+ch+'…').width>max)break;s+=ch;}
+ const chars=Array.from(label);
+ for(let i=0;i<chars.length;i++){
+  const ch=chars[i]!;
+  if(c.measureText(s+ch+'…').width>max)break;
+  s+=ch;
+ }
  return s+'…';
 }
 function score(n:number):string{
@@ -45,7 +47,7 @@ function prepare(w:number,h:number):void{
  // The entire pane is painted; a stalled transport cannot present stale rows.
  c.setTransform(1,0,0,1,0,0);
  c.clearRect(0,0,w,h);
- c.fillStyle='#19213e';c.fillRect(0,0,w,h);
+ c.fillStyle='#101c37';c.fillRect(0,0,w,h);
 }
 function status(w:number,h:number,title:string,note=''):void{
  prepare(w,h);
@@ -59,8 +61,8 @@ function render(mode:FriendMode,data:unknown,w:number,h:number,note:string):void
  if(!Array.isArray(data)){status(w,h,'微信未返回有效榜单','本地战绩仍可查看');return;}
  const key=friendKey(mode);
  const list:{who:string;value:FriendRow}[]=[];
- for(const entry of data){
-  const info=raw(entry);
+ for(let i=0;i<data.length;i++){
+  const info=raw(data[i]);
   if(!info)continue;
   const kv=existingFriendValue(info.KVDataList,key);
   const valid=kv.state==='present'?readFriendRow(mode,kv.value):null;
@@ -80,7 +82,9 @@ function render(mode:FriendMode,data:unknown,w:number,h:number,note:string):void
  const max=Math.max(1,Math.floor((h-start-3)/(rowH+gap)));
  list.slice(0,max).forEach(({who,value:q},index)=>{
   const y=start+index*(rowH+gap);
-  c.fillStyle=index===0?'#343553':'#222e50';c.fillRect(10,y,w-20,rowH);
+  c.fillStyle=index===0?'#302b46':'#1b2b4b';c.fillRect(10,y,w-20,rowH);
+  c.fillStyle=index===0?'#ffdf7c':'#67f4ed';
+  c.fillRect(11,y+rowH-4,(w-22)*q.score/Math.max(1,list[0]!.value.score),3);
   c.fillStyle=index===0?'#ffdf7c':'#c2d0ed';c.font='900 29px sans-serif';c.textAlign='left';
   c.fillText('#'+(index+1),25,y+rowH*.50);
   c.fillStyle='#7bf5ff';c.font='900 29px sans-serif';c.textAlign='right';

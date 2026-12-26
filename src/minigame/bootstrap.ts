@@ -9,7 +9,7 @@ import {
 // Must install wx storage bridge before GameEngine reads persisted progress.
 const safeStorageReady=installWxStorageShim();
 
-import { ISOLATED_STORAGE, WX_TRIAL } from '../buildFlags';
+import { ISOLATED_STORAGE, WX_SOCIAL, WX_TRIAL } from '../buildFlags';
 import { WxTrialStats } from './wxTrialStats';
 import { recordWeekly } from './wxWeekly';
 import type { GameEvent, GameSnapshot } from '../game/types';
@@ -19,6 +19,7 @@ import { NeonRenderer } from '../render/renderer';
 import { getArtLoadErrors } from '../render/artAssets';
 import { WxAudioPlayer } from './wxAudio';
 import {scoreForGame,scoreForPractice} from './wxScore';
+import {combatEnergy} from './wxPulse';
 import { WxProfileManager } from './wxProfile';
 import type { WxSocial } from './wxSocial';
 import { WxPassiveAds } from './wxPassiveAds';
@@ -46,7 +47,6 @@ export function bootstrapWeChatMinigame(preview?: PreviewFeatures): void {
   if (COHESION !== Boolean(preview)) throw new Error('Incorrect WeChat entry point');
   const stats=WX_TRIAL ? new WxTrialStats() : undefined;
   const wx = getWx();
-  if (stats) wx?.onMemoryWarning?.(()=>stats.warn());
   const canvas = wx
     ? wx.createCanvas()
     : (document.getElementById('game-canvas') as HTMLCanvasElement);
@@ -66,7 +66,7 @@ export function bootstrapWeChatMinigame(preview?: PreviewFeatures): void {
       c.fillText('此打开方式无法隔离存档',w/2,h*.43,w-34);
       c.font='15px sans-serif';c.fillStyle='#e4eeff';
       c.fillText('没有启动游戏，也没有修改旧进度',w/2,h*.43+35,w-34);
-      c.fillText(WX_TRIAL ? '请检查微信存储权限' : '请下载后用系统浏览器打开',w/2,h*.43+61,w-34);
+      c.fillText(WX_TRIAL||WX_SOCIAL ? '请检查微信存储权限' : '请下载后用系统浏览器打开',w/2,h*.43+61,w-34);
     }
     return;
   }
@@ -79,12 +79,14 @@ export function bootstrapWeChatMinigame(preview?: PreviewFeatures): void {
   const bridge=COHESION?new WxPlaythrough():undefined;
   const effectKey = 'neon_wx_reduced_fx';
   let reduced = readWxText(effectKey)==='1';
+  let memoryLimited=false;
+  const effectiveReduced=()=>reduced||memoryLimited;
   const flashKey = 'neon_wx_reduce_flashes';
   let reduceFlashes = readWxText(flashKey)==='1';
   const bgmMuteKey = 'neon_wx_bgm_muted';
   let bgmMuted = readWxText(bgmMuteKey)==='1';
   let sampleSettings: { muted:boolean; bgmMuted:boolean; reduced:boolean; reduceFlashes:boolean } | null = null;
-  renderer.setHeroEffects(true,reduced,reduceFlashes);
+  renderer.setHeroEffects(true,effectiveReduced(),reduceFlashes);
   const applyViewport = (override?: { width?: number; height?: number }): void => {
     win = getWindowMetrics();
     insets = getSafeLayoutInsets(win);
@@ -105,11 +107,11 @@ export function bootstrapWeChatMinigame(preview?: PreviewFeatures): void {
   const profileManager = new WxProfileManager((profile) => {
     rankManager.backfillPlayerProfile(profile.nickName, profile.avatarUrl);
   });
-  const synth = new WxAudioPlayer(false,COHESION);
+  const synth = new WxAudioPlayer(false,true);
   if (COHESION) renderer.onSealCue = cue => synth.playSealCue(cue);
   let acceptedAudioGesture=false;
   function onGesture() {
-    if(!COHESION||hidden||interruptedAudio||adManager.isShowing()||passiveAds.isShowing())return;
+    if(hidden||interruptedAudio||adManager.isShowing()||passiveAds.isShowing())return;
     acceptedAudioGesture=true;
     if(!practice?.isPaused)synth.setPaused(false);
     synth.unlock();
@@ -155,16 +157,8 @@ export function bootstrapWeChatMinigame(preview?: PreviewFeatures): void {
   engine.enableHeroReactions();
   synth.setMuted(engine.getSnapshot().muted);
   synth.setBgmMuted(bgmMuted);
-  // Defer audio context creation & PCM baking past first frame to keep code injection fast.
-  if (typeof setTimeout === 'function') {
-    setTimeout(() => {
-      if (!hidden && !engine.getSnapshot().muted) {
-        if(COHESION)synth.prepare();
-        else synth.unlock();
-      }
-    }, 180);
-  }
-
+  // All WeChat variants use the same packaged score. The first accepted
+  // gesture, never the startup timer, opens the device and reads a cue.
   if (rankManager.isProtocolUnlocked()) engine.unlockProtocol();
 
   function recordPendingScore() {
@@ -262,7 +256,7 @@ export function bootstrapWeChatMinigame(preview?: PreviewFeatures): void {
     musicState:()=>synth.musicState(),
     soundtrackTitle:()=>synth.currentTitle(),
     onActivateSound:()=>onGesture(),
-    onSoundUnavailable:()=>wx?.showToast?.({title:'当前播放器无法发声，可用浏览器打开',icon:'none'}),
+    onSoundUnavailable:()=>wx?.showToast?.({title:'暂时无法播放，请重新进入游戏',icon:'none'}),
     heldPress:()=>press.feedbackPoint,
     printZenInk:COHESION?(ctx,x,y,w,h,full)=>renderer.printInk(ctx,x,y,w,h,full):undefined,
     zenInkSheet:COHESION?()=>renderer.inkSheetSize:undefined,
@@ -272,16 +266,17 @@ export function bootstrapWeChatMinigame(preview?: PreviewFeatures): void {
       writeWxText(bgmMuteKey, bgmMuted ? '1' : '0');
     },
     getBestHeat:core=>rankManager.getBestHeat(core),
-    reduced:()=>reduced,
+    reduced:effectiveReduced,
     toggleEffects:()=>{
-      reduced=!reduced;
-      renderer.setHeroEffects(true,reduced,reduceFlashes);
+      reduced=!effectiveReduced();
+      memoryLimited=false;
+      renderer.setHeroEffects(true,effectiveReduced(),reduceFlashes);
       writeWxText(effectKey,reduced?'1':'0');
     },
     reduceFlashes:()=>reduceFlashes,
     toggleFlashes:()=>{
       reduceFlashes=!reduceFlashes;
-      renderer.setHeroEffects(true,reduced,reduceFlashes);
+      renderer.setHeroEffects(true,effectiveReduced(),reduceFlashes);
       writeWxText(flashKey,reduceFlashes?'1':'0');
     },
     canAdvertise:p=>adManager.canShow(p),
@@ -343,12 +338,13 @@ export function bootstrapWeChatMinigame(preview?: PreviewFeatures): void {
           engine.setMuted(s.muted);synth.setMuted(s.muted);
           bgmMuted=s.bgmMuted;synth.setBgmMuted(bgmMuted);
           reduced=s.reduced;reduceFlashes=s.reduceFlashes;
-          renderer.setHeroEffects(true,reduced,reduceFlashes);
+          renderer.setHeroEffects(true,effectiveReduced(),reduceFlashes);
         }
         sampleSettings=null;
         engine.returnToMenu();
         runId='';bridge?.begin();hud.resetRun();
         endPrivateSample();
+        void social?.resume();
         passiveAds.update('other');
         return;
       }
@@ -422,7 +418,10 @@ export function bootstrapWeChatMinigame(preview?: PreviewFeatures): void {
     requestFriendRank: (mode, w, h) => rankManager.requestFriendRender(mode, w, h),
     getFriendRankCanvas: () => rankManager.getSharedCanvas(),
     ...(social&&{wechat:{
-      status:()=>social.view, login:()=>{void social.login();}, settings:()=>{void social.settings();},
+      status:()=>social.view, login:()=>{
+        if(!social.view.login){wx?.showToast?.({title:'请在微信小游戏内登录，游客也可畅玩',icon:'none'});return;}
+        void social.login();
+      }, settings:()=>{void social.settings();},
       display:(mode,w,h,sync)=>{
         const entry=sync?rankManager.bestFriendRecord(mode):undefined;
         if(!sync||entry)void social.display(mode,{width:w,height:h},entry);
@@ -487,7 +486,11 @@ export function bootstrapWeChatMinigame(preview?: PreviewFeatures): void {
   const press=new GuestPress();
   const menuButtons={
     buttonAt:(x:number,y:number)=>hud.buttonAt(x,y),
-    tap:(x:number,y:number)=>hud.handleTapScreen(x,y),
+    tap:(x:number,y:number)=>{
+      const tapped=hud.handleTapScreen(x,y);
+      if(tapped)synth.playUiClick();
+      return tapped;
+    },
   };
   if (marks && preview) practice = new preview.PracticeDeck({
    advance:plan=>{hud.confirmFreshStart(()=>{
@@ -535,8 +538,8 @@ export function bootstrapWeChatMinigame(preview?: PreviewFeatures): void {
       if (aimTouch.begin(touch, p) && aimTouch.point) practice.aim(p.x, p.y);
       return;
     }
-    if(COHESION && (engine.getSnapshot().phase==='MENU'||hud.onHub)){press.begin(menuButtons,touch);return;}
-    if(!COHESION||acceptedAudioGesture)synth.unlock();
+    if(engine.getSnapshot().phase==='MENU'||hud.onHub){press.begin(menuButtons,touch);return;}
+    if(acceptedAudioGesture)synth.unlock();
     if (press.begin(guideButtons,touch)) return;
     if (hud.hero.begin(touch.clientX,touch.clientY,touch.identifier)) return;
     if (hud.handleTapScreen(touch.clientX, touch.clientY)) {
@@ -648,6 +651,14 @@ export function bootstrapWeChatMinigame(preview?: PreviewFeatures): void {
   };
 
   if (wx) {
+    wx.onMemoryWarning?.(()=>{
+      stats?.warn();
+      // Don't write a transient system condition into a player's preferences.
+      memoryLimited=true;
+      synth.relieveMemory();
+      renderer.setHeroEffects(true,true,true);
+      dirtyRender=true;
+    });
     wx.onTouchStart?.(onTouchStart);
     wx.onTouchMove?.(onTouchMove);
     wx.onTouchEnd?.(onTouchEnd);
@@ -665,6 +676,7 @@ export function bootstrapWeChatMinigame(preview?: PreviewFeatures): void {
     wx.onShow?.(() => {
       const resumed=hidden;
       hidden = false;
+      if(resumed)void social?.resume();
       // If the host stopped RAF in the background, its time must not advance
       // the original, frame-sensitive volley on the first frame back.
       if(COHESION&&resumed)lastTs=Date.now();
@@ -672,7 +684,7 @@ export function bootstrapWeChatMinigame(preview?: PreviewFeatures): void {
       passiveAds.setHidden(false);
       applyViewport();
       practice?.show();
-      synth.setPaused(COHESION&&(!acceptedAudioGesture||interruptedAudio||!!practice?.isPaused));
+      synth.setPaused(!acceptedAudioGesture||interruptedAudio||!!practice?.isPaused);
     });
     wx.onAudioInterruptionBegin?.(() => {
       interruptedAudio=true;
@@ -680,7 +692,7 @@ export function bootstrapWeChatMinigame(preview?: PreviewFeatures): void {
     });
     wx.onAudioInterruptionEnd?.(() => {
       interruptedAudio=false;
-      synth.setPaused(COHESION&&(!acceptedAudioGesture||hidden||!!practice?.isPaused));
+      synth.setPaused(!acceptedAudioGesture||hidden||!!practice?.isPaused);
     });
     let resizeSettleTimer: ReturnType<typeof setTimeout> | null = null;
     wx.onWindowResize?.((res) => {
@@ -725,6 +737,7 @@ export function bootstrapWeChatMinigame(preview?: PreviewFeatures): void {
     }
 
     if(practice?.isShowing){
+      synth.setEnergy(0);
       synth.setScore(scoreForPractice(practice.mode??(practice.onBoard?'encore':null)));
       const dt=Math.min(.05,Math.max(0,(now-lastTs)/1000));
       lastTs=now;dirtyRender=false;
@@ -742,7 +755,7 @@ export function bootstrapWeChatMinigame(preview?: PreviewFeatures): void {
     const playing = !adManager.isShowing() && !hud.isBlockingPlayfield(snapBefore);
     // Throttle static menus/modals to ~24fps to cut idle CPU while keeping touch instant.
     const isActiveGameplay = playing && (snapBefore.phase === 'FIRING' || snapBefore.phase === 'AIMING');
-    if (!isActiveGameplay && !dirtyRender && now - lastRenderTs < 42) {
+    if (!isActiveGameplay && !dirtyRender && now - lastRenderTs < (effectiveReduced()?80:42)) {
       requestAnimationFrame(loop);
       return;
     }
@@ -784,7 +797,10 @@ export function bootstrapWeChatMinigame(preview?: PreviewFeatures): void {
       }
     }
     const snap = engine.getSnapshot();
-    if(COHESION&&(snap.phase!=='FIRING'||hud.onHub))synth.setScore(scoreForGame(snap,hud.onHub));
+    // Do not replace the scene recording halfway through a volley. Only the
+    // phase-locked supporting parts change intensity while balls are flying.
+    if(snap.phase!=='FIRING'||hud.onHub)synth.setScore(scoreForGame(snap,hud.onHub,hud.browsingCollection));
+    synth.setEnergy(playing?combatEnergy(snap):0);
     if (snap.phase!==lastPhase) {
       if (lastPhase==='FIRING') firstCast=true;
       lastPhase=snap.phase;
@@ -795,7 +811,7 @@ export function bootstrapWeChatMinigame(preview?: PreviewFeatures): void {
     bridge?.aim(snap,engine.aimPreview,aimTouch.active);
     hud.hero.setAim(engine.aimPreview.valid ? engine.aimPreview.angle : null);
     try {
-      renderer.render(engine, dt, snap);
+      renderer.render(engine, dt, snap, snap.phase==='MENU'||hud.onHub);
     } catch (err) {
       if (!renderErrorMsg) {
         const e = err instanceof Error ? `${eName(err)}: ${err.message}\n${(err.stack || '').slice(0, 260)}` : String(err);

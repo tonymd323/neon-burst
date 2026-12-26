@@ -17,10 +17,11 @@ const sprites = [
 const effects = ['click', 'hit_1', 'hit_2', 'hit_3', 'destroy', 'bomb', 'laser', 'pickup', 'overdrive'];
 
 export const baseAssets = [
+  'assets/art/skyline.jpg', 'assets/art/districts.jpg', 'assets/art/wordmark.png',
   'assets/art/arena_court.jpg', ...sprites.map(id => 'assets/art/' + id + '.png'),
-  'assets/audio/bgm.m4a', ...effects.map(id => 'assets/audio/sfx_' + id + '.wav'),
+  ...effects.map(id => 'assets/audio/sfx_' + id + '.wav'),
 ];
-export const tracks = Array.from({ length: 10 }, (_, n) => 'assets/audio/nb-' + String(n + 1).padStart(2, '0') + '.m4a');
+export const tracks = Array.from({ length: 13 }, (_, n) => 'assets/audio/nb-' + String(n + 1).padStart(2, '0') + '.m4a');
 
 export function validateAsset(file, data) {
   const header = data.toString('ascii', 0, 12);
@@ -36,23 +37,21 @@ export function validateAsset(file, data) {
   }
 }
 
-export function assetsFor(profile) {
+export function assetsFor() {
   const files = new Map();
-  for (const file of profile.preview ? [...baseAssets, ...tracks] : baseAssets) {
+  for (const file of [...baseAssets, ...tracks]) {
     const source = 'minigame/' + file;
     assert(fs.lstatSync(source).isFile() && fs.realpathSync(source) === path.resolve(source), source);
     const data = fs.readFileSync(source);
     validateAsset(file, data);
     files.set(file, data);
   }
-  if (profile.preview) {
-    const album = JSON.parse(fs.readFileSync('soundtrack/track-manifest.json', 'utf8'));
-    assert.deepEqual(album.map(t => 'assets/audio/' + t.game), tracks);
-    for (const track of album) {
-      const data = files.get('assets/audio/' + track.game);
-      assert.equal(data.length, track.game_bytes, track.game);
-      assert.equal(sha256(data), track.game_sha256, track.game);
-    }
+  const album = JSON.parse(fs.readFileSync('soundtrack/track-manifest.json', 'utf8'));
+  assert.deepEqual(album.map(t => 'assets/audio/' + t.game), tracks);
+  for (const track of album) {
+    const data = files.get('assets/audio/' + track.game);
+    assert.equal(data.length, track.game_bytes, track.game);
+    assert.equal(sha256(data), track.game_sha256, track.game);
   }
   return files;
 }

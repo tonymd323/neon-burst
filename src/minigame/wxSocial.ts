@@ -63,6 +63,7 @@ export class WxSocial {
   private friends:FriendViewState='idle';
   private request=0;
   private sessionAttempt=0;
+  private recheckOnShow=false;
   private pendingSession:Promise<boolean>|null=null;
   private viewMode:FriendMode|null=null;
   constructor(private readonly host:WxSocialHost|null=getSocialHost()){}
@@ -76,7 +77,13 @@ export class WxSocial {
   /** Native open data only. The caller can draw the surface but cannot see the
    * underlying identity, rows or cloud response. */
   get canvas():HTMLCanvasElement|null{return this.friends==='surface'?this.surface?.canvas??null:null;}
-  async login():Promise<boolean>{
+  login():Promise<boolean>{return this.checkSession(true);}
+  /** Foregrounding can only revalidate a previously verified in-memory
+   * session. A new login or a leaderboard read still needs a player action. */
+  resume():Promise<boolean>{
+    return this.recheckOnShow?this.checkSession(false):Promise.resolve(false);
+  }
+  private async checkSession(allowRenewal:boolean):Promise<boolean>{
     const host=this.host;
     if(!host||!this.view.login||privateSampleActive())return false;
     if(this.pendingSession)return this.pendingSession;
@@ -88,7 +95,7 @@ export class WxSocial {
       if(!active())return false;
       if(!current.ok){
         // Do not destructively renew on an ambiguous timeout.
-        if(current.reason==='timeout'){this.session='unverified';return false;}
+        if(!allowRenewal||current.reason==='timeout'){this.session='unverified';return false;}
         const renewed=await invoke(host,host.login,9000,true);
         if(!active())return false;
         if(!renewed.ok){this.session='unverified';return false;}
@@ -101,7 +108,15 @@ export class WxSocial {
     const pending=job();
     this.pendingSession=pending;
     try{return await pending;}
-    finally{if(this.pendingSession===pending)this.pendingSession=null;}
+    finally{
+      if(this.pendingSession===pending){
+        this.pendingSession=null;
+        // Starting an isolated trial while the host is checking a session
+        // suppresses the result. Leave a usable login button on return.
+        if(this.session==='checking')this.session='guest';
+        else this.recheckOnShow=false;
+      }
+    }
   }
   clear():void{
     ++this.request;
@@ -111,6 +126,8 @@ export class WxSocial {
   }
   hide():void{
     this.clear();
+    // Keep the flag across a second interruption while checkSession is pending.
+    if(this.session==='ready')this.recheckOnShow=true;
     ++this.sessionAttempt;
     this.pendingSession=null;
     if(this.session!=='guest')this.session='guest';

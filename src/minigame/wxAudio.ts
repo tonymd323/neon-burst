@@ -456,6 +456,8 @@ export class WxAudioPlayer {
   }
 
   setScore(id:ScoreCue){this.album?.setCue(id);}
+  setEnergy(energy:number){this.album?.setEnergy(energy);}
+  relieveMemory(){this.album?.relieveMemory();}
   currentTitle(){return this.album?.title??null;}
 
   getLastError(): string { return this.lastError; }

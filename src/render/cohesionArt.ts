@@ -1,10 +1,9 @@
-// The original street-neon court, refined with shallow geometry and better
-// contrast. Never substitutes a new character, backdrop illustration or art ID.
+// Edge lighting is painted behind every tile, number, prediction and projectile.
 import { BOARD_WIDTH,BOARD_HEIGHT, GRID_OFFSET_X,GRID_OFFSET_Y, GRID_COLS,GRID_ROWS,CELL_SIZE } from '../game/types';
 import { traceRoundedRect } from './tileArt';
 type Ctx=CanvasRenderingContext2D;
 export type CourtLook='zen'|'crisis'|'protocol';
-export const COURT_LIGHTS={zen:'#c4ff17',crisis:'#ff2474',protocol:'#ff9464'} as const;
+export const COURT_LIGHTS={zen:'#64f1ea',crisis:'#ff418c',protocol:'#ff9f69'} as const;
 export function cutLight(c:Ctx,x:number,y:number,w:number,h:number,look:CourtLook) {
  const hex=COURT_LIGHTS[look];
  c.save();traceRoundedRect(c,x,y,w,h,15);c.clip();

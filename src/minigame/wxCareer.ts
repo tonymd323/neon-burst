@@ -1,4 +1,5 @@
-import { body, DECK, hitButton, paging, panel, text, type Deck } from './wxPanelKit';
+import { body, DECK, fit, hitButton, paging, panel, text, type Deck } from './wxPanelKit';
+import { icon, segments, surface } from './wxChrome';
 import { EQUIP_DEFS, HERO_DEFS } from '../game/meta';
 import { getActiveRelicSynergies, RELIC_SYNERGIES } from '../game/mechanics';
 import { STARTER_CORES } from '../game/perks';
@@ -267,7 +268,8 @@ export class WxCareerManager {
       all.slice(this.page*per,(this.page+1)*per).forEach((a,i)=>{
         const k=level(a.id),hidden=a.hidden&&!k,y=111+i*81;
         box(c,11,y,w-22,75,DECK.tile,k===2?DECK.lime:DECK.border,11);
-        text(c,hidden?'隐藏成就':a.name,22,y+16,14,k?DECK.text:DECK.muted);
+        icon(c,k?'trophy':'lock',31,y+17,17,k===2?DECK.lime:k?DECK.gold:DECK.muted);
+        fit(c,hidden?'隐藏成就':a.name,47,y+17,w-70,14,k?DECK.text:DECK.muted);
         body(c,hidden?'探索逆火特殊通关条件':a.desc,22,y+37,w-(k===2?145:44),12,DECK.muted,2);
         if(k===2)hitButton(d,w-113,y+25,90,44,'领 +'+a.crystals+' 晶核',()=>{this.claimAchievement(a.id,grantCrystals);},
           DECK.lime,DECK.ink,12);
@@ -279,12 +281,15 @@ export class WxCareerManager {
       return;
     }
     const rate=state.protocolRuns ? Math.round(100*state.protocolClears/state.protocolRuns):0;
-    const value=[['总对局',state.totalRuns+' 局'],['逆火通关',state.protocolClears+' 局 · '+rate+'%'],
-      ['最高热力',state.bestHeat+' 热'],['最高连击','×'+state.maxCombo]];
-    value.forEach(([name,val],i)=>{
-      const x=11+i%2*(side+8),y=112+Math.floor(i/2)*57;
-      box(c,x,y,side,52,DECK.tile,DECK.border,9);
-      text(c,name,x+9,y+14,12,DECK.muted);text(c,val,x+9,y+35,15,DECK.aqua);
+    const value=[['总对局',state.totalRuns+' 局','play',DECK.aqua],['逆火通关',state.protocolClears+' 局 · '+rate+'%','trophy',DECK.gold],
+      ['最高热力',state.bestHeat+' 热','fire',DECK.orange],['最高连击','×'+state.maxCombo,'chain',DECK.pink]] as const;
+    const stride=Math.max(54,Math.min(79,Math.floor((h-302)/2)));
+    value.forEach(([name,val,mark,tone],i)=>{
+      const x=11+i%2*(side+8),y=112+Math.floor(i/2)*stride;
+      surface(c,x,y,side,stride-6,12,DECK.tile,DECK.border);
+      icon(c,mark,x+18,y+15,15,tone);
+      text(c,name,x+31,y+15,12,DECK.muted);
+      fit(c,val,x+12,y+(stride-6)*.72,side-22,stride>60?20:15,tone);
     });
     const top=(a:object)=>Object.entries(a).sort((x,y)=>y[1]-x[1])[0];
     const lists=[
@@ -292,16 +297,29 @@ export class WxCareerManager {
       {title:'武器',top:top(state.weaponRuns),reg:EQUIP_DEFS,wins:state.weaponWins},
       {title:'核心',top:top(state.coreRuns),reg:STARTER_CORES,wins:state.coreWins},
     ];
+    const topY=124+2*stride, foot=h-(h>=428?62:12), pitch=Math.max(25,Math.min(63,(foot-topY-82)/3));
     lists.forEach((v,i)=>{
       const reg=v.reg as Record<string,{name:string}>,wins=v.wins as Record<string,number>;
-      const p=v.top;
-      body(c,v.title+'：'+(p&&reg[p[0]]?reg[p[0]]!.name+' · '+p[1]+' 局 / '+(wins[p[0]]??0)+' 胜':'暂无'),16,235+i*25,w-32,12);
+      const p=v.top, y=topY+i*pitch;
+      text(c,v.title,16,y,12,DECK.muted);
+      const has=p&&reg[p[0]];
+      fit(c,has?has.name:'暂无',50,y,w-158,13);
+      if(has){
+        const cleared=wins[p[0]]??0;
+        fit(c,p[1]+' 局 / '+cleared+' 胜',w-16,y,90,12,DECK.aqua,'right');
+        if(pitch>=33){
+          surface(c,16,y+14,w-32,4,2,'#334966');
+          if(cleared)surface(c,16,y+14,(w-32)*Math.min(1,cleared/p[1]),4,2,DECK.aqua);
+        }
+      }
     });
-    body(c,'遗物共鸣 '+state.discoveredSynergies.length+' / '+RELIC_SYNERGIES.length+' · 辅助 '+state.assistedRuns+' 局',16,317,w-32,13,DECK.gold,2);
+    const bottom=topY+3*pitch;
+    fit(c,'遗物共鸣 '+state.discoveredSynergies.length+' / '+RELIC_SYNERGIES.length,16,bottom,w*.54,13,DECK.gold);
+    segments(c,w*.56,bottom-2,w*.44-16,5,RELIC_SYNERGIES.length,state.discoveredSynergies.length,DECK.gold);
     const defeat=top(state.defeatCauses),reasons:Record<string,string>={boss_enrage:'首领狂暴',boss_breach:'首领撞击',health_depleted:'防线失守',manual_settle:'主动结算'};
-    body(c,'主要失败原因：'+(defeat?(reasons[defeat[0]]??defeat[0])+' · '+defeat[1]+' 次':'暂无'),16,342,w-32,12);
-    body(c,'战斗 '+Math.floor(state.totalPlaySec/60)+' 分钟 · 只保存在本机',16,368,w-32,12);
-    if(h>419)hitButton(d,12,h-51,w-24,44,'返回逆火收藏',close);
+    fit(c,'主要失败原因  '+(defeat?(reasons[defeat[0]]??defeat[0])+' · '+defeat[1]+' 次':'暂无'),16,bottom+23,w-32,12,DECK.muted);
+    fit(c,'战斗 '+Math.floor(state.totalPlaySec/60)+' 分钟 · 辅助 '+state.assistedRuns+' 局 · 仅本机',16,bottom+46,w-32,12,DECK.muted);
+    if(h>=428)hitButton(d,12,h-51,w-24,44,'返回逆火收藏',close);
   }
 
   draw(

@@ -1,36 +1,37 @@
 import type {GameSnapshot} from '../game/types';
+import {SIEGE_EDITION} from '../game/protocolSiege';
+import {joinLoop,loopSeconds,SCORE_GRID,writePulse,type PulseKind} from './wxPulse';
 import {getWx, readPackagedScore, type WxInnerAudioContext} from './wxShim';
 
 export const ORIGINAL_SCORE = {
  '01':'霓虹余光', '02':'墨落玻璃', '03':'纸灯浮流', '04':'雨后蓝线',
  '05':'泼彩上场', '06':'连锁引擎', '07':'无尽的另一面', '08':'逆向钥匙',
- '09':'契约越界', '10':'反击临界',
+ '09':'契约越界', '10':'反击临界', '11':'天际弹道', '12':'裂隙鼓阵', '13':'星屑回信',
 } as const;
 export type ScoreCue=keyof typeof ORIGINAL_SCORE;
-// Exact music durations, calculated from the written musical loop: number
-// of quarter-note beats * 60 / BPM. Cap browser loops at the score wrap, not
-// a codec's tiny AAC packet pad. The native fallback honors the file duration.
-const SCORE_SECONDS:Record<ScoreCue,number>={
- '01':96*60/110,'02':64*60/72,'03':72*60/82,'04':64*60/80,
- '05':96*60/128,'06':96*60/118,'07':96*60/111,'08':98*60/108,
- '09':96*60/124,'10':96*60/100,
-};
 export const scorePath=(id:ScoreCue)=>'assets/audio/nb-'+id+'.m4a';
 export const scoreForPractice=(mode:string|null|undefined):ScoreCue=>
  mode==='zen'?'02':mode==='crisis'||mode==='encore'?'05':'01';
 
-export function scoreForGame(s:Pick<GameSnapshot,'mode'|'phase'|'wave'|'protocol'|'endlessAbyss'|'bossName'>,parked:boolean):ScoreCue{
- if(parked||s.phase==='MENU')return '01';
+export function scoreForGame(s:Pick<GameSnapshot,'mode'|'phase'|'wave'|'protocol'|'endlessAbyss'|'bossName'>,parked:boolean,workshop=false):ScoreCue{
+ if(parked||s.phase==='MENU')return workshop?'01':'11';
+ if(s.phase==='GAME_OVER'||s.phase==='VICTORY_PROMPT')return '13';
  if(s.protocol){
   if(s.bossName||s.wave%5===0||s.wave>=15)return '10';
+  // A crowded board may have no valid relay. Stay on the same scene even
+  // when the engine omits that wave's optional link plan.
+  if(s.wave>=3&&s.protocol.config?.edition===SIEGE_EDITION)return '12';
   return s.wave>=6?'09':'08';
  }
  if(s.mode==='zen')return s.wave>=8?'04':s.wave>=4?'03':'02';
+ if(s.bossName&&!s.endlessAbyss)return '12';
  return s.wave>=10||s.endlessAbyss?'07':s.wave>=4?'06':'05';
 }
 
-type Node={
- id:ScoreCue;ctx:AudioContext;source:AudioBufferSourceNode;gain:GainNode;started:number;offset:number;duration:number;
+type Voice={source:AudioBufferSourceNode;gain:GainNode};
+type Node=Voice&{
+ id:ScoreCue;ctx:AudioContext;started:number;offset:number;duration:number;
+ parts:Partial<Record<PulseKind,Voice|null>>;
 };
 type Player={id:ScoreCue;device:WxInnerAudioContext;starts:number;active:boolean;retried:boolean};
 type Flight={ctx:AudioContext;id:ScoreCue;timer:ReturnType<typeof setTimeout>;generation:number};
@@ -38,15 +39,62 @@ type WebPort={ctx:AudioContext;bus:GainNode};
 type AlbumState='idle'|'starting'|'playing'|'blocked'|'unavailable';
 
 const FADE=.55, INNER_VOLUME=.34;
-const clearNode=(n:Node)=>{
+const clearVoice=(n:Voice)=>{
  try{n.source.onended=null;n.source.stop();}catch{/* suspended or played */}
  try{n.source.disconnect?.();n.gain.disconnect?.();}catch{/* older audio shim */}
 };
+function clearParts(n:Node){
+ for(const layer of Object.values(n.parts))if(layer)clearVoice(layer);
+ n.parts={};
+}
+function clearNode(n:Node){clearParts(n);clearVoice(n);}
 function scheduleGain(g:AudioParam,value:number,at:number){
  g.cancelScheduledValues?.(at);
  if(g.setValueAtTime)g.setValueAtTime(value,at);else g.value=value;
 }
 function usableRamp(g:AudioParam){return typeof g.linearRampToValueAtTime==='function';}
+
+// One bar, phase-locked to the current score. The same gain envelope owns the
+// scene and both optional parts, including when a crossfade gets interrupted.
+function startPart(n:Node,kind:PulseKind):Voice|null {
+ const ctx=n.ctx, period=n.duration/SCORE_GRID[n.id][2];
+ let part:Voice|undefined;
+ try{
+  const rate=16000, frames=Math.round(period*rate);
+  const buffer=ctx.createBuffer(1,frames,rate);
+  if(buffer.length!==frames||buffer.sampleRate!==rate)return null;
+  writePulse(buffer.getChannelData(0),n.id,kind);
+  const source=ctx.createBufferSource(),gain=ctx.createGain();
+  part={source,gain};
+  source.buffer=buffer;source.loop=true;
+  const ratio=source.playbackRate?frames/rate/period:1;
+  if(source.playbackRate)source.playbackRate.value=ratio;
+  source.loopEnd=period*ratio;
+  const when=ctx.currentTime+.012;
+  const phase=(n.offset+Math.max(0,when-n.started))%period;
+  gain.gain.value=0;source.connect(gain);gain.connect(n.gain);
+  source.start(when,phase*ratio);
+  return part;
+ }catch{
+  // Some hosts only allow buffers at their hardware rate. Keep the original
+  // recording running and remember the unsupported part for this scene.
+  if(part)clearVoice(part);
+  return null;
+ }
+}
+function mixPart(n:Node,kind:PulseKind,target:number){
+ if(target>0 && n.parts[kind]===undefined)n.parts[kind]=startPart(n,kind);
+ const layer=n.parts[kind];
+ if(!layer)return;
+ try{
+  const at=n.ctx.currentTime, g=layer.gain.gain;
+  if(usableRamp(g)){
+   const previous=g.value;
+   scheduleGain(g,previous,at);
+   g.linearRampToValueAtTime(target,at+(target>previous ? .115 : .32));
+  }else g.value=target;
+ }catch{clearVoice(layer);n.parts[kind]=null;}
+}
 
 /** One current player and one optional, bounded retiring WebAudio node.
  * The user-gesture and master preferences stay in WxAudioPlayer.
@@ -68,6 +116,31 @@ export class WxOriginalScore {
  private failedWeb=new Set<ScoreCue>();
  private resume:{id:ScoreCue;t:number}|null=null;
  private startAt=-Infinity;
+ private energy=0;
+ private compact=false;
+
+ setEnergy(energy:number){
+  if(this.compact||energy===this.energy)return;
+  this.energy=energy;
+  if(this.current?.id===this.want)this.mix(this.current);
+ }
+ relieveMemory(){
+  this.compact=true;this.energy=0;
+  if(this.current)clearParts(this.current);
+  this.clearRetiring();
+  // A read or host decode may already be in flight. Detach its callback so
+  // it cannot replace the lightweight player after the warning.
+  if(this.loading&&getWx()?.createInnerAudioContext){
+   clearTimeout(this.loading.timer);
+   this.loading=null;
+   this.advance();
+  }
+ }
+ private mix(n:Node){
+  if(this.compact||n.id==='01'||n.id==='11'||n.id==='13')return;
+  mixPart(n,'drums',this.energy*.28);
+  mixPart(n,'spark',Math.max(0,this.energy-.58)*.39);
+ }
 
  setCue(id:ScoreCue){
   if(id===this.want)return;
@@ -125,7 +198,7 @@ export class WxOriginalScore {
   if(!this.enabled)return;
   const p=this.port, id=this.want;
   if(this.current?.id===id||this.native?.id===id&&this.native.active)return;
-  if(!p?.ctx.decodeAudioData||this.failedWeb.has(id)){
+  if(!p?.ctx.decodeAudioData||this.failedWeb.has(id)||this.compact&&getWx()?.createInnerAudioContext){
    this.startNative(id);return;
   }
   if(p.ctx.state&&p.ctx.state!=='running')return;
@@ -163,8 +236,9 @@ export class WxOriginalScore {
   const old=this.current;
   const s=ctx.createBufferSource(), g=ctx.createGain();
   const blend=!old||usableRamp(old.gain.gain)&&usableRamp(g.gain);
-  const loop=Math.min(buffer.duration,SCORE_SECONDS[id]);
-  const n:Node={id,ctx,source:s,gain:g,started:at,
+  const loop=Math.min(buffer.duration,loopSeconds(id));
+  try{joinLoop(buffer,loop);}catch{/* read-only PCM still has the authored circular tail */}
+  const n:Node={id,ctx,source:s,gain:g,started:at,parts:{},
     offset:this.resume?.id===id?this.resume.t%loop:0,duration:loop};
   s.buffer=buffer;s.loop=true;
   try{s.loopEnd=loop;}catch{/* older host uses the recorded local asset duration */}
@@ -174,6 +248,7 @@ export class WxOriginalScore {
   if(ramp)g.gain.linearRampToValueAtTime(1,at+(old&&blend?FADE:.22));
   s.connect(g);g.connect(bus);
   s.onended=()=>{
+   clearParts(n);
    if(this.current===n)this.current=null;
    if(this.retiring===n)this.retiring=null;
    try{s.disconnect?.();g.disconnect?.();}catch{/* old host */}
@@ -181,7 +256,7 @@ export class WxOriginalScore {
   // Start the incoming node before stopping the old player; failure never
   // strands a still-useful track or leaves an unaudited gain connection.
   try{s.start(0,n.offset);}catch(err){clearNode(n);throw err;}
-  this.current=n;this.resume=null;this.nativeFailure=false;
+  this.current=n;this.resume=null;this.nativeFailure=false;this.mix(n);
   if(old){
    if(blend&&usableRamp(old.gain.gain)){
     scheduleGain(old.gain.gain,old.gain.gain.value,at);

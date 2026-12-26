@@ -47,7 +47,7 @@ function animate(reduced:boolean, period=2150) {
 
 // Three micro-illustrations explain the difference before an irreversible pick.
 // They are schematic, never fire an engine ball, and use no RNG or external art.
-function sample(c:Ctx, id: StarterCoreId, x:number, y:number, t:number) {
+export function coreSample(c:Ctx, id: StarterCoreId, x:number, y:number, t:number) {
   const color = coreStyle[id][1], hit=t>.48, radius=id==='fusion_core' ? 7 : 4;
   c.save();
   c.translate(x,y);
@@ -149,7 +149,7 @@ function card(c:Ctx,add:AddHit,y:number,h:number,icon:string,title:string,desc:s
     label(c,badge,bx+(mini?22:35),y+h/2-16,14,ink,'center',mini?40:64);
   }
   label(c,desc,89,y+h/2+15,16.5,'#e2eeff','left',mini?158:277);
-  if (mini) sample(c,mini,256,y+h/2,animate(reduced,1720));
+  if (mini) coreSample(c,mini,256,y+h/2,animate(reduced,1720));
   add(16,y,368,h,pick);
 }
 
@@ -170,6 +170,7 @@ export class FirstRunView extends FirstRun {
     this.tracking=tracking;
     this.hadLine=tracking && (this.hadLine || aim.valid);
   }
+  get trackedAim() { return this.tracking ? this.aim : null; }
   openSetup() { this.fullSetup=false; }
   get customSetup() { return this.fullSetup; }
   resetPage() {
